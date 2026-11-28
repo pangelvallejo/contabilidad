@@ -212,7 +212,12 @@ def _recaudos_con_documentos(session, inicio, fin, solo_electronicos=False):
 
 
 def _cruces_del_periodo(session, inicio, fin, solo_electronicos=False):
-    """Anticipos de clientes cruzados con facturas en el periodo: el ingreso se percibe en la fecha del cruce."""
+    """Anticipos de clientes cruzados con facturas en el periodo: el ingreso se percibe en la fecha del cruce.
+
+    Regla de la base caja: el anticipo no cuenta cuando entra el dinero sino cuando se cruza con la factura. Lo
+    recibido por anticipado por rentas aún no causadas se grava en el periodo en que se causan (art. 27 E.T.), y
+    mientras no se cruza es un pasivo con el cliente (280505) que puede devolverse. Así cuenta una sola vez (el
+    recaudo sin aplicar no suma) y un anticipo de diciembre cruzado en enero es ingreso del año siguiente."""
     from .models import CruceAnticipo
     q = (session.query(CruceAnticipo).filter(CruceAnticipo.fecha.between(inicio, fin))
          .options(selectinload(CruceAnticipo.documento), selectinload(CruceAnticipo.recaudo)))
@@ -226,8 +231,8 @@ def _ingreso_percibido(session, aplicaciones, cruces) -> Decimal:
     (`cruces`, que cuentan en la fecha del cruce).
 
     Cada abono reconoce, en proporción a lo pagado, el ingreso que le faltaba a la factura sobre lo que le faltaba
-    por cobrar a su fecha: total menos reteIVA, menos las notas crédito con fecha hasta ese día y menos lo ya abonado
-    antes. Así una nota crédito posterior no cambia lo reconocido en abonos anteriores (bimestres ya declarados) y lo
+    por cobrar a su fecha: total menos reteIVA, menos las notas crédito con fecha hasta ese día (netas de la reteIVA
+    que reversan) y menos lo ya abonado antes. Así una nota crédito posterior no cambia lo reconocido en abonos anteriores (bimestres ya declarados) y lo
     reconocido por factura nunca supera su ingreso neto de las notas a esa fecha."""
     calculado = {}
 
@@ -240,7 +245,11 @@ def _ingreso_percibido(session, aplicaciones, cruces) -> Decimal:
         for fecha, _, _, clave, valor_abono in sorted(eventos):
             previas = [n for n in notas if n.fecha <= fecha]
             por_reconocer = doc.ingreso - sum((n.ingreso for n in previas), CERO) - reconocido
-            por_cobrar = doc.total - reteiva - sum((n.total for n in previas), CERO) - cobrado
+            # La reteIVA que reversan las notas crédito vuelve a ser cobrable (como en cartera.saldo_documento): sin
+            # sumarla, el saldo quedaba menor que el real y el abono reconocía más ingreso del que le correspondía.
+            # Cuenta desde la nota, igual que la reteIVA de la factura se descuenta desde el primer abono.
+            por_cobrar = (doc.total - reteiva - sum((n.total - (n.reteiva_reversada or CERO) for n in previas), CERO)
+                          - cobrado)
             valor = CERO
             if por_cobrar > 0 and por_reconocer > 0:
                 valor = min(valor_abono * por_reconocer / por_cobrar, por_reconocer)
@@ -262,10 +271,16 @@ def ingresos_brutos(session, inicio: date, fin: date, base: str | None = None) -
     if base == "caja":
         total = _ingreso_percibido(session, [ap for rec in _recaudos_con_documentos(session, inicio, fin)
                                              for ap in rec.aplicaciones], _cruces_del_periodo(session, inicio, fin))
-        # cuentas en participación: lo que el socio gestor transfirió en el periodo (no lleva IVA)
-        from .models import PagoParticipacion
-        total += sum((p.valor for p in session.query(PagoParticipacion)
-                      .filter(PagoParticipacion.fecha.between(inicio, fin))), CERO)
+        # Cuentas en participación (no llevan IVA): lo que el socio gestor transfirió en el periodo. Las certificaciones
+        # reconocidas al importar un 2593 (declarada_2593) cuentan en su fecha, el bimestre en que se declararon, y su
+        # pago posterior no se vuelve a sumar: así el bimestre y el F260 coinciden con lo declarado en los 2593.
+        from .models import CertificacionParticipacion, PagoParticipacion
+        total += sum((c.valor for c in session.query(CertificacionParticipacion)
+                      .filter(CertificacionParticipacion.fecha.between(inicio, fin),
+                              CertificacionParticipacion.declarada_2593.is_(True))), CERO)
+        total += sum((p.valor for p in session.query(PagoParticipacion).join(CertificacionParticipacion)
+                      .filter(PagoParticipacion.fecha.between(inicio, fin),
+                              CertificacionParticipacion.declarada_2593.isnot(True))), CERO)
         # otros ingresos (financieros, recuperaciones) según contabilidad
         total += _saldo_clase(session, inicio, fin, prefijo="42")
         return contab.redondear(total)

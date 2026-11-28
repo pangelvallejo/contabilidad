@@ -234,15 +234,17 @@ def _ingreso_registrado(s, anio, bimestre):
     """Ingresos del bimestre ya registrados, en la misma base con la que se declara el 2593.
 
     Por causación: lo facturado y certificado en el bimestre. Por caja: lo recaudado en el bimestre (como lo
-    declara el 2593) más las certificaciones de cuentas en participación del bimestre que el gestor aún no ha
-    pagado, para no proponer de nuevo un ingreso ya reconocido. Comparar por causación cuando se declara por caja
+    declara el 2593, con las certificaciones reconocidas desde un 2593 en su fecha) más las demás certificaciones de
+    cuentas en participación del bimestre que el gestor aún no ha pagado, para no proponer de nuevo un ingreso ya
+    reconocido. Comparar por causación cuando se declara por caja
     tomaba como faltante la cartera de bimestres anteriores recaudada en este."""
     from ..models import CertificacionParticipacion
     inicio, fin = impuestos.rango_bimestre(anio, bimestre)
     if contab.config(s, "simple_base", "causacion") != "caja":
         return impuestos.ingresos_brutos(s, inicio, fin, base="causacion")
     total = impuestos.ingresos_brutos(s, inicio, fin, base="caja")
-    for c in s.query(CertificacionParticipacion).filter(CertificacionParticipacion.fecha.between(inicio, fin)):
+    for c in s.query(CertificacionParticipacion).filter(CertificacionParticipacion.fecha.between(inicio, fin),
+                                                         CertificacionParticipacion.declarada_2593.isnot(True)):
         total += c.valor - sum((p.valor for p in c.pagos if p.fecha <= fin), contab.CERO)
     return total
 
@@ -274,7 +276,9 @@ def _propuesta(s, r, archivo):
     caja = contab.config(s, "simple_base", "causacion") == "caja"
     if caja and por_reconocer > 0:
         avisos.append("En base caja la diferencia también puede ser un recaudo de cartera aún no registrado: "
-                      "verifíquelo antes de reconocerla como ingreso de cuentas en participación.")
+                      "verifíquelo antes de reconocerla como ingreso de cuentas en participación. Si la reconoce, "
+                      "cuenta como ingreso de este bimestre (como se declaró) y el pago posterior del socio gestor "
+                      "no se vuelve a sumar a los ingresos del SIMPLE.")
     return {"r": r, "archivo": archivo, "estado": estado, "avisos": avisos, "registrado": registrado, "caja": caja,
             "por_reconocer": por_reconocer,
             "certificado": cert is not None, "nombre": impuestos.nombre_bimestre(r.bimestre),
@@ -350,7 +354,7 @@ def recibos():
                         raise ValueError(f"El ingreso a reconocer del bimestre {r.bimestre} de {r.anio} supera lo declarado "
                                          f"que aún no está en la contabilidad ({pesos(max(pendiente, contab.CERO))}).")
                     c = CertificacionParticipacion(contrato=contrato, fecha=fin, periodo_desde=inicio, periodo_hasta=fin,
-                                                   valor=valor, referencia=referencia,
+                                                   valor=valor, referencia=referencia, declarada_2593=True,
                                                    notas=f"Ingresos declarados en el 2593: {r.ingresos:,.0f}".replace(",", "."))
                     s.add(c)
                     s.flush()

@@ -4,7 +4,11 @@
 <div class="encabezado">
   <div><h1>Recibo electrónico 2593 · {{ anio }}</h1>
     <p class="sub">Anticipo bimestral del impuesto unificado SIMPLE más el IVA del bimestre. Ingresos brutos por
-      {{ 'causación (fecha de factura)' if base == 'causacion' else 'caja (fecha de recaudo)' }}; se cambia en Configuración.</p></div>
+      {{ 'causación (fecha de factura)' if base == 'causacion' else 'caja (fecha de recaudo)' }}; se cambia en Configuración.
+      {% if base == 'caja' %}Los anticipos de clientes cuentan cuando se cruzan con la factura, no cuando se reciben
+      (criterio del art. 27 E.T. para lo recibido por anticipado; confírmelo con su contador), y las certificaciones
+      de cuentas en participación reconocidas desde un 2593 cuentan en el bimestre declarado, no cuando paga el
+      gestor.{% endif %}</p></div>
   <div class="acciones"><a class="btn primario" href="/impuestos/recibos">Adjuntar formularios 2593 (PDF)</a><a class="btn" href="/impuestos/f260?anio={{ anio }}">Declaración anual SIMPLE</a></div>
 </div>
 <form class="filtros"><div><label>Año</label><input type="number" name="anio" value="{{ anio }}" style="width:90px"></div><button>Ver</button></form>
