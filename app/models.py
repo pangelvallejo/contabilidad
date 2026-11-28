@@ -221,6 +221,10 @@ class DocumentoVenta(Base):
     reteiva_aplica: Mapped[bool] = mapped_column(Boolean, default=False)
     reteiva_valor: Mapped[Decimal] = mapped_column(Dinero, default=CERO)
     reteiva_fecha: Mapped[date | None] = mapped_column(Date)
+    # Solo NC: parte de la reteIVA de la factura afectada que esta nota reversa (proporcional al IVA que anula)
+    reteiva_reversada: Mapped[Decimal] = mapped_column(Dinero, default=CERO)
+    # Solo NC: fecha de esa reversión (la de la NC, o la de la retención si el cliente la practicó después)
+    reteiva_reversada_fecha: Mapped[date | None] = mapped_column(Date)
     cert_recibido: Mapped[bool] = mapped_column(Boolean, default=False)
     cert_archivo: Mapped[str | None] = mapped_column(String(250))
     xml_archivo: Mapped[str | None] = mapped_column(String(250))
@@ -235,6 +239,12 @@ class DocumentoVenta(Base):
     referencia: Mapped["DocumentoVenta | None"] = relationship(remote_side=[id])
     lineas: Mapped[list["LineaVenta"]] = relationship(cascade="all, delete-orphan")
     aplicaciones: Mapped[list["AplicacionRecaudo"]] = relationship(back_populates="documento")
+    cruces: Mapped[list["CruceAnticipo"]] = relationship(back_populates="documento")
+
+    @property
+    def fecha_reversion(self):
+        """Solo NC: fecha en que cuenta la reteIVA que reversa."""
+        return self.reteiva_reversada_fecha or self.fecha
 
     @property
     def signo(self):
@@ -273,14 +283,26 @@ class Recaudo(Base):
     banco: Mapped[Banco] = relationship()
     aplicaciones: Mapped[list["AplicacionRecaudo"]] = relationship(
         back_populates="recaudo", cascade="all, delete-orphan")
+    cruces: Mapped[list["CruceAnticipo"]] = relationship(back_populates="recaudo")
 
     @property
     def aplicado(self):
         return sum((a.valor for a in self.aplicaciones), CERO)
 
     @property
-    def sin_aplicar(self):
+    def cruzado(self):
+        """Parte del anticipo que se cruzó después con facturas (cada cruce con su propia fecha)."""
+        return sum((c.valor for c in self.cruces), CERO)
+
+    @property
+    def anticipo_inicial(self):
+        """Lo que quedó como anticipo (280505) en la fecha del recaudo."""
         return self.valor - self.aplicado
+
+    @property
+    def sin_aplicar(self):
+        """Anticipo todavía disponible para cruzar con facturas."""
+        return self.valor - self.aplicado - self.cruzado
 
 
 class AplicacionRecaudo(Base):
@@ -292,6 +314,22 @@ class AplicacionRecaudo(Base):
 
     recaudo: Mapped[Recaudo] = relationship(back_populates="aplicaciones")
     documento: Mapped[DocumentoVenta] = relationship(back_populates="aplicaciones")
+
+
+class CruceAnticipo(Base):
+    """Aplicación de un anticipo de cliente (lo que un recaudo dejó sin aplicar) a una factura. Es un documento propio,
+    con la fecha del cruce: no modifica el recaudo ni el periodo en que se recibió el dinero."""
+    __tablename__ = "cruces_anticipo"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    fecha: Mapped[date] = mapped_column(Date, index=True)
+    recaudo_id: Mapped[int] = mapped_column(ForeignKey("recaudos.id"))
+    documento_id: Mapped[int] = mapped_column(ForeignKey("documentos_venta.id"))
+    valor: Mapped[Decimal] = mapped_column(Dinero)
+    notas: Mapped[str | None] = mapped_column(Text)
+    creado: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+
+    recaudo: Mapped[Recaudo] = relationship(back_populates="cruces")
+    documento: Mapped[DocumentoVenta] = relationship(back_populates="cruces")
 
 
 class OtroIngreso(Base):

@@ -14,13 +14,13 @@
 <div class="tarjeta tabla-scroll">
   {% if filas %}
   <table>
-    <tr><th>Factura</th><th>Fecha</th><th>Vence</th><th class="n">Valor</th><th class="n">ReteIVA</th><th class="n">Abonos y NC</th><th class="n">Saldo</th><th class="n">Días vencida</th></tr>
+    <tr><th>Factura</th><th>Fecha</th><th>Vence</th><th class="n">Valor</th><th class="n">ReteIVA</th><th class="n">Notas crédito</th><th class="n">Abonos</th><th class="n">Saldo</th><th class="n">Días vencida</th></tr>
     {% for f in filas %}
     <tr><td><a href="/ventas/{{ f.doc.id }}">{{ f.numero }}</a></td><td>{{ f.fecha|fecha }}</td><td>{{ f.vencimiento|fecha }}</td>
-      <td class="n">{{ f.total|pesos }}</td><td class="n">{{ f.reteiva|pesos }}</td><td class="n">{{ f.abonos|pesos }}</td>
+      <td class="n">{{ f.total|pesos }}</td><td class="n">{{ f.reteiva|pesos }}</td><td class="n">{{ f.notas|pesos }}</td><td class="n">{{ f.abonos|pesos }}</td>
       <td class="n">{{ f.saldo|pesos }}</td><td class="n">{% if f.dias > 0 %}<span class="etiqueta crit">{{ f.dias }}</span>{% else %}—{% endif %}</td></tr>
     {% endfor %}
-    <tr class="total"><td colspan="6">Total a pagar</td><td class="n">{{ total|pesos }}</td><td></td></tr>
+    <tr class="total"><td colspan="7">Total a pagar</td><td class="n">{{ total|pesos }}</td><td></td></tr>
   </table>
   {% else %}<p class="vacio">El cliente está al día.</p>{% endif %}
   {% if anticipo > 0 %}<p class="mensaje info">El cliente tiene anticipos sin aplicar por {{ anticipo|pesos }}.</p>{% endif %}

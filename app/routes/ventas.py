@@ -8,7 +8,7 @@ from ..config import TARIFA_IVA, TARIFA_RETEIVA
 from ..db import Session
 from .. import formato
 from ..formato import pesos
-from ..models import CERO, Asiento, Asunto, Banco, DocumentoVenta, LineaVenta, Recaudo, Tercero
+from ..models import CERO, Asiento, Asunto, Banco, CruceAnticipo, DocumentoVenta, LineaVenta, Recaudo, Tercero
 from . import XLSX, anio_arg, check, descargar, dinero, entero_requerido, explicar, fecha_arg, paginar, paginar_lista
 
 bp = Blueprint("ventas", __name__)
@@ -105,17 +105,13 @@ def nueva():
                 ref = s.get(DocumentoVenta, doc.referencia_id)
                 if ref is None or ref.cliente_id != cliente.id:
                     raise ValueError("La factura afectada debe ser del mismo cliente.")
-                # La reteIVA es una retención que practica el cliente al pagar, no una rebaja: una NC puede anular la
-                # factura completa aunque el saldo "cobrable" ya la descuente.
-                tope = cartera.saldo_documento(s, ref) + (ref.reteiva_valor if ref.reteiva_aplica else CERO)
-                if doc.total > tope:
-                    from ..formato import pesos
-                    raise ValueError(f"La nota crédito ({pesos(doc.total)}) supera el saldo pendiente de la factura "
-                                     f"{ref.numero} ({pesos(tope)}).")
+                if ref.anulada or ref.tipo == "NC":
+                    raise ValueError("La nota crédito debe afectar una factura vigente.")
+                saldo_previo = cartera.saldo_documento(s, ref)  # para el mensaje: el saldo antes de esta NC
                 doc.asunto_id = doc.asunto_id or ref.asunto_id
             doc.lineas.append(LineaVenta(descripcion=request.form.get("descripcion") or "Honorarios", base=base,
                                          iva_pct=contab.d(TARIFA_IVA * 100) if iva else 0, iva=iva))
-            if doc.tipo != "NC" and cliente.aplica_reteiva:
+            if doc.tipo != "NC" and cliente.aplica_reteiva and iva > 0:
                 doc.reteiva_aplica = True
                 doc.reteiva_valor = contab.redondear(iva * contab.d(TARIFA_RETEIVA), "1")
                 doc.reteiva_fecha = doc.fecha
@@ -123,6 +119,14 @@ def nueva():
             s.add(doc)
             s.flush()
             contab.contabilizar_venta(s, doc)
+            if doc.tipo == "NC":
+                # La NC reversa la parte proporcional de la reteIVA de la factura (que ya no se descuenta del
+                # saldo), así que puede anularla completa; lo que no puede es dejarla con saldo negativo.
+                cartera.repartir_reversion_reteiva(s, ref)
+                saldo = cartera.saldo_documento(s, ref)
+                if saldo < 0:
+                    raise ValueError(f"La nota crédito ({pesos(doc.total)}) supera el saldo pendiente de la factura "
+                                     f"{ref.numero} ({pesos(saldo_previo)}).")
             doc.pdf_archivo = archivos.guardar_upload("ventas", request.files.get("pdf"))  # al final: si algo falla no queda un PDF huérfano
             s.commit()
             flash(f"{doc.numero} registrada.", "ok")
@@ -143,15 +147,18 @@ def detalle(id):
         accion = request.form.get("accion")
         notas_asociadas = s.query(DocumentoVenta).filter_by(referencia_id=doc.id).count()
         if accion == "eliminar":
-            if doc.aplicaciones:
-                flash("No se puede eliminar: tiene recaudos aplicados. Elimine primero los recaudos.", "error")
+            if doc.aplicaciones or doc.cruces:
+                flash("No se puede eliminar: tiene recaudos o anticipos aplicados. Elimínelos primero.", "error")
                 return redirect(url_for("ventas.detalle", id=id))
             if notas_asociadas:
                 flash("No se puede eliminar: tiene notas crédito asociadas. Elimine primero las notas.", "error")
                 return redirect(url_for("ventas.detalle", id=id))
             try:
+                ref = doc.referencia if doc.tipo == "NC" else None
                 contab.borrar_asientos(s, f"venta:{doc.id}")
                 s.delete(doc)
+                if ref is not None:
+                    cartera.repartir_reversion_reteiva(s, ref)  # las demás NC pueden reversar otra parte
                 s.commit()
                 flash("Documento eliminado.", "ok")
                 return redirect(url_for("ventas.lista"))
@@ -168,7 +175,10 @@ def detalle(id):
     notas = s.query(DocumentoVenta).filter_by(referencia_id=doc.id).all()
     asientos = s.query(Asiento).filter_by(origen=f"venta:{doc.id}").all()
     asuntos = s.query(Asunto).filter_by(cliente_id=doc.cliente_id).order_by(Asunto.estado, Asunto.nombre).all()
-    return render_template("ventas/detalle.html", doc=doc, saldo=cartera.saldo_documento(s, doc), asuntos=asuntos,
+    saldo = cartera.saldo_documento(s, doc)
+    anticipos = cartera.anticipos_disponibles(s, doc.cliente_id) if saldo > 0 and doc.tipo != "NC" else []
+    return render_template("ventas/detalle.html", doc=doc, saldo=saldo, asuntos=asuntos, anticipos=anticipos,
+                           fecha_cruce=max([doc.fecha] + [r.fecha for r in anticipos[:1]]),
                            estado=cartera.estado_documento(s, doc), notas=notas, asientos=asientos,
                            reteiva_sugerida=contab.redondear(doc.iva * contab.d(TARIFA_RETEIVA), "1"),
                            bancos=s.query(Banco).filter_by(activo=True).all())
@@ -184,6 +194,7 @@ def _asunto_valido(s, cliente_id):
 
 
 def _actualizar_venta(s, doc, notas_asociadas):
+    antes = (doc.reteiva_aplica, doc.reteiva_valor, doc.reteiva_fecha, doc.anulada)
     doc.vencimiento = fecha_arg("vencimiento", doc.vencimiento)
     if "asunto_id" in request.form:
         doc.asunto_id = _asunto_valido(s, doc.cliente_id)
@@ -193,8 +204,8 @@ def _actualizar_venta(s, doc, notas_asociadas):
         raise ValueError("La reteIVA debe estar entre 0 y el IVA de la factura.")
     doc.reteiva_fecha = fecha_arg("reteiva_fecha", doc.fecha) if doc.reteiva_aplica else None
     doc.cert_recibido = check("cert_recibido")
-    if check("anulada") and not doc.anulada and (doc.aplicaciones or notas_asociadas):
-        raise ValueError("No se puede anular: tiene recaudos o notas crédito asociados. Elimínelos primero.")
+    if check("anulada") and not doc.anulada and (doc.aplicaciones or doc.cruces or notas_asociadas):
+        raise ValueError("No se puede anular: tiene recaudos, anticipos o notas crédito asociados. Elimínelos primero.")
     doc.anulada = check("anulada")
     doc.notas = request.form.get("notas") or None
     cert = archivos.guardar_upload("certificados", request.files.get("cert_archivo"))
@@ -206,6 +217,19 @@ def _actualizar_venta(s, doc, notas_asociadas):
     if check("recordar_reteiva"):
         doc.cliente.aplica_reteiva = doc.reteiva_aplica
     contab.contabilizar_venta(s, doc)
+    # La reversión de reteIVA de las NC depende de la reteIVA de la factura y de qué NC siguen vigentes: se recalcula
+    # solo si cambió alguno de esos datos (guardar el certificado no toca las NC ni su periodo).
+    factura = doc.referencia if doc.tipo == "NC" else (doc if notas_asociadas else None)
+    if factura is not None:
+        if (doc.reteiva_aplica, doc.reteiva_valor, doc.reteiva_fecha, doc.anulada) != antes:
+            cartera.repartir_reversion_reteiva(s, factura)
+        elif cartera.reversion_pendiente(s, factura):
+            # NC de una versión anterior sin la reversión: se completa si su periodo ya no está bloqueado
+            try:
+                with s.begin_nested():
+                    cartera.repartir_reversion_reteiva(s, factura)
+            except contab.ErrorContable:
+                pass  # sigue pendiente; el inicio lo avisa
     s.commit()
     flash("Cambios guardados.", "ok")
 
@@ -225,6 +249,9 @@ def pago_rapido(id):
         saldo = cartera.saldo_documento(s, doc)
         if saldo <= 0:
             raise ValueError("La factura no tiene saldo pendiente.")
+        if fecha_arg("fecha", date.today()) < doc.fecha:
+            raise ValueError("La fecha del pago es anterior a la factura. Regístrelo en Recaudos sin aplicarlo "
+                             "(queda como anticipo) y crúcelo después desde la factura.")
         rec = Recaudo(fecha=fecha_arg("fecha", date.today()), cliente_id=doc.cliente_id,
                       banco_id=entero_requerido("banco_id", "Seleccione el banco donde se recibió el pago."), valor=saldo,
                       medio_electronico=check("medio_electronico"), referencia=f"Pago {doc.numero}")
@@ -251,13 +278,18 @@ def recaudos():
                            paginas=paginas)
 
 
-def _abiertos_para(s, cliente_id, rec=None):
-    """Facturas abiertas del cliente; si se edita un recaudo, sus propias aplicaciones vuelven a contar como saldo."""
+def _abiertos_para(s, cliente_id, rec=None, hasta=None):
+    """Facturas abiertas del cliente; si se edita un recaudo, sus propias aplicaciones vuelven a contar como saldo.
+
+    Con `hasta` (fecha del recaudo) no ofrece facturas posteriores: el dinero recibido antes de la factura es un
+    anticipo y se cruza desde la factura con fecha propia. Se conservan las aplicaciones que el recaudo ya tenía."""
     propias = {a.documento_id: a.valor for a in rec.aplicaciones} if rec else {}
     filas = []
     q = s.query(DocumentoVenta).filter(DocumentoVenta.cliente_id == cliente_id, DocumentoVenta.tipo != "NC",
                                        DocumentoVenta.anulada.is_(False)).order_by(DocumentoVenta.fecha, DocumentoVenta.id)
     for doc in q:
+        if hasta is not None and doc.fecha > hasta and doc.id not in propias:
+            continue
         saldo = cartera.saldo_documento(s, doc) + propias.get(doc.id, CERO)
         if saldo > 0:
             filas.append((doc, saldo))
@@ -282,7 +314,18 @@ def _guardar_recaudo(s, rec, cliente_id):
     soporte = archivos.guardar_upload("recaudos", request.files.get("soporte"))
     if soporte:
         rec.soporte_archivo = soporte
-    abiertos = _abiertos_para(s, cliente_id, rec if rec.id else None)
+    abiertos = _abiertos_para(s, cliente_id, rec if rec.id else None, hasta=rec.fecha)
+    ofrecidas = {doc.id for doc, _ in abiertos}
+    for clave in request.form:
+        if not (clave.startswith("aplicar_") and clave[8:].isdigit()) or int(clave[8:]) in ofrecidas:
+            continue
+        posterior = s.get(DocumentoVenta, int(clave[8:]))
+        if posterior is not None and posterior.cliente_id == cliente_id and posterior.fecha > rec.fecha \
+                and dinero(clave) > 0:
+            raise ValueError(f"La factura {posterior.numero} ({posterior.fecha:%d/%m/%Y}) es posterior al recaudo: "
+                             "guarde el recaudo sin aplicarla y cruce el anticipo desde la factura.")
+    if rec.cruces and rec.fecha > min(c.fecha for c in rec.cruces):
+        raise ValueError("El recaudo no puede quedar con fecha posterior a los cruces de su anticipo.")
     s.add(rec)
     valores = {}
     for doc, saldo in abiertos:
@@ -291,8 +334,8 @@ def _guardar_recaudo(s, rec, cliente_id):
             raise ValueError(f"El abono a {doc.numero} supera su saldo.")
         valores[doc] = v
     cartera.registrar_aplicaciones(rec, valores)
-    if rec.aplicado > rec.valor:
-        raise ValueError("Lo aplicado a facturas supera el valor recibido.")
+    if rec.aplicado + rec.cruzado > rec.valor:
+        raise ValueError("Lo aplicado a facturas (incluidos los anticipos ya cruzados) supera el valor recibido.")
     if antes is not None:
         ahora = ({(a.documento.id if a.documento is not None else a.documento_id, a.valor) for a in rec.aplicaciones},
                  rec.medio_electronico, rec.fecha)
@@ -328,7 +371,8 @@ def nuevo_recaudo(id=None):
                 "referencia": rec.referencia or "", "notas": rec.notas or "",
                 "medio_electronico": "on" if rec.medio_electronico else "",
                 **{f"aplicar_{a.documento_id}": formato.entrada(a.valor) for a in rec.aplicaciones}}
-    abiertos = _abiertos_para(s, cliente_id, rec) if cliente_id else []
+    abiertos = (_abiertos_para(s, cliente_id, rec, hasta=fecha_arg("fecha") or (rec.fecha if rec else None))
+                if cliente_id else [])
     return render_template("ventas/recaudo_nuevo.html", clientes=_clientes(s), cliente_id=cliente_id, rec=rec,
                            abiertos=abiertos, bancos=s.query(Banco).filter_by(activo=True).all(), form=form)
 
@@ -346,6 +390,9 @@ def eliminar_recaudo(id):
     s = Session()
     rec = s.get(Recaudo, id) or _404()
     try:
+        if rec.cruces:
+            raise ValueError("su anticipo tiene cruces de anticipo con facturas. Elimine primero esos cruces desde "
+                             "cada factura.")
         bancos.liberar(s, "recaudo", rec.id)
         contab.borrar_asientos(s, f"recaudo:{rec.id}")
         s.delete(rec)
@@ -355,6 +402,42 @@ def eliminar_recaudo(id):
         s.rollback()
         flash(f"No se pudo eliminar: {explicar(e)}", "error")
     return redirect(url_for("ventas.recaudos"))
+
+
+@bp.route("/ventas/<int:id>/anticipo", methods=["POST"])
+def cruzar_anticipo(id):
+    """Aplica a la factura un anticipo del cliente, con documento y asiento propios fechados en el cruce."""
+    s = Session()
+    doc = s.get(DocumentoVenta, id) or _404()
+    try:
+        rec = s.get(Recaudo, entero_requerido("recaudo_id", "Elija el anticipo que se cruza."))
+        if rec is None:
+            raise ValueError("Elija el anticipo que se cruza.")
+        c = cartera.cruzar_anticipo(s, rec, doc, dinero("valor"), fecha_arg("fecha"),
+                                    notas=request.form.get("notas") or None)
+        s.commit()
+        flash(f"Anticipo cruzado: {pesos(c.valor)} del recaudo del {rec.fecha:%d/%m/%Y}, con fecha "
+              f"{c.fecha:%d/%m/%Y}.", "ok")
+    except Exception as e:  # noqa: BLE001
+        s.rollback()
+        flash(f"No se pudo cruzar el anticipo: {explicar(e)}", "error")
+    return redirect(url_for("ventas.detalle", id=id))
+
+
+@bp.route("/cruces/<int:id>/eliminar", methods=["POST"])
+def eliminar_cruce(id):
+    s = Session()
+    c = s.get(CruceAnticipo, id) or _404()
+    doc_id = c.documento_id
+    try:
+        contab.borrar_asientos(s, f"cruce:{c.id}")
+        s.delete(c)
+        s.commit()
+        flash("Cruce de anticipo eliminado: el valor vuelve a quedar como anticipo del cliente.", "ok")
+    except Exception as e:  # noqa: BLE001
+        s.rollback()
+        flash(f"No se pudo eliminar: {explicar(e)}", "error")
+    return redirect(url_for("ventas.detalle", id=doc_id))
 
 
 # ------------------------------------------------------------------ cartera
@@ -377,9 +460,12 @@ def cartera_edades():
 def _estado_cuenta(s, cliente, corte):
     filas = []
     for doc, saldo in cartera.documentos_abiertos(s, cliente.id, al=corte):
-        rete = doc.reteiva_valor if doc.reteiva_aplica else CERO
+        rete = cartera.reteiva_neta(s, doc, al=corte)  # solo la practicada hasta el corte, neta de la reversada
+        # Las notas crédito van aparte de los abonos: el cliente no pagó lo que la NC anuló
+        notas = sum((nc.total for nc in s.query(DocumentoVenta).filter_by(referencia_id=doc.id, tipo="NC",
+                                                                           anulada=False) if nc.fecha <= corte), CERO)
         filas.append({"numero": doc.numero, "fecha": doc.fecha, "vencimiento": doc.vencimiento, "total": doc.total,
-                      "reteiva": rete, "abonos": doc.total - rete - saldo, "saldo": saldo,
+                      "reteiva": rete, "notas": notas, "abonos": doc.total - rete - notas - saldo, "saldo": saldo,
                       "dias": (corte - (doc.vencimiento or doc.fecha)).days, "doc": doc})
     return filas, sum((f["saldo"] for f in filas), CERO)
 
@@ -483,9 +569,14 @@ def recordatorios():
 @bp.route("/certificados")
 def certificados():
     s = Session()
-    docs = (s.query(DocumentoVenta).filter(DocumentoVenta.reteiva_aplica.is_(True), DocumentoVenta.anulada.is_(False))
+    docs = (s.query(DocumentoVenta).filter(DocumentoVenta.reteiva_aplica.is_(True), DocumentoVenta.anulada.is_(False),
+                                           DocumentoVenta.tipo != "NC")
             .order_by(DocumentoVenta.cert_recibido, DocumentoVenta.fecha).all())
+    # La reteIVA que reversaron las notas crédito no se certifica: una factura anulada por completo sale de la lista
+    reversada = cartera.reteiva_reversada_por_factura(s, [d.id for d in docs])
+    netas = {d.id: d.reteiva_valor - reversada.get(d.id, CERO) for d in docs}
+    docs = [d for d in docs if netas[d.id] > 0]
     pendientes = [d for d in docs if not d.cert_recibido]
-    return render_template("ventas/certificados.html", docs=docs,
-                           total_pendiente=sum((d.reteiva_valor for d in pendientes), CERO),
+    return render_template("ventas/certificados.html", docs=docs, netas=netas,
+                           total_pendiente=sum((netas[d.id] for d in pendientes), CERO),
                            n_pendientes=len(pendientes))

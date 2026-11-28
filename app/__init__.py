@@ -21,6 +21,7 @@ VERSION = "1.6.0"
 def _reparaciones_al_actualizar(session):
     """Correcciones de datos que una versión nueva aplica una sola vez sobre bases de versiones anteriores."""
     from . import contab
+    _reparar_reversion_reteiva(session)
     if contab.config(session, "reparacion_reteiva") == "si":
         return
     try:
@@ -33,6 +34,27 @@ def _reparaciones_al_actualizar(session):
     except Exception as e:  # noqa: BLE001 — nunca impide arrancar
         session.rollback()
         print(f"[actualización] no se pudo revisar la reteIVA de los pagos 2593: {e}")
+
+
+def _reparar_reversion_reteiva(session):
+    """Bases anteriores a la 1.6: sus notas crédito no reversaban la reteIVA de la factura. Se calcula una sola vez
+    en las que están fuera de periodos bloqueados o años cerrados; las demás las avisa el inicio."""
+    from . import cartera, contab
+    if contab.config(session, "reparacion_reversion_reteiva") == "si":
+        return
+    try:
+        reparadas, pendientes = cartera.reparar_reversion_reteiva(session)
+        contab.set_config(session, "reparacion_reversion_reteiva", "si")
+        session.commit()
+        if reparadas:
+            print(f"[actualización] reteIVA reversada por notas crédito en {len(reparadas)} factura(s): "
+                  + ", ".join(f.numero for f in reparadas))
+        if pendientes:
+            print(f"[actualización] {len(pendientes)} factura(s) con notas crédito en periodos bloqueados quedaron "
+                  "sin reversar la reteIVA: " + ", ".join(f.numero for f in pendientes))
+    except Exception as e:  # noqa: BLE001 — nunca impide arrancar
+        session.rollback()
+        print(f"[actualización] no se pudo revisar la reteIVA de las notas crédito: {e}")
 
 
 def create_app(datos_dir=None, respaldo_automatico=False):

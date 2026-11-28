@@ -38,7 +38,9 @@ def iva_detalle(anio, bim):
                                   g.signo * g.iva, g.signo * g.iva_desc_valor] for g in r.gastos]),
             "ReteIVA": (["Factura", "Fecha retención", "Cliente", "NIT", "Valor", "Certificado"],
                         [[v.numero, v.reteiva_fecha or v.fecha, v.cliente.nombre, v.cliente.nit, v.reteiva_valor,
-                          "Sí" if v.cert_recibido else "No"] for v in r.retenciones]),
+                          "Sí" if v.cert_recibido else "No"] if v.tipo != "NC" else
+                         [v.numero, v.fecha_reversion, v.cliente.nombre, v.cliente.nit, -v.reteiva_reversada,
+                          "Reversión por nota crédito"] for v in r.retenciones]),
         }
         return descargar(exportar.excel(hojas), f"iva_{anio}_bimestre{bim}.xlsx", XLSX)
     return render_template("impuestos/iva_detalle.html", r=r, anio=anio, bim=bim,

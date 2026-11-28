@@ -129,8 +129,16 @@ def resumen_iva(session, inicio: date, fin: date) -> ResumenIVA:
                           DocumentoVenta.tipo != "NC",
                           func.coalesce(DocumentoVenta.reteiva_fecha, DocumentoVenta.fecha).between(inicio, fin))
                   .order_by(DocumentoVenta.fecha).all())
-    r.retenciones = candidatos
-    r.reteiva = sum((v.reteiva_valor for v in candidatos), CERO)
+    # Notas crédito que reversaron en el periodo parte de la reteIVA de la factura que anulan (en la fecha de la
+    # reversión: la de la NC, o la de la retención si el cliente la practicó después)
+    fecha_rev = func.coalesce(DocumentoVenta.reteiva_reversada_fecha, DocumentoVenta.fecha)
+    reversiones = (session.query(DocumentoVenta)
+                   .filter(DocumentoVenta.tipo == "NC", DocumentoVenta.anulada.is_(False),
+                           DocumentoVenta.reteiva_reversada != 0, fecha_rev.between(inicio, fin))
+                   .order_by(fecha_rev).all())
+    r.retenciones = candidatos + reversiones
+    r.reteiva = (sum((v.reteiva_valor for v in candidatos), CERO)
+                 - sum((v.reteiva_reversada for v in reversiones), CERO))
     return r
 
 
@@ -203,34 +211,48 @@ def _recaudos_con_documentos(session, inicio, fin, solo_electronicos=False):
     return q.all()
 
 
-def _ingreso_recaudado(session, recaudos) -> Decimal:
-    """Parte de ingreso (sin IVA) de lo aplicado a facturas en los recaudos.
+def _cruces_del_periodo(session, inicio, fin, solo_electronicos=False):
+    """Anticipos de clientes cruzados con facturas en el periodo: el ingreso se percibe en la fecha del cruce."""
+    from .models import CruceAnticipo
+    q = (session.query(CruceAnticipo).filter(CruceAnticipo.fecha.between(inicio, fin))
+         .options(selectinload(CruceAnticipo.documento), selectinload(CruceAnticipo.recaudo)))
+    if solo_electronicos:
+        q = q.join(Recaudo).filter(Recaudo.medio_electronico.is_(True))
+    return q.all()
 
-    Cada aplicación reconoce, en proporción a lo pagado, el ingreso que le faltaba a la factura sobre lo que le faltaba
-    por cobrar a la fecha del recaudo: total menos reteIVA, menos las notas crédito con fecha hasta ese día y menos lo
-    ya aplicado antes. Así una nota crédito posterior no cambia lo reconocido en recaudos anteriores (bimestres ya
-    declarados) y lo reconocido por factura nunca supera su ingreso neto de las notas a esa fecha."""
-    por_aplicacion = {}
+
+def _ingreso_percibido(session, aplicaciones, cruces) -> Decimal:
+    """Parte de ingreso (sin IVA) de lo cobrado en el periodo: abonos de recaudos (`aplicaciones`) y anticipos cruzados
+    (`cruces`, que cuentan en la fecha del cruce).
+
+    Cada abono reconoce, en proporción a lo pagado, el ingreso que le faltaba a la factura sobre lo que le faltaba
+    por cobrar a su fecha: total menos reteIVA, menos las notas crédito con fecha hasta ese día y menos lo ya abonado
+    antes. Así una nota crédito posterior no cambia lo reconocido en abonos anteriores (bimestres ya declarados) y lo
+    reconocido por factura nunca supera su ingreso neto de las notas a esa fecha."""
+    calculado = {}
+
+    def secuencia(doc):
+        eventos = [(a.recaudo.fecha, 0, a.id, ("ap", a.id), a.valor) for a in doc.aplicaciones]
+        eventos += [(c.fecha, 1, c.id, ("cr", c.id), c.valor) for c in doc.cruces]
+        notas = session.query(DocumentoVenta).filter_by(referencia_id=doc.id, tipo="NC", anulada=False).all()
+        reteiva = doc.reteiva_valor if doc.reteiva_aplica else CERO
+        reconocido = cobrado = CERO
+        for fecha, _, _, clave, valor_abono in sorted(eventos):
+            previas = [n for n in notas if n.fecha <= fecha]
+            por_reconocer = doc.ingreso - sum((n.ingreso for n in previas), CERO) - reconocido
+            por_cobrar = doc.total - reteiva - sum((n.total for n in previas), CERO) - cobrado
+            valor = CERO
+            if por_cobrar > 0 and por_reconocer > 0:
+                valor = min(valor_abono * por_reconocer / por_cobrar, por_reconocer)
+            calculado[clave] = valor
+            reconocido += valor
+            cobrado += valor_abono
+
     total = CERO
-    for rec in recaudos:
-        for ap in rec.aplicaciones:
-            doc = ap.documento
-            if ap.id not in por_aplicacion:
-                notas = session.query(DocumentoVenta).filter_by(referencia_id=doc.id, tipo="NC", anulada=False).all()
-                reteiva = doc.reteiva_valor if doc.reteiva_aplica else CERO
-                reconocido = cobrado = CERO
-                for a in sorted(doc.aplicaciones, key=lambda a: (a.recaudo.fecha, a.recaudo_id, a.id)):
-                    fecha = a.recaudo.fecha
-                    previas = [n for n in notas if n.fecha <= fecha]
-                    por_reconocer = doc.ingreso - sum((n.ingreso for n in previas), CERO) - reconocido
-                    por_cobrar = doc.total - reteiva - sum((n.total for n in previas), CERO) - cobrado
-                    valor = CERO
-                    if por_cobrar > 0 and por_reconocer > 0:
-                        valor = min(a.valor * por_reconocer / por_cobrar, por_reconocer)
-                    por_aplicacion[a.id] = valor
-                    reconocido += valor
-                    cobrado += a.valor
-            total += por_aplicacion.get(ap.id, CERO)
+    for clave, doc in [(("ap", a.id), a.documento) for a in aplicaciones] + [(("cr", c.id), c.documento) for c in cruces]:
+        if clave not in calculado:
+            secuencia(doc)
+        total += calculado.get(clave, CERO)
     return total
 
 
@@ -238,7 +260,8 @@ def ingresos_brutos(session, inicio: date, fin: date, base: str | None = None) -
     """Ingresos brutos (ordinarios y extraordinarios) del periodo, netos de notas crédito."""
     base = base or contab.config(session, "simple_base", "causacion")
     if base == "caja":
-        total = _ingreso_recaudado(session, _recaudos_con_documentos(session, inicio, fin))
+        total = _ingreso_percibido(session, [ap for rec in _recaudos_con_documentos(session, inicio, fin)
+                                             for ap in rec.aplicaciones], _cruces_del_periodo(session, inicio, fin))
         # cuentas en participación: lo que el socio gestor transfirió en el periodo (no lleva IVA)
         from .models import PagoParticipacion
         total += sum((p.valor for p in session.query(PagoParticipacion)
@@ -352,7 +375,9 @@ def declaracion_simple(session, anio) -> DeclaracionSimple:
     t = tarifa(ingresos, anio, cfg.SIMPLE_TARIFA_ANUAL, session)
     impuesto = redondeo_dian(max(ingresos, CERO) * t)
     # Ingresos recibidos por tarjetas y medios electrónicos (art. 912 E.T.), sin IVA.
-    electronicos = _ingreso_recaudado(session, _recaudos_con_documentos(session, inicio, fin, solo_electronicos=True))
+    electronicos = _ingreso_percibido(
+        session, [ap for rec in _recaudos_con_documentos(session, inicio, fin, solo_electronicos=True) for ap in rec.aplicaciones],
+        _cruces_del_periodo(session, inicio, fin, solo_electronicos=True))
     descuento = redondeo_dian(electronicos * contab.d(cfg.SIMPLE_DESCUENTO_MEDIOS_ELECTRONICOS))
     descuento = min(descuento, impuesto)
     recibos = session.query(PagoImpuesto).filter_by(formulario="2593", anio=anio).all()

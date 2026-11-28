@@ -514,8 +514,13 @@ def test_editar_recaudo_aplica_anticipo(cliente_web, s):
     rec = s.query(Recaudo).one()
     assert rec.sin_aplicar == D("1190000") and reportes.saldo_cuenta(s, "280505") == D("-1190000")
     assert cliente_web.get(f"/recaudos/{rec.id}").status_code == 200
+    # El anticipo de agosto no se aplica editando el recaudo (la factura es de septiembre): se cruza desde la
+    # factura, con fecha propia (auditoría 1.6.0)
     r = cliente_web.post(f"/recaudos/{rec.id}", data={"guardar": "1", "fecha": "2026-08-20", "banco_id": "1",
                                                       "valor": "1190000", f"aplicar_{doc.id}": "1190000"})
+    assert r.status_code == 200 and "posterior al recaudo" in r.get_data(as_text=True)
+    r = cliente_web.post(f"/ventas/{doc.id}/anticipo", data={"recaudo_id": rec.id, "valor": "1190000",
+                                                              "fecha": "2026-09-01"})
     assert r.status_code == 302
     s.expire_all()
     doc = s.get(DocumentoVenta, doc.id)
