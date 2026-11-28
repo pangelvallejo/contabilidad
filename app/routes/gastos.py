@@ -257,11 +257,14 @@ def revisar():
                     raise ValueError("forma de pago no válida")
                 if forma == "contado" and g.pagos:
                     raise ValueError("tiene pagos registrados; elimínelos antes de marcarlo de contado")
+                conciliado_antes = (g.forma_pago, g.cuenta_pago)
                 if g.tipo_soporte == "NC" and g.referencia is not None:
                     forma = g.forma_pago_nota_credito(g.referencia, forma)  # la misma regla que el formulario
                 g.forma_pago = forma
                 _validar_factura_con_nc(g)
                 g.cuenta_pago = _cuenta_de_pago(s, request.form.get(f"cuenta_{gid}")) if g.forma_pago == "contado" else None
+                bancos.exigir_sin_conciliar(s, "gasto", g.id, conciliado_antes, (g.forma_pago, g.cuenta_pago),
+                                            fecha_antes=g.fecha)
                 g.recurrente = request.form.get(f"rec_{gid}") == "on"
                 g.revisado = True
                 s.flush()
@@ -330,7 +333,11 @@ def detalle(id):
                 # Sus pagos y notas crédito quedarían colgados de una NC y su efecto en 2205 no saldría en ningún informe
                 raise ValueError("La factura tiene pagos o notas crédito asociadas; elimínelos antes de cambiarla a "
                                  "nota crédito.")
+            conciliado_antes = (g.total, g.forma_pago, g.cuenta_pago, g.fecha, g.tipo_soporte == "NC")
             _llenar_gasto(s, g)
+            bancos.exigir_sin_conciliar(s, "gasto", g.id, conciliado_antes,
+                                        (g.total, g.forma_pago, g.cuenta_pago, g.fecha, g.tipo_soporte == "NC"),
+                                        fecha_antes=fecha_anterior)
             if (g.subtotal, g.iva, g.otros_impuestos, g.iva_descontable, g.categoria_id, g.tipo_soporte, g.fecha) != antes:
                 contab.verificar_periodo(s, fecha_anterior)
                 if g.fecha != fecha_anterior:

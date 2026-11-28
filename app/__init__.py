@@ -99,10 +99,13 @@ def create_app(datos_dir=None, respaldo_automatico=False):
     def _contexto():
         from flask import request
         from .contab import config as cfg
-        from .sistema import es_local
+        from .sistema import ARCHIVO_RESTAURAR, es_local
         s = Session()
         return {"empresa_nombre": cfg(s, "empresa_nombre", ""), "hoy": date.today(), "version": VERSION,
-                "local": es_local(request.remote_addr or "")}
+                "local": es_local(request.remote_addr or ""),
+                # Aviso permanente: lo que se registre antes de reiniciar no quedará en la base restaurada
+                "restauracion_pendiente": (config.DATOS_DIR / ARCHIVO_RESTAURAR).exists(),
+                "restaurado": app.config.get("RESTAURADO")}
 
     @app.route("/salud")
     def salud():
@@ -125,7 +128,9 @@ def create_app(datos_dir=None, respaldo_automatico=False):
     def _control_acceso():
         """Desde el propio computador no pide clave; desde otro equipo de la red, sí (si está activado)."""
         from flask import flash, redirect, render_template, request, session as sesion, url_for
-        from .sistema import acceso_red_activo, es_local, misma_origen
+        from .sistema import acceso_red_activo, es_local, host_permitido, huella_clave, misma_origen
+        if not host_permitido(request):
+            abort(400)  # DNS rebinding: un sitio externo con el nombre de su dominio apuntando a este equipo
         if request.method == "POST" and not misma_origen(request):
             abort(403)
         if request.endpoint == "static" or es_local(request.remote_addr or ""):
@@ -134,7 +139,9 @@ def create_app(datos_dir=None, respaldo_automatico=False):
         if not acceso_red_activo(s):
             abort(403)
         if sesion.get("autenticado"):
-            return None
+            if sesion.get("huella_clave") == huella_clave(s, app.secret_key):
+                return None
+            sesion.clear()  # la clave cambió desde que este equipo inició sesión: debe volver a ingresarla
         if request.path == "/acceso":
             if request.method == "POST":
                 from .contab import config as cfg
@@ -147,6 +154,7 @@ def create_app(datos_dir=None, respaldo_automatico=False):
                                          cfg(s, "clave_acceso", "").encode("utf-8")):
                     intentos_acceso.limpiar(ip)
                     sesion["autenticado"] = True
+                    sesion["huella_clave"] = huella_clave(s, app.secret_key)
                     sesion.permanent = True
                     from .routes import destino_seguro
                     return redirect(destino_seguro(request.form.get("siguiente"), "/"))

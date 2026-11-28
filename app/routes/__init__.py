@@ -71,8 +71,20 @@ def check(nombre):
 
 
 def descargar(contenido: bytes, nombre: str, tipo: str):
+    # El nombre puede venir de datos del usuario (el nombre de un banco): sin comillas, barras ni caracteres que
+    # Windows o el encabezado HTTP no admiten.
+    import unicodedata
+    from urllib.parse import quote
+    nombre = re.sub(r'[\x00-\x1f\x7f-\x9f"\\/:*?<>|\[\]]', "-", nombre)
+    # El servidor escribe los encabezados en latin-1: lo que no quepa (—, comillas tipográficas, emoji) se aproxima
+    # o se reemplaza en `filename`, y el nombre completo va en `filename*` (RFC 5987), que leen los navegadores.
+    respaldo = "".join(c if ord(c) < 256 else
+                       (unicodedata.normalize("NFKD", c).encode("latin-1", "ignore").decode("latin-1") or "-")
+                       for c in nombre)
+    respaldo = re.sub(r'[\x00-\x1f\x7f-\x9f"\\]', "-", respaldo)
     return Response(contenido, mimetype=tipo,
-                    headers={"Content-Disposition": f'attachment; filename="{nombre}"'})
+                    headers={"Content-Disposition": f"attachment; filename=\"{respaldo}\"; "
+                                                    f"filename*=UTF-8''{quote(nombre, safe='')}"})
 
 
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"

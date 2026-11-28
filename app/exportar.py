@@ -1,5 +1,6 @@
 """Exportación a Excel y PDF (estado de cuenta)."""
 import io
+import re
 from datetime import date
 from decimal import Decimal
 
@@ -19,7 +20,8 @@ def excel(hojas: dict) -> bytes:
     wb = Workbook()
     wb.remove(wb.active)
     for nombre, (encabezados, filas) in hojas.items():
-        ws = wb.create_sheet(nombre[:31])
+        # Excel no admite / \ : * ? [ ] en el nombre de la hoja (p. ej. un banco llamado «Ahorros 1/2»)
+        ws = wb.create_sheet(re.sub(r"[\\/:*?\[\]]", "-", str(nombre))[:31].strip("'") or "Hoja")
         ws.append(encabezados)
         for celda in ws[1]:
             celda.font = Font(bold=True, color="FFFFFF")

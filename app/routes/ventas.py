@@ -300,6 +300,7 @@ def _guardar_recaudo(s, rec, cliente_id):
     # Cambiar a qué facturas se aplica el dinero o el indicador de medio electrónico no altera el asiento, pero sí la
     # cartera y el descuento del F260 del periodo: cuenta como modificación del periodo bloqueado.
     antes = ({(a.documento_id, a.valor) for a in rec.aplicaciones}, rec.medio_electronico, rec.fecha) if rec.id else None
+    conciliado_antes = (rec.banco_id, rec.valor, rec.fecha)
     rec.fecha = fecha_arg("fecha", date.today())
     if not cliente_id or s.get(Tercero, cliente_id) is None:
         raise ValueError("Seleccione el cliente.")
@@ -311,6 +312,8 @@ def _guardar_recaudo(s, rec, cliente_id):
     rec.notas = request.form.get("notas") or None
     if rec.valor <= 0:
         raise ValueError("El valor recibido debe ser mayor que cero.")
+    bancos.exigir_sin_conciliar(s, "recaudo", rec.id, conciliado_antes, (rec.banco_id, rec.valor, rec.fecha),
+                                fecha_antes=conciliado_antes[2])
     soporte = archivos.guardar_upload("recaudos", request.files.get("soporte"))
     if soporte:
         rec.soporte_archivo = soporte

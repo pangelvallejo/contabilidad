@@ -15,6 +15,7 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 
 from . import config, contab
+from .db import soltar_bloqueo
 
 RAIZ = Path(__file__).resolve().parents[1]  # carpeta del programa (donde están iniciar.bat y app/)
 REPO_DEFECTO = "pangelvallejo/contabilidad"
@@ -55,7 +56,9 @@ def instalacion_portable() -> bool:
 def verificar_actualizacion(session):
     """Consulta el último lanzamiento en GitHub. Devuelve dict con version, hay_nueva, url_zip, notas."""
     url = f"https://api.github.com/repos/{_repo(session)}/releases/latest"
-    with urlopen(_peticion(url, session), timeout=20) as r:
+    peticion = _peticion(url, session)
+    soltar_bloqueo(session)  # la consulta a GitHub puede tardar: sin retener la base mientras tanto
+    with urlopen(peticion, timeout=20) as r:
         datos = json.loads(r.read().decode("utf-8"))
     version = datos.get("tag_name", "")
     # Instalación portable: el paquete con Python. Instalación con iniciar.bat: solo el código fuente.
@@ -76,7 +79,9 @@ def descargar_actualizacion(session, info):
     destino.mkdir(parents=True)
     # El zipball de la API (instalación con iniciar.bat) responde 415 si se pide application/octet-stream;
     # los archivos adjuntos del lanzamiento (portable) se descargan igual con */*.
-    with urlopen(_peticion(info["url_zip"], session, aceptar="*/*"), timeout=300) as r:
+    peticion = _peticion(info["url_zip"], session, aceptar="*/*")
+    soltar_bloqueo(session)  # la descarga puede tardar minutos: sin retener la base mientras tanto
+    with urlopen(peticion, timeout=300) as r:
         contenido = r.read()
     return preparar_actualizacion(contenido, destino)
 
@@ -100,16 +105,19 @@ def preparar_actualizacion(contenido_zip: bytes, destino: Path) -> Path:
     script = destino / "aplicar_actualizacion.bat"
     # Copia todo menos los datos del usuario y el entorno de Python ya instalado; luego reinicia.
     # chcp 65001: el archivo está en UTF-8 para que funcionen rutas con tildes (C:\Users\Ángel).
+    def bat(ruta):  # en un .bat, '%' se expande aunque vaya entre comillas: '%%' es el '%' literal
+        return str(ruta).replace("%", "%%")
+
     contenido = (
         "@echo off\r\n"
         "chcp 65001 >nul\r\n"
         "timeout /t 3 /nobreak >nul\r\n"
-        f'robocopy "{origen}" "{RAIZ}" /E /XD {" ".join(no_copiar)} /XF {" ".join(excluir)} /NFL /NDL /NJH /NJS >nul\r\n'
+        f'robocopy "{bat(origen)}" "{bat(RAIZ)}" /E /XD {" ".join(no_copiar)} /XF {" ".join(excluir)} /NFL /NDL /NJH /NJS >nul\r\n'
         "if errorlevel 8 (\r\n"
         "  echo No se pudieron copiar los archivos de la actualizacion. Cierre el programa y vuelva a intentarlo.\r\n"
         "  pause\r\n"
         ")\r\n"
-        f'start "" /d "{RAIZ}" "{RAIZ / iniciador}"\r\n')
+        f'start "" /d "{bat(RAIZ)}" "{bat(RAIZ / iniciador)}"\r\n')
     script.write_bytes(contenido.encode("utf-8"))  # bytes: evita que Windows duplique el retorno de carro
     return script
 
@@ -315,6 +323,54 @@ def ip_local():
 
 def es_local(direccion: str) -> bool:
     return direccion in ("127.0.0.1", "::1", "localhost")
+
+
+def host_permitido(request) -> bool:
+    """Protección contra DNS rebinding: una página web cuyo dominio se hace apuntar a 127.0.0.1 llega con su propio
+    nombre en el encabezado Host (y Origin coincide con él). Solo se aceptan nombres que un sitio externo no controla:
+    localhost, una dirección IP escrita como tal (127.0.0.1, ::1 o la IP del equipo en la red, como la muestra
+    Configuración) y, con el acceso en red activado, el nombre de este computador."""
+    import ipaddress
+    from urllib.parse import urlsplit
+    try:
+        nombre = urlsplit("//" + (request.host or "")).hostname
+    except ValueError:
+        return False
+    if not nombre:
+        return False
+    if nombre == "localhost":
+        return True
+    try:
+        ipaddress.ip_address(nombre)
+        return True
+    except ValueError:
+        pass
+    equipo = socket.gethostname().lower()
+    if nombre not in (equipo, f"{equipo}.local", f"{equipo}.lan"):
+        return False
+    from .db import Session
+    return acceso_red_activo(Session())
+
+
+def huella_clave(session, secreto) -> str:
+    """Huella de la clave de acceso en red guardada en la sesión del equipo remoto: si la clave cambia, las sesiones
+    abiertas con la anterior dejan de valer. También dejan de valer al desactivar el acceso en red
+    (`version_acceso`, ver cerrar_sesiones_red): volver a activarlo con la misma clave no las revive."""
+    import hashlib
+    import hmac
+    clave = contab.config(session, "clave_acceso", "") or ""
+    version = contab.config(session, "version_acceso", "0") or "0"
+    return hmac.new(str(secreto).encode("utf-8"), f"{version}\x00{clave}".encode("utf-8"),
+                    hashlib.sha256).hexdigest()[:32]
+
+
+def cerrar_sesiones_red(session):
+    """Invalida las sesiones abiertas desde otros equipos (cambia la huella de huella_clave)."""
+    try:
+        version = int(contab.config(session, "version_acceso", "0") or 0)
+    except ValueError:
+        version = 0
+    contab.set_config(session, "version_acceso", str(version + 1))
 
 
 def misma_origen(request) -> bool:
