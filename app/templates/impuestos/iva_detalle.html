@@ -9,6 +9,7 @@
   <div class="tarjeta"><h2>Liquidación</h2>
     <table class="liquidacion">
       <tr><td>Ingresos gravados (base)</td><td class="n">{{ r.ingresos_gravados|pesos }}</td></tr>
+      {% if r.ingresos_no_gravados %}<tr><td>Ingresos sin IVA (exentos, excluidos o no gravados)</td><td class="n">{{ r.ingresos_no_gravados|pesos }}</td></tr>{% endif %}
       <tr><td>IVA generado</td><td class="n">{{ r.iva_generado|pesos }}</td></tr>
       <tr><td>(−) IVA de notas crédito</td><td class="n">{{ r.iva_devoluciones|pesos }}</td></tr>
       <tr><td>(−) IVA descontable</td><td class="n">{{ r.iva_descontable|pesos }}</td></tr>

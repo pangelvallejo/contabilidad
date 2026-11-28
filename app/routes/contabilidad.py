@@ -204,7 +204,8 @@ def paquete():
               c.periodo_hasta or "", c.valor, cob, c.valor - cob, c.referencia or ""]
              for c in certs for cob in [sum((p.valor for p in c.pagos if p.fecha <= hasta), CERO)]]),  # al corte
         "IVA": (["Concepto", "Valor"],
-                [["Ingresos gravados", iva.ingresos_gravados], ["IVA generado", iva.iva_generado_neto],
+                [["Ingresos gravados", iva.ingresos_gravados], ["Ingresos sin IVA", iva.ingresos_no_gravados],
+                 ["IVA generado", iva.iva_generado_neto],
                  ["IVA descontable", iva.iva_descontable], ["ReteIVA", iva.reteiva], ["Neto", iva.neto]]),
         "Cartera": (["Cliente", "NIT", "Total por cobrar"], [[f["cliente"].nombre, f["cliente"].nit, f["total"]] for f in cart]),
     }

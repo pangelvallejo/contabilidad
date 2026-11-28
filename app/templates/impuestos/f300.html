@@ -9,14 +9,17 @@
   <div class="tarjeta">
     <table class="liquidacion">
       <tr><td>Ingresos por servicios gravados a la tarifa general</td><td class="n">{{ r.ingresos_gravados|pesos }}</td></tr>
+      {% if r.ingresos_no_gravados %}<tr><td>Ingresos exentos, excluidos o no gravados (sin IVA)</td><td class="n">{{ r.ingresos_no_gravados|pesos }}</td></tr>{% endif %}
       <tr><td>IVA generado a la tarifa del 19%</td><td class="n">{{ r.iva_generado|pesos }}</td></tr>
       <tr><td>(−) IVA recuperado en devoluciones / notas crédito</td><td class="n">{{ r.iva_devoluciones|pesos }}</td></tr>
       <tr><td>Total impuesto generado</td><td class="n">{{ r.iva_generado_neto|pesos }}</td></tr>
       <tr><td>Base de compras y servicios gravados</td><td class="n">{{ r.compras_base|pesos }}</td></tr>
+      {% if r.compras_no_gravadas %}<tr><td>Compras y gastos sin IVA (no gravados)</td><td class="n">{{ r.compras_no_gravadas|pesos }}</td></tr>{% endif %}
       <tr><td>(−) IVA descontable por compras y servicios</td><td class="n">{{ r.iva_descontable|pesos }}</td></tr>
       <tr><td>(−) Retenciones de IVA que le practicaron</td><td class="n">{{ r.reteiva|pesos }}</td></tr>
       <tr><td>Saldo del año</td><td class="n">{{ r.neto|pesos }}</td></tr>
       <tr><td>(−) Pagos bimestrales de IVA (recibos 2593)</td><td class="n">{{ dec.pagos_bimestrales|pesos }}</td></tr>
+      {% if dec.saldo_favor_anterior %}<tr><td>(−) Saldo a favor del periodo anterior</td><td class="n">{{ dec.saldo_favor_anterior|pesos }}</td></tr>{% endif %}
       <tr class="res"><td>{{ 'Saldo a pagar' if dec.saldo >= 0 else 'Saldo a favor' }}</td><td class="n">{{ (dec.saldo if dec.saldo >= 0 else -dec.saldo)|pesos }}</td></tr>
     </table>
   </div>
