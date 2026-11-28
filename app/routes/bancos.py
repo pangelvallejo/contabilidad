@@ -143,7 +143,7 @@ def accion(id):
                           medio_electronico=check("medio_electronico"), referencia=(mov.referencia or mov.descripcion)[:80],
                           notas="Conciliación bancaria")
             s.add(rec)
-            sugerencia, _ = cartera.aplicar_automatico(s, cliente_id, mov.valor)
+            sugerencia, _ = cartera.aplicar_automatico(s, cliente_id, mov.valor, hasta=mov.fecha)
             cartera.registrar_aplicaciones(rec, {doc: v for doc, _, v in sugerencia})
             s.flush()
             contab.contabilizar_recaudo(s, rec)

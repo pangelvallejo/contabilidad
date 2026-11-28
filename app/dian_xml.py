@@ -11,6 +11,12 @@ from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal, InvalidOperation
 
+# Topes al descomprimir ZIP (correo, carpeta vigilada e importación manual): un ZIP pequeño puede declarar o
+# contener gigas de datos (bomba ZIP). Una factura con su PDF ocupa unos pocos megas.
+TOPE_ENTRADA_ZIP = 20 * 1024 * 1024    # por archivo descomprimido
+TOPE_TOTAL_ZIP = 100 * 1024 * 1024     # suma de lo descomprimido, incluidos los ZIP anidados
+TOPE_ENTRADAS_ZIP = 1000
+
 TIPOS_RAIZ = {"Invoice": "FV", "CreditNote": "NC", "DebitNote": "ND"}
 IMPUESTOS = {"01": "IVA", "03": "ICA", "04": "INC", "05": "ReteIVA", "06": "ReteRenta", "07": "ReteICA"}
 
@@ -64,6 +70,7 @@ class DocumentoDIAN:
     referencia_cufe: str = ""
     forma_pago: str = ""  # 1 contado, 2 crédito
     validado_dian: bool | None = None
+    anticipo: Decimal = Decimal(0)  # PrepaidAmount: anticipo ya recibido que se descuenta del valor a pagar
 
     @property
     def iva(self):
@@ -112,11 +119,34 @@ def _fecha(t):
         return None
 
 
+_PESOS_DV = (3, 7, 13, 17, 19, 23, 29, 37, 41, 43, 47, 53, 59, 67, 71)
+
+
+def digito_verificacion(nit: str) -> str:
+    """Dígito de verificación del NIT según el algoritmo de la DIAN (módulo 11)."""
+    digitos = re.sub(r"\D", "", nit or "")
+    suma = sum(int(c) * p for c, p in zip(reversed(digitos), _PESOS_DV)) % 11
+    return str(suma if suma < 2 else 11 - suma)
+
+
 def nit_limpio(texto: str, dv: str = "") -> str:
-    """Deja solo dígitos; si viene el DV pegado (10 dígitos terminados en el DV conocido) lo quita."""
-    digitos = re.sub(r"\D", "", texto or "")
+    """Deja solo dígitos y quita el DV cuando viene separado (900123456-7) o pegado a un NIT de 9 dígitos.
+
+    Un NIT de 10 dígitos (cédula de persona natural) que termina en el mismo número que su DV no se recorta: se
+    recorta solo si el DV corresponde a los 9 primeros dígitos y no al número completo."""
+    texto = texto or ""
+    separado = re.fullmatch(r"\s*([\d.\s]+?)\s*-\s*(\d)\s*", texto)
+    if separado:
+        return re.sub(r"\D", "", separado.group(1))
+    digitos = re.sub(r"\D", "", texto)
     if dv and len(digitos) == 10 and digitos[-1] == dv:
-        digitos = digitos[:-1]
+        dv_completo = digito_verificacion(digitos) == dv
+        dv_nueve = digito_verificacion(digitos[:9]) == dv
+        # Si el DV sirve para ambos, decide el primer dígito: los NIT de 9 dígitos de sociedades empiezan por 8 o 9,
+        # las cédulas de 10 dígitos por 1.
+        conservar = dv_completo and (not dv_nueve or digitos[0] == "1")
+        if not conservar:
+            digitos = digitos[:-1]
     return digitos
 
 
@@ -207,7 +237,10 @@ def _documento_ubl(raiz) -> DocumentoDIAN:
         descuentos=_dec(tot, "cbc:AllowanceTotalAmount"),
         cargos=_dec(tot, "cbc:ChargeTotalAmount"),
         base_gravada=bases.get("IVA", Decimal(0)),
-        total=_dec(tot, "cbc:PayableAmount"),
+        # El valor de la factura incluye el anticipo que el emisor descontó del valor a pagar (PrepaidAmount):
+        # PayableAmount = TaxInclusiveAmount − descuentos + cargos − PrepaidAmount.
+        total=_dec(tot, "cbc:PayableAmount") + _dec(tot, "cbc:PrepaidAmount"),
+        anticipo=_dec(tot, "cbc:PrepaidAmount"),
         impuestos=impuestos,
         retenciones=retenciones,
         lineas=lineas,
@@ -272,15 +305,49 @@ def _util(ruta: str) -> bool:
     return "__MACOSX" not in partes and not partes[-1].startswith("._")
 
 
-def leer_archivo(nombre: str, contenido: bytes, _nivel=0) -> list[ArchivoLeido]:
+class _ZipDemasiadoGrande(Exception):
+    pass
+
+
+def _leer_entrada(z, nombre, presupuesto):
+    """Lee una entrada del ZIP por bloques, sin fiarse del tamaño declarado, y corta al pasar los topes."""
+    info = z.getinfo(nombre)
+    if info.file_size > TOPE_ENTRADA_ZIP or info.file_size > presupuesto[0]:
+        raise _ZipDemasiadoGrande(nombre)
+    partes, leido = [], 0
+    with z.open(info) as f:
+        while True:
+            bloque = f.read(1024 * 1024)
+            if not bloque:
+                break
+            leido += len(bloque)
+            if leido > TOPE_ENTRADA_ZIP or leido > presupuesto[0]:
+                raise _ZipDemasiadoGrande(nombre)
+            partes.append(bloque)
+    presupuesto[0] -= leido
+    return b"".join(partes)
+
+
+def leer_archivo(nombre: str, contenido: bytes, _nivel=0, _presupuesto=None) -> list[ArchivoLeido]:
     """Lee un .xml o un .zip (con uno o varios XML y sus PDF; admite ZIP dentro de ZIP)."""
     if nombre.lower().endswith(".zip") or contenido[:2] == b"PK":
         if _nivel > 2:
             return [ArchivoLeido(nombre, None, None, None, None, "ZIP con demasiados niveles anidados")]
+        presupuesto = _presupuesto if _presupuesto is not None else [TOPE_TOTAL_ZIP]  # compartido con los anidados
         try:
             z = zipfile.ZipFile(io.BytesIO(contenido))
             entradas = [n for n in z.namelist() if _util(n) and not n.endswith("/")]
-            contenidos = {n: z.read(n) for n in entradas if n.lower().endswith((".xml", ".pdf", ".zip"))}
+            if len(entradas) > TOPE_ENTRADAS_ZIP:
+                return [ArchivoLeido(nombre, None, None, None, None,
+                                     f"El ZIP tiene demasiados archivos ({len(entradas)}); el máximo es "
+                                     f"{TOPE_ENTRADAS_ZIP}.")]
+            contenidos = {n: _leer_entrada(z, n, presupuesto) for n in entradas
+                          if n.lower().endswith((".xml", ".pdf", ".zip"))}
+        except _ZipDemasiadoGrande as e:
+            return [ArchivoLeido(nombre, None, None, None, None,
+                                 f"El ZIP es demasiado grande al descomprimirlo ({e}); el máximo es "
+                                 f"{TOPE_ENTRADA_ZIP // (1024 * 1024)} MB por archivo y "
+                                 f"{TOPE_TOTAL_ZIP // (1024 * 1024)} MB en total. No se importó.")]
         except Exception as e:  # noqa: BLE001 — BadZipFile, zlib.error, RuntimeError (cifrado), NotImplementedError
             detalle = "está protegido con contraseña" if "password" in str(e).lower() else "está dañado o no es válido"
             return [ArchivoLeido(nombre, None, None, None, None, f"El ZIP {detalle} ({type(e).__name__}).")]
@@ -299,7 +366,7 @@ def leer_archivo(nombre: str, contenido: bytes, _nivel=0) -> list[ArchivoLeido]:
                 r.pdf, r.pdf_nombre = z.read(pdf), pdf.rsplit("/", 1)[-1]
             res.append(r)
         for interno in (n for n in entradas if n.lower().endswith(".zip")):
-            res.extend(leer_archivo(interno, z.read(interno), _nivel + 1))
+            res.extend(leer_archivo(interno, z.read(interno), _nivel + 1, presupuesto))
         if not res:
             res.append(ArchivoLeido(nombre, None, None, None, None, "El ZIP no contiene archivos XML"))
         return res

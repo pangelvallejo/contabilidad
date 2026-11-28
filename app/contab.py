@@ -37,6 +37,7 @@ TIPOS_ASIENTO = {
     "ND": "Nota débito venta",
     "RI": "Retención de IVA",
     "RC": "Recibo de caja",
+    "CA": "Cruce de anticipo",
     "FC": "Gasto / compra",
     "CE": "Comprobante de egreso",
     "IM": "Pago de impuestos",
@@ -193,7 +194,14 @@ def contabilizar_venta(session, doc):
     guardar_asiento(session, origen=origen, tipo=doc.tipo, fecha=doc.fecha, descripcion=desc,
                     tercero_id=t, lineas=lineas)
 
-    rete = doc.reteiva_valor if (doc.reteiva_aplica and doc.tipo != "NC") else CERO
+    if doc.tipo == "NC":
+        # La NC reversa, en su propia fecha, la parte de la reteIVA de la factura que corresponde al IVA que anula.
+        rev = doc.reteiva_reversada or CERO
+        guardar_asiento(session, origen=origen, tipo="RI", fecha=doc.fecha,
+                        descripcion=f"Reversión reteIVA {doc.numero}", tercero_id=t,
+                        lineas=[(CTA_CLIENTES, rev, 0, t, None), (CTA_RETEIVA, 0, rev, t, None)])
+        return
+    rete = doc.reteiva_valor if doc.reteiva_aplica else CERO
     guardar_asiento(session, origen=origen, tipo="RI", fecha=doc.reteiva_fecha or doc.fecha,
                     descripcion=f"ReteIVA {doc.numero}", tercero_id=t,
                     lineas=[(CTA_RETEIVA, rete, 0, t, None), (CTA_CLIENTES, 0, rete, t, None)])
@@ -205,10 +213,19 @@ def contabilizar_recaudo(session, rec):
     lineas = [(rec.banco.cuenta, rec.valor, 0, t, desc)]
     for ap in rec.aplicaciones:
         lineas.append((CTA_CLIENTES, 0, ap.valor, t, f"Abono {ap.documento.numero}"))
-    if rec.sin_aplicar > 0:
-        lineas.append((CTA_ANTICIPOS_CLIENTES, 0, rec.sin_aplicar, t, "Saldo sin aplicar"))
+    if rec.anticipo_inicial > 0:  # lo cruzado después con facturas tiene su propio asiento (cruce:<id>)
+        lineas.append((CTA_ANTICIPOS_CLIENTES, 0, rec.anticipo_inicial, t, "Saldo sin aplicar"))
     guardar_asiento(session, origen=f"recaudo:{rec.id}", tipo="RC", fecha=rec.fecha, descripcion=desc,
                     tercero_id=t, lineas=lineas)
+
+
+def contabilizar_cruce_anticipo(session, c):
+    """Aplicación de un anticipo de cliente a una factura, en la fecha del cruce: Dr 280505 / Cr 130505."""
+    t = c.recaudo.cliente_id
+    desc = f"Cruce anticipo {c.documento.numero} {c.recaudo.cliente.nombre if c.recaudo.cliente else ''}".strip()
+    guardar_asiento(session, origen=f"cruce:{c.id}", tipo="CA", fecha=c.fecha, descripcion=desc, tercero_id=t,
+                    lineas=[(CTA_ANTICIPOS_CLIENTES, c.valor, 0, t, f"Anticipo del recaudo del {c.recaudo.fecha:%d/%m/%Y}"),
+                            (CTA_CLIENTES, 0, c.valor, t, f"Abono {c.documento.numero}")])
 
 
 def contabilizar_otro_ingreso(session, oi):
@@ -354,6 +371,9 @@ def contabilizar_pago_impuesto(session, p, forzar=False):
             if rete > 0:
                 lineas += [(CTA_IVA_GENERADO, rete, 0, None, "ReteIVA aplicada"),
                            (CTA_RETEIVA, 0, rete, None, "ReteIVA aplicada")]
+            elif rete < 0:  # notas crédito del bimestre que reversaron reteIVA ya aplicada en un bimestre anterior
+                lineas += [(CTA_RETEIVA, -rete, 0, None, "ReteIVA reversada por notas crédito"),
+                           (CTA_IVA_GENERADO, 0, -rete, None, "ReteIVA reversada por notas crédito")]
     else:  # saldo de declaración anual: 260 cancela SIMPLE por pagar; 300 cancela IVA
         cta = CTA_SIMPLE_POR_PAGAR if p.formulario == "260" else CTA_IVA_PAGADO_2593
         lineas = [(cta, p.total, 0, None, desc), (p.banco.cuenta, 0, p.total, None, desc)]

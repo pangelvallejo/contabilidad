@@ -19,11 +19,13 @@ def alertas(s, hoy):
         total = sum((x[1] for x in vencidas), CERO)
         res.append(("critico", f"{len(vencidas)} factura(s) vencida(s) por cobrar", total, "/cartera"))
     sin_cert = (s.query(DocumentoVenta).filter(DocumentoVenta.reteiva_aplica.is_(True),
-                                               DocumentoVenta.cert_recibido.is_(False),
+                                               DocumentoVenta.cert_recibido.is_(False), DocumentoVenta.tipo != "NC",
                                                DocumentoVenta.anulada.is_(False)).all())
-    if sin_cert:
-        res.append(("advertencia", f"{len(sin_cert)} certificado(s) de reteIVA pendiente(s)",
-                    sum((v.reteiva_valor for v in sin_cert), CERO), "/certificados"))
+    reversada = cartera.reteiva_reversada_por_factura(s, [v.id for v in sin_cert])  # reteIVA anulada por NC
+    netas = [n for n in (v.reteiva_valor - reversada.get(v.id, CERO) for v in sin_cert) if n > 0]
+    if netas:
+        res.append(("advertencia", f"{len(netas)} certificado(s) de reteIVA pendiente(s)",
+                    sum(netas, CERO), "/certificados"))
     por_revisar = s.query(Gasto).filter(Gasto.revisado.is_(False)).count()
     if por_revisar:
         res.append(("advertencia", f"{por_revisar} gasto(s) importado(s) para revisar la categoría", None,

@@ -10,7 +10,7 @@
     {% for d in docs %}
     {% set f = d.reteiva_fecha or d.fecha %}
     <tr><td><a href="/ventas/{{ d.id }}">{{ d.numero }}</a></td><td>{{ d.cliente.nombre }}</td><td>{{ f|fecha }}</td>
-      <td>{{ (f.month + 1) // 2 }} de {{ f.year }}</td><td class="n">{{ d.reteiva_valor|pesos }}</td>
+      <td>{{ (f.month + 1) // 2 }} de {{ f.year }}</td><td class="n">{{ netas[d.id]|pesos }}</td>
       <td>{% if d.cert_recibido %}<span class="etiqueta ok">Recibido</span>{% if d.cert_archivo %} <a href="/archivo/{{ d.cert_archivo }}" target="_blank">ver</a>{% endif %}
         {% else %}<span class="etiqueta adv">Pendiente</span> <a href="/ventas/{{ d.id }}">adjuntar</a>{% endif %}</td></tr>
     {% endfor %}

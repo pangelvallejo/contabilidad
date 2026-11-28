@@ -20,6 +20,15 @@
   <button class="primario">Marcar como pagada</button>
 </form>
 {% endif %}
+{% if anticipos %}
+<form class="tarjeta filtros" method="post" action="/ventas/{{ doc.id }}/anticipo" style="align-items:flex-end">
+  <div><b>Cruzar anticipo del cliente</b><br><span class="nota">Queda con la fecha del cruce; el recaudo original no cambia.</span></div>
+  <div><label>Anticipo</label><select name="recaudo_id">{% for r in anticipos %}<option value="{{ r.id }}">Recibido el {{ r.fecha|fecha }} · disponible {{ r.sin_aplicar|pesos }}</option>{% endfor %}</select></div>
+  <div><label>Valor</label><input class="n" name="valor" value="{{ ([saldo, anticipos[0].sin_aplicar]|min)|entrada }}" inputmode="decimal"></div>
+  <div><label>Fecha del cruce</label><input type="date" name="fecha" value="{{ fecha_cruce.isoformat() }}"></div>
+  <button class="primario">Cruzar anticipo</button>
+</form>
+{% endif %}
 
 <div class="rejilla k2">
   <div class="tarjeta">
@@ -32,11 +41,15 @@
       <tr class="res"><td>Total factura</td><td class="n">{{ doc.total|pesos }}</td></tr>
       {% if doc.tipo != 'NC' %}
       <tr><td>(−) ReteIVA</td><td class="n">{{ (doc.reteiva_valor if doc.reteiva_aplica else 0)|pesos }}</td></tr>
-      {% for n in notas %}<tr><td>(−) <a href="/ventas/{{ n.id }}">NC {{ n.numero }}</a></td><td class="n">{{ n.total|pesos }}</td></tr>{% endfor %}
+      {% for n in notas %}<tr><td>(−) <a href="/ventas/{{ n.id }}">NC {{ n.numero }}</a></td><td class="n">{{ n.total|pesos }}</td></tr>
+      {% if n.reteiva_reversada %}<tr><td>(+) ReteIVA reversada por la NC {{ n.numero }}</td><td class="n">{{ n.reteiva_reversada|pesos }}</td></tr>{% endif %}{% endfor %}
       {% for a in doc.aplicaciones %}<tr><td>(−) Abono {{ a.recaudo.fecha|fecha }} · {{ a.recaudo.banco.nombre }}</td><td class="n">{{ a.valor|pesos }}</td></tr>{% endfor %}
+      {% for c in doc.cruces %}<tr><td>(−) Anticipo cruzado el {{ c.fecha|fecha }} (recibido el {{ c.recaudo.fecha|fecha }})
+        <form method="post" action="/cruces/{{ c.id }}/eliminar" style="display:inline"><button class="enlace" data-confirmar="¿Eliminar este cruce? El valor vuelve a quedar como anticipo del cliente.">quitar</button></form></td><td class="n">{{ c.valor|pesos }}</td></tr>{% endfor %}
       <tr class="res"><td>Saldo por cobrar</td><td class="n">{{ saldo|pesos }}</td></tr>
       {% elif doc.referencia %}
       <tr><td>Afecta la factura</td><td class="n"><a href="/ventas/{{ doc.referencia.id }}">{{ doc.referencia.numero }}</a></td></tr>
+      {% if doc.reteiva_reversada %}<tr><td>ReteIVA de la factura que reversa</td><td class="n">{{ doc.reteiva_reversada|pesos }}</td></tr>{% endif %}
       {% endif %}
     </table>
     {% if doc.cufe %}<p class="nota" style="word-break:break-all">CUFE: {{ doc.cufe }}</p>{% endif %}

@@ -2,7 +2,7 @@
 {% block titulo %}Registrar recaudo{% endblock %}
 {% block contenido %}
 <h1>{{ 'Editar recaudo' if rec else 'Registrar recaudo' }}</h1>
-<p class="sub">Un pago puede cubrir una o varias facturas, total o parcialmente. Lo que no se aplique queda como anticipo del cliente{{ ', que puede aplicar después editando el recaudo' if not rec }}.</p>
+<p class="sub">Un pago puede cubrir una o varias facturas, total o parcialmente. Lo que no se aplique queda como anticipo del cliente: cuando emita la factura, crúcelo desde ella («Cruzar anticipo»), con la fecha del cruce. Solo se muestran facturas con fecha hasta la del pago.</p>
 {% if rec %}<p class="sub">Cliente: <b>{{ rec.cliente.nombre }}</b></p>{% else %}
 <form class="tarjeta" method="get">
   <div class="campos"><div class="campo ancho"><label>Cliente</label>

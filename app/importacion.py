@@ -3,10 +3,11 @@ import re
 import unicodedata
 from dataclasses import dataclass
 from datetime import timedelta
+from decimal import Decimal
 
 from sqlalchemy import func, or_
 
-from . import archivos, contab
+from . import archivos, cartera, contab
 from .config import TARIFA_RETEIVA
 from .dian_xml import DocumentoDIAN, Parte, leer_archivo, nit_limpio
 from .formato import pesos
@@ -107,20 +108,23 @@ def _guardar_adjuntos(carpeta, leido):
 
 
 def _existe(session, doc: DocumentoDIAN, direccion: str):
-    """Documento ya registrado: por CUFE o por número, tercero y fecha (una factura digitada a mano no tiene CUFE)."""
+    """Documento ya registrado: por CUFE o por número y tercero (una factura digitada a mano no tiene CUFE). En
+    ventas no se exige la misma fecha, igual que en Ventas → Nueva: la factura digitada pudo quedar con otra."""
     if doc.cufe:
         por_cufe = (session.query(DocumentoVenta).filter_by(cufe=doc.cufe).first()
                     or session.query(Gasto).filter_by(cufe=doc.cufe).first())
         if por_cufe is not None:
             return por_cufe
-    if not doc.numero or not doc.fecha:
-        return None
     if direccion == "venta":
+        if not doc.numero:
+            return None
         t = buscar_tercero(session, nit_limpio(doc.receptor.nit, doc.receptor.dv))
         tipo = doc.tipo if doc.tipo in ("FV", "NC", "ND") else "FV"
         return t and (session.query(DocumentoVenta)
-                      .filter(DocumentoVenta.numero == doc.numero, DocumentoVenta.fecha == doc.fecha,
-                              DocumentoVenta.cliente_id == t.id, DocumentoVenta.tipo == tipo).first())
+                      .filter(DocumentoVenta.numero == doc.numero, DocumentoVenta.cliente_id == t.id,
+                              DocumentoVenta.tipo == tipo).first())
+    if not doc.numero or not doc.fecha:
+        return None
     t = buscar_tercero(session, nit_limpio(doc.emisor.nit, doc.emisor.dv))
     soporte = "NC" if doc.tipo == "NC" else ("DS" if doc.tipo == "DS" else "FE")
     return t and (session.query(Gasto).filter(Gasto.numero == doc.numero, Gasto.fecha == doc.fecha,
@@ -139,7 +143,13 @@ def importar_venta(session, doc: DocumentoDIAN, leido) -> DocumentoVenta:
         if doc.referencia_cufe:
             ref = session.query(DocumentoVenta).filter_by(cufe=doc.referencia_cufe).first()
         if ref is None and doc.referencia_numero:
-            ref = session.query(DocumentoVenta).filter_by(numero=doc.referencia_numero, tipo="FV").first()
+            ref = session.query(DocumentoVenta).filter(DocumentoVenta.numero == doc.referencia_numero,
+                                                       DocumentoVenta.tipo != "NC",
+                                                       DocumentoVenta.cliente_id == cliente.id).first()
+        if ref is not None and ref.cliente_id != cliente.id:
+            raise ValueError(f"La nota crédito afecta la factura {ref.numero}, que es de otro cliente.")
+        if ref is not None and ref.anulada:
+            raise ValueError(f"La nota crédito afecta la factura {ref.numero}, que está anulada.")
         if ref is None and doc.referencia_numero:
             raise ValueError(f"La nota crédito afecta la factura {doc.referencia_numero}, que no está registrada. "
                              "Importe primero esa factura.")
@@ -149,7 +159,7 @@ def importar_venta(session, doc: DocumentoDIAN, leido) -> DocumentoVenta:
         v.referencia = ref
         v.asunto_id = ref.asunto_id
     rete_xml = doc.retenciones.get("ReteIVA")
-    if tipo != "NC" and (rete_xml or cliente.aplica_reteiva):
+    if tipo != "NC" and (rete_xml or (cliente.aplica_reteiva and doc.iva > 0)):
         v.reteiva_aplica = True
         v.reteiva_valor = rete_xml or contab.redondear(doc.iva * contab.d(TARIFA_RETEIVA), "1")
         v.reteiva_fecha = doc.fecha
@@ -159,6 +169,22 @@ def importar_venta(session, doc: DocumentoDIAN, leido) -> DocumentoVenta:
     session.add(v)
     session.flush()
     contab.contabilizar_venta(session, v)
+    if tipo == "NC":
+        # Misma regla que en Ventas → Nueva: la NC reversa la reteIVA proporcional y no deja la factura en negativo.
+        cartera.repartir_reversion_reteiva(session, v.referencia)
+        saldo = cartera.saldo_documento(session, v.referencia)
+        if saldo < 0:
+            raise ValueError(f"La nota crédito ({pesos(v.total)}) supera el saldo pendiente de la factura "
+                             f"{v.referencia.numero} ({pesos(saldo + v.total)}).")
+    elif doc.anticipo > 0:
+        # Anticipo descontado en la factura (PrepaidAmount): se cruza con los anticipos del cliente ya recibidos.
+        restante = doc.anticipo
+        for rec in cartera.anticipos_disponibles(session, cliente.id, hasta=doc.fecha):
+            valor = min(restante, rec.sin_aplicar, cartera.saldo_documento(session, v))
+            if valor <= 0:
+                break
+            cartera.cruzar_anticipo(session, rec, v, valor, doc.fecha, notas="Anticipo indicado en la factura electrónica")
+            restante -= valor
     v.xml_archivo, v.pdf_archivo = _guardar_adjuntos("ventas", leido)
     return v
 
@@ -200,12 +226,19 @@ def importar_archivo(session, nombre: str, contenido: bytes, forzar: str | None 
     """Importa un XML/ZIP. `forzar` = 'venta' | 'gasto' ignora la verificación de NIT (pruebas)."""
     nit = nit_limpio(contab.config(session, "empresa_nit", ""), contab.config(session, "empresa_dv", ""))
     resultados = []
-    for leido in leer_archivo(nombre, contenido):
+    leidos = leer_archivo(nombre, contenido)
+    # En un lote, las notas crédito al final: la factura que afectan puede venir después en el ZIP.
+    leidos.sort(key=lambda l: l.documento is not None and l.documento.tipo == "NC")
+    for leido in leidos:
         etiqueta = leido.nombre.rsplit("/", 1)[-1]
         if leido.error:
             resultados.append(Resultado(etiqueta, False, leido.error))
             continue
         doc = leido.documento
+        if doc.validado_dian is False:
+            resultados.append(Resultado(etiqueta, False, f"La DIAN rechazó el documento {doc.numero} (según su "
+                                                         "AttachedDocument): no se registra."))
+            continue
         if doc.moneda and doc.moneda != "COP":
             resultados.append(Resultado(etiqueta, False, f"Moneda {doc.moneda} no soportada (solo COP)."))
             continue
@@ -221,8 +254,20 @@ def importar_archivo(session, nombre: str, contenido: bytes, forzar: str | None 
                 f"El documento {doc.numero} no es de la firma: emisor {doc.emisor.nombre} ({doc.emisor.nit}), "
                 f"receptor {doc.receptor.nombre} ({doc.receptor.nit})."))
             continue
-        if _existe(session, doc, direccion):
-            resultados.append(Resultado(etiqueta, False, f"Ya estaba registrado ({doc.numero})."))
+        previo = _existe(session, doc, direccion)
+        if previo:
+            msg = f"Ya estaba registrado ({doc.numero})."
+            if isinstance(previo, DocumentoVenta) and previo.fecha != doc.fecha:
+                msg += (f" Ojo: está registrado con fecha {previo.fecha:%d/%m/%Y} y el XML dice "
+                        f"{doc.fecha:%d/%m/%Y}; revise la fecha de la factura.")
+            if isinstance(previo, DocumentoVenta) and not previo.cufe and doc.cufe:
+                # Factura digitada a mano: se completa con el CUFE y los archivos del XML.
+                previo.cufe = doc.cufe
+                if not previo.xml_archivo and not previo.pdf_archivo:
+                    previo.xml_archivo, previo.pdf_archivo = _guardar_adjuntos("ventas", leido)
+                msg += " Se completó su CUFE con el del XML."
+            resultados.append(Resultado(etiqueta, False, msg, f"/ventas/{previo.id}" if isinstance(previo, DocumentoVenta)
+                                        else None))
             continue
         try:
             with session.begin_nested():
@@ -230,6 +275,14 @@ def importar_archivo(session, nombre: str, contenido: bytes, forzar: str | None 
                     v = importar_venta(session, doc, leido)
                     nombre_tipo = {"FV": "Factura", "NC": "Nota crédito", "ND": "Nota débito"}[v.tipo]
                     msg = f"{nombre_tipo} {v.numero} a {v.cliente.nombre} por {pesos(v.total)}"
+                    if doc.anticipo > 0:
+                        cruzado = sum((c.valor for c in v.cruces), Decimal(0))
+                        msg += f" (trae un anticipo de {pesos(doc.anticipo)}"
+                        if cruzado >= doc.anticipo:
+                            msg += ", cruzado con el anticipo recibido del cliente)"
+                        else:
+                            msg += (f"; se cruzaron {pesos(cruzado)} con anticipos del cliente: registre el recaudo "
+                                    "del anticipo y crúcelo desde la factura)")
                     resultados.append(Resultado(etiqueta, True, msg, f"/ventas/{v.id}"))
                 else:
                     g = importar_gasto(session, doc, leido, origen)

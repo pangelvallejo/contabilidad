@@ -337,6 +337,9 @@ def deshacer(session, mov: MovimientoBanco):
     elif tipo == "recaudo":
         r = session.get(Recaudo, oid)
         if r is not None:
+            if r.cruces:
+                raise ValueError("El recaudo creado desde el extracto tiene su anticipo cruzado con facturas; "
+                                 "elimine primero esos cruces.")
             contab.borrar_asientos(session, f"recaudo:{r.id}")
             session.delete(r)
     elif tipo == "pagogasto":

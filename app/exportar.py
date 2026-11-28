@@ -208,9 +208,9 @@ def recibo_de_caja_pdf(empresa, rec) -> bytes:
                                             pesos(a.valor)]):
             pdf.cell(w, 6, _latin1(v), align=al)
         pdf.ln()
-    if rec.sin_aplicar > 0:
+    if rec.anticipo_inicial > 0:  # lo que quedó como anticipo al recibir el pago (aunque luego se haya cruzado)
         pdf.cell(110, 6, "Anticipo (sin aplicar a facturas)", align="R")
-        pdf.cell(40, 6, _latin1(pesos(rec.sin_aplicar)), align="R")
+        pdf.cell(40, 6, _latin1(pesos(rec.anticipo_inicial)), align="R")
         pdf.ln()
     pdf.ln(10)
     pdf.set_font("helvetica", "", 8)

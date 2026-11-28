@@ -21,8 +21,9 @@
   </div>
   <div class="tarjeta"><h2>ReteIVA del bimestre</h2>
     {% if r.retenciones %}<div class="tabla-scroll"><table><tr><th>Factura</th><th>Cliente</th><th class="n">Valor</th><th>Certificado</th></tr>
-      {% for v in r.retenciones %}<tr><td><a href="/ventas/{{ v.id }}">{{ v.numero }}</a></td><td>{{ v.cliente.nombre }}</td><td class="n">{{ v.reteiva_valor|pesos }}</td>
-        <td>{{ 'Recibido' if v.cert_recibido else 'Pendiente' }}</td></tr>{% endfor %}</table></div>
+      {% for v in r.retenciones %}<tr><td><a href="/ventas/{{ v.id }}">{{ v.numero }}</a></td><td>{{ v.cliente.nombre }}</td>{% if v.tipo == 'NC' %}<td class="n">−{{ v.reteiva_reversada|pesos }}</td>
+        <td>Reversión por nota crédito de {{ v.referencia.numero if v.referencia else '' }}</td></tr>{% else %}<td class="n">{{ v.reteiva_valor|pesos }}</td>
+        <td>{{ 'Recibido' if v.cert_recibido else 'Pendiente' }}</td></tr>{% endif %}{% endfor %}</table></div>
     {% else %}<p class="vacio">Sin retenciones.</p>{% endif %}
   </div>
 </div>

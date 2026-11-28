@@ -115,8 +115,14 @@ def resumen_iva(session, inicio: date, fin: date) -> ResumenIVA:
                           DocumentoVenta.tipo != "NC",
                           func.coalesce(DocumentoVenta.reteiva_fecha, DocumentoVenta.fecha).between(inicio, fin))
                   .order_by(DocumentoVenta.fecha).all())
-    r.retenciones = candidatos
-    r.reteiva = sum((v.reteiva_valor for v in candidatos), CERO)
+    # Notas crédito del periodo que reversaron parte de la reteIVA de la factura que anulan (en la fecha de la NC)
+    reversiones = (session.query(DocumentoVenta)
+                   .filter(DocumentoVenta.tipo == "NC", DocumentoVenta.anulada.is_(False),
+                           DocumentoVenta.reteiva_reversada != 0, DocumentoVenta.fecha.between(inicio, fin))
+                   .order_by(DocumentoVenta.fecha).all())
+    r.retenciones = candidatos + reversiones
+    r.reteiva = (sum((v.reteiva_valor for v in candidatos), CERO)
+                 - sum((v.reteiva_reversada for v in reversiones), CERO))
     return r
 
 
@@ -189,6 +195,22 @@ def _recaudos_con_documentos(session, inicio, fin, solo_electronicos=False):
     return q.all()
 
 
+def _cruces_del_periodo(session, inicio, fin, solo_electronicos=False):
+    """Anticipos de clientes cruzados con facturas en el periodo: el ingreso se percibe en la fecha del cruce."""
+    from .models import CruceAnticipo
+    q = (session.query(CruceAnticipo).filter(CruceAnticipo.fecha.between(inicio, fin))
+         .options(selectinload(CruceAnticipo.documento), selectinload(CruceAnticipo.recaudo)))
+    if solo_electronicos:
+        q = q.join(Recaudo).filter(Recaudo.medio_electronico.is_(True))
+    return q.all()
+
+
+def _ingreso_de_abono(doc, valor):
+    """Parte de un abono a la factura que corresponde a ingreso (sin IVA), en proporción a lo cobrable."""
+    cobrable = doc.total - (doc.reteiva_valor if doc.reteiva_aplica else CERO)
+    return valor * doc.ingreso / cobrable if cobrable > 0 else CERO
+
+
 def ingresos_brutos(session, inicio: date, fin: date, base: str | None = None) -> Decimal:
     """Ingresos brutos (ordinarios y extraordinarios) del periodo, netos de notas crédito."""
     base = base or contab.config(session, "simple_base", "causacion")
@@ -196,10 +218,10 @@ def ingresos_brutos(session, inicio: date, fin: date, base: str | None = None) -
         total = CERO
         for rec in _recaudos_con_documentos(session, inicio, fin):
             for ap in rec.aplicaciones:
-                doc = ap.documento
-                cobrable = doc.total - (doc.reteiva_valor if doc.reteiva_aplica else CERO)
-                if cobrable > 0:
-                    total += ap.valor * doc.ingreso / cobrable
+                total += _ingreso_de_abono(ap.documento, ap.valor)
+        # anticipos cruzados en el periodo: cuentan en la fecha del cruce, nunca en el periodo del recaudo
+        for c in _cruces_del_periodo(session, inicio, fin):
+            total += _ingreso_de_abono(c.documento, c.valor)
         # cuentas en participación: lo que el socio gestor transfirió en el periodo (no lleva IVA)
         from .models import PagoParticipacion
         total += sum((p.valor for p in session.query(PagoParticipacion)
@@ -288,10 +310,9 @@ def declaracion_simple(session, anio) -> DeclaracionSimple:
     electronicos = CERO
     for rec in _recaudos_con_documentos(session, inicio, fin, solo_electronicos=True):
         for ap in rec.aplicaciones:
-            doc = ap.documento
-            cobrable = doc.total - (doc.reteiva_valor if doc.reteiva_aplica else CERO)
-            if cobrable > 0:
-                electronicos += ap.valor * doc.ingreso / cobrable
+            electronicos += _ingreso_de_abono(ap.documento, ap.valor)
+    for c in _cruces_del_periodo(session, inicio, fin, solo_electronicos=True):
+        electronicos += _ingreso_de_abono(c.documento, c.valor)
     descuento = redondeo_dian(electronicos * contab.d(cfg.SIMPLE_DESCUENTO_MEDIOS_ELECTRONICOS))
     descuento = min(descuento, impuesto)
     recibos = session.query(PagoImpuesto).filter_by(formulario="2593", anio=anio).all()
