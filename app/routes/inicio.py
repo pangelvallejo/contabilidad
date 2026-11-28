@@ -3,7 +3,7 @@ from datetime import date, timedelta
 
 from flask import Blueprint, render_template
 
-from .. import bancos, cartera, impuestos, reportes
+from .. import bancos, cartera, impuestos, informes, reportes
 from ..db import Session
 from ..models import (CERO, CertificacionParticipacion, DocumentoVenta, Gasto, OtroIngreso, PagoParticipacion, Recaudo,
                       Tercero, Vencimiento)
@@ -33,6 +33,12 @@ def alertas(s, hoy):
         res.append(("advertencia", f"{len(sin_reversion)} factura(s) con nota(s) crédito sin reversar la reteIVA "
                     "en un periodo bloqueado: desbloquéelo y guarde de nuevo la factura",
                     sum((d for _, d in sin_reversion), CERO), f"/ventas/{primera.id}"))
+    # NC de proveedor de la 1.6.0 a crédito sobre facturas de contado: la 2205 no coincide con las cuentas por pagar
+    nc_mal = informes.notas_credito_proveedor_mal_a_credito(s)
+    if nc_mal:
+        res.append(("advertencia", f"{len(nc_mal)} nota(s) crédito de proveedor registrada(s) por pagar sobre facturas "
+                    "de contado o ya pagadas: márquelas como pagadas con el banco del reintegro",
+                    sum((nc.total for nc in nc_mal), CERO), "/gastos/revisar"))
     por_revisar = s.query(Gasto).filter(Gasto.revisado.is_(False)).count()
     if por_revisar:
         res.append(("advertencia", f"{por_revisar} gasto(s) importado(s) para revisar la categoría", None,

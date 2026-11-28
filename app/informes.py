@@ -386,6 +386,21 @@ def facturas_por_pagar(session, al: date | None = None, proveedor_id=None):
     return [(g, saldo) for g, saldo in res if saldo > 0]
 
 
+def notas_credito_proveedor_mal_a_credito(session):
+    """NC de proveedor por pagar (rebajan la 2205) que no caben en lo pendiente de su factura. La 1.6.0 importaba
+    toda NC a crédito, aun sobre facturas de contado o ya pagadas: su reintegro es al banco y, mientras no se
+    corrijan, la 2205 no coincide con las cuentas por pagar ni con el 1009."""
+    res = []
+    for nc in (session.query(Gasto).filter(Gasto.tipo_soporte == "NC", Gasto.forma_pago == "credito",
+                                           Gasto.referencia_id.isnot(None)).order_by(Gasto.fecha, Gasto.id)):
+        try:
+            if nc.forma_pago_nota_credito(nc.referencia, None) != "credito":
+                res.append(nc)
+        except ValueError:  # supera lo que queda de la factura
+            res.append(nc)
+    return res
+
+
 def cuentas_por_pagar_edades(session, al: date | None = None):
     al = al or date.today()
     proveedores = {}

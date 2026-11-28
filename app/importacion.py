@@ -172,7 +172,7 @@ def importar_venta(session, doc: DocumentoDIAN, leido) -> DocumentoVenta:
     contab.contabilizar_venta(session, v)
     if tipo == "NC":
         # Misma regla que en Ventas → Nueva: la NC reversa la reteIVA proporcional y no deja la factura en negativo.
-        cartera.repartir_reversion_reteiva(session, v.referencia)
+        cartera.repartir_reversion_reteiva(session, v.referencia, desde=(v.fecha, v.id))
         saldo = cartera.saldo_documento(session, v.referencia)
         if saldo < 0:
             raise ValueError(f"La nota crédito ({pesos(v.total)}) supera el saldo pendiente de la factura "

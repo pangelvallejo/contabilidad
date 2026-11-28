@@ -91,17 +91,61 @@ def reversion_pendiente(session, factura) -> bool:
     return _difiere(reversion_reteiva_calculada(session, factura))
 
 
-def repartir_reversion_reteiva(session, factura):
+def _recontabilizar_2593(session, fechas):
+    """Vuelve a contabilizar el primer recibo 2593 de cada bimestre de `fechas` (si ya se pagó), para que su
+    reclasificación de reteIVA recoja la reversión que cambió en ese bimestre. Es un pago de impuestos: salta el
+    bloqueo por declaración, pero no un año cerrado."""
+    from .impuestos import bimestre_de
+    from .models import PagoImpuesto
+    for anio, bim in sorted({(f.year, bimestre_de(f)) for f in fechas if f is not None}):
+        primero = (session.query(PagoImpuesto).filter_by(formulario="2593", anio=anio, bimestre=bim)
+                   .order_by(PagoImpuesto.id).first())
+        if primero is not None:
+            contab.contabilizar_pago_impuesto(session, primero, forzar=True)
+
+
+def _fijar_reversion(session, nc, valor, fecha, fecha_antes, cambia):
+    if (nc.reteiva_reversada or CERO) != valor:
+        nc.reteiva_reversada = valor
+    if nc.reteiva_reversada_fecha != fecha:
+        nc.reteiva_reversada_fecha = fecha
+    contab.contabilizar_venta(session, nc)
+    if cambia:
+        session.flush()
+        _recontabilizar_2593(session, [fecha_antes, fecha])
+
+
+def repartir_reversion_reteiva(session, factura, desde=None):
     """Fija en cada NC vigente de la factura la reversión de reteIVA que le corresponde (ver
-    reversion_reteiva_calculada) y recontabiliza las NC cuyo valor o fecha cambió."""
+    reversion_reteiva_calculada), recontabiliza las NC cuyo valor o fecha cambió y el 2593 ya pagado de los
+    bimestres afectados.
+
+    `desde` = (fecha, id) de la NC que se registra o se elimina. Las NC anteriores a ella solo se completan si su
+    periodo lo permite: una NC de una versión anterior que quedó sin reversión en un periodo bloqueado o en un año
+    cerrado sigue pendiente sin impedir la nueva, y la reversión que le faltaba la asume la primera NC posterior que
+    sí se contabiliza (así la reteIVA neta de la factura queda completa, en un periodo abierto). Sin `desde`, todas
+    las NC deben poder contabilizarse."""
     session.flush()
     calculo = reversion_reteiva_calculada(session, factura)
-    for nc, valor, fecha in calculo:
-        if (nc.reteiva_reversada or CERO) != valor:
-            nc.reteiva_reversada = valor
-        if nc.reteiva_reversada_fecha != fecha:
-            nc.reteiva_reversada_fecha = fecha
-        contab.contabilizar_venta(session, nc)
+    fecha_rete = factura.reteiva_fecha or factura.fecha
+    objetivo = registrado = CERO  # reversión acumulada que corresponde y la que efectivamente quedó registrada
+    for nc, valor, _ in calculo:
+        objetivo += valor
+        nuevo = objetivo - registrado
+        nueva_fecha = max(nc.fecha, fecha_rete) if nuevo else None
+        antes = nc.reteiva_reversada or CERO
+        fecha_antes = nc.fecha_reversion if antes else None
+        cambia = (antes, fecha_antes) != (nuevo, nueva_fecha)
+        if desde is not None and (nc.fecha, nc.id) < desde:
+            if cambia:
+                try:
+                    with session.begin_nested():
+                        _fijar_reversion(session, nc, nuevo, nueva_fecha, fecha_antes, cambia)
+                except contab.ErrorContable:
+                    session.refresh(nc)  # sigue pendiente (periodo bloqueado o año cerrado); el inicio lo avisa
+        else:
+            _fijar_reversion(session, nc, nuevo, nueva_fecha, fecha_antes, cambia)
+        registrado += nc.reteiva_reversada or CERO
     return [nc for nc, _, _ in calculo]
 
 
@@ -133,12 +177,16 @@ def reparar_reversion_reteiva(session):
 
 
 def notas_sin_reversion(session):
-    """[(factura, diferencia)] de las facturas cuyas NC no tienen la reversión de reteIVA que les corresponde."""
+    """[(factura, diferencia)] de las facturas cuyas NC no tienen, en total, la reversión de reteIVA que les
+    corresponde. Si una NC posterior asumió la que le faltaba a una NC antigua de un periodo bloqueado, la reversión
+    de la factura está completa y no se reporta."""
     res = []
     for f in facturas_con_nc(session):
         calculo = reversion_reteiva_calculada(session, f)
         if _difiere(calculo):
-            res.append((f, sum((valor - (nc.reteiva_reversada or CERO) for nc, valor, _ in calculo), CERO)))
+            diferencia = sum((valor - (nc.reteiva_reversada or CERO) for nc, valor, _ in calculo), CERO)
+            if diferencia:
+                res.append((f, diferencia))
     return res
 
 

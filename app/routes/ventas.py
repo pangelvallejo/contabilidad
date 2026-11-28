@@ -122,7 +122,7 @@ def nueva():
             if doc.tipo == "NC":
                 # La NC reversa la parte proporcional de la reteIVA de la factura (que ya no se descuenta del
                 # saldo), así que puede anularla completa; lo que no puede es dejarla con saldo negativo.
-                cartera.repartir_reversion_reteiva(s, ref)
+                cartera.repartir_reversion_reteiva(s, ref, desde=(doc.fecha, doc.id))
                 saldo = cartera.saldo_documento(s, ref)
                 if saldo < 0:
                     raise ValueError(f"La nota crédito ({pesos(doc.total)}) supera el saldo pendiente de la factura "
@@ -155,10 +155,12 @@ def detalle(id):
                 return redirect(url_for("ventas.detalle", id=id))
             try:
                 ref = doc.referencia if doc.tipo == "NC" else None
+                desde = (doc.fecha, doc.id)
                 contab.borrar_asientos(s, f"venta:{doc.id}")
                 s.delete(doc)
                 if ref is not None:
-                    cartera.repartir_reversion_reteiva(s, ref)  # las demás NC pueden reversar otra parte
+                    # Las NC posteriores pueden reversar otra parte; las anteriores pendientes no impiden borrar
+                    cartera.repartir_reversion_reteiva(s, ref, desde=desde)
                 s.commit()
                 flash("Documento eliminado.", "ok")
                 return redirect(url_for("ventas.lista"))

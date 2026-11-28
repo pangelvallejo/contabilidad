@@ -268,6 +268,35 @@ def contabilizar_pago_participacion(session, p):
 
 # ------------------------------------------------------------------ gastos
 
+def socio_id(session):
+    """Tercero del socio que paga gastos de la firma de su bolsillo (Configuración), o None."""
+    from .models import Tercero
+    valor = config(session, "socio_tercero_id")
+    if not valor or not str(valor).isdigit():
+        return None
+    return int(valor) if session.get(Tercero, int(valor)) is not None else None
+
+
+def _tercero_cuenta_pago(session, origen, cuenta, proveedor_id):
+    """Tercero de la línea de la cuenta con que se pagó: si la pagó el socio (235505) y está configurado, el socio,
+    para que la deuda con él quede a su nombre en el auxiliar y en el 1009; si no, el proveedor. Un asiento ya
+    registrado en un periodo que no se puede modificar conserva el tercero con que se registró."""
+    if cuenta != CTA_SOCIOS:
+        return proveedor_id
+    socio = socio_id(session)
+    if socio is None:
+        return proveedor_id
+    previo = session.query(Asiento).filter_by(origen=origen).first()
+    if previo is not None:
+        anterior = next((l.tercero_id for l in previo.lineas if l.cuenta == CTA_SOCIOS), socio)
+        if anterior != socio:
+            try:
+                verificar_periodo(session, previo.fecha)
+            except ErrorContable:
+                return anterior
+    return socio
+
+
 def contabilizar_gasto(session, g):
     origen = f"gasto:{g.id}"
     t = g.proveedor_id
@@ -276,12 +305,13 @@ def contabilizar_gasto(session, g):
     iva_desc = g.iva_desc_valor
     costo = g.total - iva_desc
     contra = CTA_PROVEEDORES if g.forma_pago == "credito" else (g.cuenta_pago or CTA_CAJA)
+    tc = _tercero_cuenta_pago(session, origen, contra, t)
     if g.tipo_soporte == "NC":  # nota crédito de proveedor: reversa gasto e IVA descontable
-        lineas = [(contra, g.total, 0, t, desc), (g.categoria.cuenta, 0, costo, t, desc),
+        lineas = [(contra, g.total, 0, tc, desc), (g.categoria.cuenta, 0, costo, t, desc),
                   (CTA_IVA_DESCONTABLE, 0, iva_desc, t, desc)]
     else:
         lineas = [(g.categoria.cuenta, costo, 0, t, desc), (CTA_IVA_DESCONTABLE, iva_desc, 0, t, desc),
-                  (contra, 0, g.total, t, desc)]
+                  (contra, 0, g.total, tc, desc)]
     guardar_asiento(session, origen=origen, tipo="FC", fecha=g.fecha, descripcion=desc, tercero_id=t,
                     lineas=lineas)
 
@@ -289,10 +319,12 @@ def contabilizar_gasto(session, g):
 def contabilizar_pago_gasto(session, p):
     g = p.gasto
     desc = f"Pago {g.numero or ''} {g.proveedor.nombre if g.proveedor else ''}".strip()
-    guardar_asiento(session, origen=f"pagogasto:{p.id}", tipo="CE", fecha=p.fecha, descripcion=desc,
+    origen = f"pagogasto:{p.id}"
+    guardar_asiento(session, origen=origen, tipo="CE", fecha=p.fecha, descripcion=desc,
                     tercero_id=g.proveedor_id,
                     lineas=[(CTA_PROVEEDORES, p.valor, 0, g.proveedor_id, desc),
-                            (p.cuenta_pago, 0, p.valor, g.proveedor_id, desc)])
+                            (p.cuenta_pago, 0, p.valor,
+                             _tercero_cuenta_pago(session, origen, p.cuenta_pago, g.proveedor_id), desc)])
 
 
 # ------------------------------------------------------------------ impuestos
