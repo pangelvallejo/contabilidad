@@ -354,11 +354,23 @@ def host_permitido(request) -> bool:
 
 def huella_clave(session, secreto) -> str:
     """Huella de la clave de acceso en red guardada en la sesión del equipo remoto: si la clave cambia, las sesiones
-    abiertas con la anterior dejan de valer."""
+    abiertas con la anterior dejan de valer. También dejan de valer al desactivar el acceso en red
+    (`version_acceso`, ver cerrar_sesiones_red): volver a activarlo con la misma clave no las revive."""
     import hashlib
     import hmac
     clave = contab.config(session, "clave_acceso", "") or ""
-    return hmac.new(str(secreto).encode("utf-8"), clave.encode("utf-8"), hashlib.sha256).hexdigest()[:32]
+    version = contab.config(session, "version_acceso", "0") or "0"
+    return hmac.new(str(secreto).encode("utf-8"), f"{version}\x00{clave}".encode("utf-8"),
+                    hashlib.sha256).hexdigest()[:32]
+
+
+def cerrar_sesiones_red(session):
+    """Invalida las sesiones abiertas desde otros equipos (cambia la huella de huella_clave)."""
+    try:
+        version = int(contab.config(session, "version_acceso", "0") or 0)
+    except ValueError:
+        version = 0
+    contab.set_config(session, "version_acceso", str(version + 1))
 
 
 def misma_origen(request) -> bool:

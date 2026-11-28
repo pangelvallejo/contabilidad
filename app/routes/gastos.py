@@ -230,7 +230,8 @@ def revisar():
                 conciliado_antes = (g.forma_pago, g.cuenta_pago)
                 g.forma_pago = forma
                 g.cuenta_pago = _cuenta_de_pago(s, request.form.get(f"cuenta_{gid}")) if g.forma_pago == "contado" else None
-                bancos.exigir_sin_conciliar(s, "gasto", g.id, conciliado_antes, (g.forma_pago, g.cuenta_pago))
+                bancos.exigir_sin_conciliar(s, "gasto", g.id, conciliado_antes, (g.forma_pago, g.cuenta_pago),
+                                            fecha_antes=g.fecha)
                 g.recurrente = request.form.get(f"rec_{gid}") == "on"
                 g.revisado = True
                 s.flush()
@@ -298,7 +299,8 @@ def detalle(id):
             conciliado_antes = (g.total, g.forma_pago, g.cuenta_pago, g.fecha, g.tipo_soporte == "NC")
             _llenar_gasto(s, g)
             bancos.exigir_sin_conciliar(s, "gasto", g.id, conciliado_antes,
-                                        (g.total, g.forma_pago, g.cuenta_pago, g.fecha, g.tipo_soporte == "NC"))
+                                        (g.total, g.forma_pago, g.cuenta_pago, g.fecha, g.tipo_soporte == "NC"),
+                                        fecha_antes=fecha_anterior)
             if (g.subtotal, g.iva, g.otros_impuestos, g.iva_descontable, g.categoria_id, g.tipo_soporte, g.fecha) != antes:
                 contab.verificar_periodo(s, fecha_anterior)
                 if g.fecha != fecha_anterior:

@@ -68,6 +68,8 @@ def inicio():
                         continue
                     if campo == "respaldos_a_conservar":
                         continue  # se valida como entero más abajo
+                    if campo == "acceso_red" and valor != "si" and contab.config(s, "acceso_red", "no") == "si":
+                        sistema.cerrar_sesiones_red(s)  # apagar el acceso en red expulsa a los equipos remotos
                     contab.set_config(s, campo, valor)
             if request.form.get("uvt_anio") and request.form.get("uvt_valor", "").strip():
                 try:

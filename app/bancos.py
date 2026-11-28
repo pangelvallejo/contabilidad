@@ -317,19 +317,31 @@ def origen_existe(session, tipo, oid) -> bool:
     return tipo in modelo and session.get(modelo[tipo], oid) is not None
 
 
-def exigir_sin_conciliar(session, tipo, oid, antes, ahora):
-    """Un documento conciliado con una línea del extracto no puede cambiar lo que esa línea respalda (valor, banco,
-    fecha o forma de pago): la línea seguiría «conciliada» con un documento que ya no coincide. `antes` y `ahora`
-    son tuplas con esos datos antes y después de la edición; si no cambiaron, no se exige nada."""
+def exigir_sin_conciliar(session, tipo, oid, antes, ahora, fecha_antes=None):
+    """Un documento conciliado con una línea del extracto no puede dejar de coincidir con ella (valor, sentido,
+    banco o forma de pago, o una fecha lejana): la línea seguiría «conciliada» con un documento que ya no le
+    corresponde. `antes` y `ahora` son tuplas con esos datos antes y después de la edición; si no cambiaron, no se
+    exige nada. Si cambiaron, se acepta mientras el documento ya editado siga siendo candidato de la línea, a ±5 días
+    (o a la distancia que ya tenía, `fecha_antes`, si se vinculó a mano más lejos): corregir la fecha con la de la
+    factura no obliga a deshacer. Debe llamarse con los cambios ya aplicados al documento en la sesión."""
     if oid is None or antes == ahora:
         return
-    with session.no_autoflush:
-        conciliado = session.query(MovimientoBanco).filter_by(origen_tipo=tipo, origen_id=oid,
-                                                              estado="conciliado").first()
-    if conciliado is not None:
-        raise ValueError(f"Este documento ya está conciliado con la línea del extracto del {conciliado.fecha:%d/%m/%Y}; "
-                         "deshaga la conciliación (Bancos → Conciliación) antes de cambiar el valor, el banco, la fecha "
-                         "o la forma de pago.")
+    conciliado = session.query(MovimientoBanco).filter_by(origen_tipo=tipo, origen_id=oid,
+                                                          estado="conciliado").first()
+    if conciliado is None:
+        return
+    dias = 5
+    if fecha_antes is not None:
+        dias = max(dias, abs((fecha_antes - conciliado.fecha).days))
+    if (tipo, oid) in {(c[0], c[1]) for c in candidatos(session, conciliado, dias=dias, usados=set())}:
+        return
+    mensaje = (f"Este documento está conciliado con la línea del extracto del {conciliado.fecha:%d/%m/%Y} y con este "
+               "cambio dejaría de coincidir con ella (valor, banco, forma de pago o una fecha alejada de la del "
+               "extracto); deshaga la conciliación (Bancos → Conciliación) antes de cambiarlo.")
+    if conciliado.creado_aqui:
+        mensaje += (" Ojo: este documento se creó desde el extracto y «Deshacer» lo elimina; después tendría que "
+                    "registrarlo de nuevo. Si solo corrige la fecha, use una a no más de 5 días de la del extracto.")
+    raise ValueError(mensaje)
 
 
 def huella_asiento(fecha, lineas):

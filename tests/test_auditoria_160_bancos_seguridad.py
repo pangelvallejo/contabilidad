@@ -378,3 +378,118 @@ def test_script_de_actualizacion_escapa_el_porcentaje(tmp_path, monkeypatch):
     assert "Contabilidad 100%%" in texto and "act 50%%" in texto
     sin_dobles = texto.replace("%%", "")
     assert "%" not in sin_dobles
+
+
+# ------------------------------------------------------------------ Revisión: corregir la fecha sin romper la conciliación
+
+def test_gasto_conciliado_cambia_soporte_y_fecha_si_sigue_coincidiendo(cliente_web, s):
+    b, _, _, m2 = _conciliar_con_documentos(cliente_web, s)  # gasto RE creado desde el extracto del 03/03
+    prov = _proveedor(s)
+    g = s.get(Gasto, m2.origen_id)
+    datos = {"tipo_soporte": "FE", "numero": "FE-77", "proveedor_id": prov.id, "fecha": "2026-03-01",
+             "categoria_id": g.categoria_id, "subtotal": "420.168", "iva": "79.832", "otros_impuestos": "0",
+             "forma_pago": "contado", "cuenta_pago": b.cuenta, "descripcion": "Servicio"}
+    r = cliente_web.post(f"/gastos/{g.id}", data=datos, follow_redirects=True)
+    assert "Cambios guardados" in r.get_data(as_text=True)
+    s.expire_all()
+    g = s.get(Gasto, g.id)
+    assert (g.tipo_soporte, g.fecha, g.total) == ("FE", date(2026, 3, 1), D("500000"))
+    mov = s.get(MovimientoBanco, m2.id)
+    assert (mov.estado, mov.origen_tipo, mov.origen_id) == ("conciliado", "gasto", g.id)
+    # Una fecha lejos de la línea sí exige deshacer, y el aviso dice que 'Deshacer' elimina el gasto creado aquí
+    r = cliente_web.post(f"/gastos/{g.id}", data={**datos, "fecha": "2026-02-01"}, follow_redirects=True)
+    texto = r.get_data(as_text=True)
+    assert "deshaga la conciliación" in texto and "lo elimina" in texto
+    s.expire_all()
+    assert s.get(Gasto, g.id).fecha == date(2026, 3, 1)
+
+
+def test_recaudo_otro_ingreso_y_asiento_conciliados_corrigen_la_fecha_cercana(cliente_web, s):
+    b, cliente, m1, _ = _conciliar_con_documentos(cliente_web, s)
+    rec = s.get(Recaudo, m1.origen_id)
+    r = cliente_web.post(f"/recaudos/{rec.id}", data={"guardar": "1", "fecha": "2026-03-04", "banco_id": b.id,
+                                                       "valor": "1.190.000"}, follow_redirects=True)
+    assert "Recaudo guardado" in r.get_data(as_text=True)
+    s.expire_all()
+    assert s.get(Recaudo, rec.id).fecha == date(2026, 3, 4) and s.get(MovimientoBanco, m1.id).estado == "conciliado"
+
+    m = MovimientoBanco(banco_id=b.id, fecha=date(2026, 4, 30), descripcion="ABONO INTERESES", valor=D("5000"),
+                        huella="oi-rev")
+    m3 = MovimientoBanco(banco_id=b.id, fecha=date(2026, 4, 2), descripcion="APORTE SOCIO", valor=D("300000"),
+                         huella="as-rev")
+    s.add_all([m, m3])
+    s.commit()
+    cliente_web.post(f"/bancos/movimiento/{m.id}", data={"accion": "ingreso", "cuenta": "421005"})
+    cliente_web.post(f"/bancos/movimiento/{m3.id}", data={"accion": "ingreso", "cuenta": "310505"})
+    s.expire_all()
+    oi_id, as_id = s.get(MovimientoBanco, m.id).origen_id, s.get(MovimientoBanco, m3.id).origen_id
+    r = cliente_web.post(f"/bancos/ingresos/{oi_id}", data={"fecha": "2026-05-01", "banco_id": b.id, "cuenta": "421005",
+                                                          "concepto": "Intereses", "valor": "5.000", "descuentos": "0"},
+                         follow_redirects=True)
+    assert "deshaga la conciliación" not in r.get_data(as_text=True)
+    datos = {"fecha": "2026-04-01", "descripcion": "Aporte", "cuenta": [b.cuenta, "310505"], "tercero": ["", ""],
+             "debito": ["300000", "0"], "credito": ["0", "300000"], "detalle": ["", ""]}
+    r = cliente_web.post(f"/contabilidad/asiento/{as_id}", data=datos, follow_redirects=True)
+    assert "Asiento guardado" in r.get_data(as_text=True)
+    s.expire_all()
+    assert s.get(Asiento, as_id).fecha == date(2026, 4, 1)
+    assert s.get(MovimientoBanco, m.id).estado == s.get(MovimientoBanco, m3.id).estado == "conciliado"
+    from app.models import OtroIngreso
+    assert s.get(OtroIngreso, oi_id).fecha == date(2026, 5, 1)
+
+
+# ------------------------------------------------------------------ Revisión: nombre del archivo fuera de latin-1
+
+def test_excel_de_banco_con_nombre_fuera_de_latin1(cliente_web, s):
+    b = s.query(Banco).first()
+    b.nombre = "Nequi — “principal” Ñandú"
+    s.commit()
+    r = cliente_web.get(f"/bancos/movimientos?banco={b.id}&xlsx=1")
+    assert r.status_code == 200
+    disposicion = r.headers["Content-Disposition"]
+    disposicion.encode("latin-1")  # http.server (el servidor real) codifica los encabezados en latin-1 estricto
+    assert 'filename="' in disposicion and "filename*=UTF-8''" in disposicion
+    from urllib.parse import unquote
+    assert "Nequi — “principal” Ñandú" in unquote(disposicion.split("filename*=UTF-8''", 1)[1])
+
+
+def test_excel_de_banco_con_nombre_fuera_de_latin1_en_servidor_real(app, s):
+    import threading
+    import urllib.request
+    from werkzeug.serving import make_server
+    b = s.query(Banco).first()
+    b.nombre = "Nequi — principal"
+    s.commit()
+    servidor = make_server("127.0.0.1", 0, app)
+    hilo = threading.Thread(target=servidor.serve_forever, daemon=True)
+    hilo.start()
+    try:
+        url = f"http://127.0.0.1:{servidor.server_port}/bancos/movimientos?banco={b.id}&xlsx=1"
+        sin_proxy = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with sin_proxy.open(url, timeout=10) as r:
+            assert r.status == 200 and r.read()[:2] == b"PK"
+    finally:
+        servidor.shutdown()
+        servidor.server_close()
+
+
+# ------------------------------------------------------------------ Revisión: apagar el acceso en red cierra las sesiones
+
+def test_desactivar_acceso_en_red_cierra_sesiones_remotas(cliente_web, s):
+    contab.set_config(s, "acceso_red", "si")
+    contab.set_config(s, "clave_acceso", "vieja-ficticia")
+    s.commit()
+    remoto = {"REMOTE_ADDR": "192.168.1.50"}
+    assert cliente_web.post("/acceso", data={"clave": "vieja-ficticia"}, environ_base=remoto).status_code == 302
+    assert cliente_web.get("/configuracion/", environ_base=remoto).status_code == 200
+    local = cliente_web.application.test_client()
+    local.post("/configuracion/", data={"accion": "empresa", "acceso_red": "no"})
+    assert cliente_web.get("/configuracion/", environ_base=remoto).status_code == 403
+    local.post("/configuracion/", data={"accion": "empresa", "acceso_red": "si"})
+    assert contab.config(s, "clave_acceso") == "vieja-ficticia"
+    r = cliente_web.get("/configuracion/", environ_base=remoto)
+    assert r.status_code == 302 and "/acceso" in r.headers["Location"]
+    # Guardar de nuevo con el acceso ya activo no cierra la sesión recién abierta
+    assert cliente_web.post("/acceso", data={"clave": "vieja-ficticia"}, environ_base=remoto).status_code == 302
+    local.post("/configuracion/", data={"accion": "empresa", "acceso_red": "si"})
+    assert cliente_web.get("/configuracion/", environ_base=remoto).status_code == 200

@@ -354,7 +354,8 @@ def otro_ingreso(id=None):
             oi = oi or OtroIngreso()
             anterior = (oi.banco_id, oi.neto, oi.fecha) if not nuevo else None
             _llenar_otro_ingreso(s, oi)
-            bancos.exigir_sin_conciliar(s, "otroingreso", oi.id, anterior, (oi.banco_id, oi.neto, oi.fecha))
+            bancos.exigir_sin_conciliar(s, "otroingreso", oi.id, anterior, (oi.banco_id, oi.neto, oi.fecha),
+                                        fecha_antes=anterior[2] if anterior else None)
             s.add(oi)
             s.flush()
             s.refresh(oi)

@@ -280,7 +280,8 @@ def _guardar_recaudo(s, rec, cliente_id):
     rec.notas = request.form.get("notas") or None
     if rec.valor <= 0:
         raise ValueError("El valor recibido debe ser mayor que cero.")
-    bancos.exigir_sin_conciliar(s, "recaudo", rec.id, conciliado_antes, (rec.banco_id, rec.valor, rec.fecha))
+    bancos.exigir_sin_conciliar(s, "recaudo", rec.id, conciliado_antes, (rec.banco_id, rec.valor, rec.fecha),
+                                fecha_antes=conciliado_antes[2])
     soporte = archivos.guardar_upload("recaudos", request.files.get("soporte"))
     if soporte:
         rec.soporte_archivo = soporte
