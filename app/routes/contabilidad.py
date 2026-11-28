@@ -178,9 +178,12 @@ def paquete():
                          [[a.fecha, f"{a.tipo}-{a.numero}", a.descripcion, m.cuenta, m.cuenta_rel.nombre,
                            m.tercero.nit if m.tercero else "", m.tercero.nombre if m.tercero else "", m.debito, m.credito]
                           for a in asientos for m in a.lineas]),
-        "Ventas": (["Tipo", "Número", "Fecha", "Cliente", "NIT", "Base", "IVA", "Total", "ReteIVA", "CUFE"],
-                   [[d.tipo, d.numero, d.fecha, d.cliente.nombre, d.cliente.nit, d.signo * d.ingreso, d.signo * d.iva,
-                     d.signo * d.total, d.reteiva_valor if d.reteiva_aplica else 0, d.cufe or ""] for d in ventas]),
+        # Las anuladas se listan (consecutivo completo) pero en cero, como en los estados del mismo libro
+        "Ventas": (["Tipo", "Número", "Fecha", "Cliente", "NIT", "Base", "IVA", "Total", "ReteIVA", "CUFE", "Estado"],
+                   [[d.tipo, d.numero, d.fecha, d.cliente.nombre, d.cliente.nit]
+                    + ([0, 0, 0, 0] if d.anulada else [d.signo * d.ingreso, d.signo * d.iva, d.signo * d.total,
+                                                       d.reteiva_valor if d.reteiva_aplica else 0])
+                    + [d.cufe or "", "Anulada" if d.anulada else "Vigente"] for d in ventas]),
         "Gastos": (["Fecha", "Número", "Proveedor", "NIT", "Categoría", "Cuenta", "Base", "IVA", "IVA descontable",
                     "Total", "CUFE"],
                    [[g.fecha, g.numero or "", g.proveedor.nombre if g.proveedor else "",
@@ -198,7 +201,8 @@ def paquete():
             ["Fecha", "Contrato", "Socio gestor", "NIT", "Periodo desde", "Periodo hasta", "Ingreso reconocido",
              "Cobrado", "Por cobrar", "Referencia"],
             [[c.fecha, c.contrato.nombre, c.contrato.gestor.nombre, c.contrato.gestor.nit, c.periodo_desde or "",
-              c.periodo_hasta or "", c.valor, c.cobrado, c.saldo, c.referencia or ""] for c in certs]),
+              c.periodo_hasta or "", c.valor, cob, c.valor - cob, c.referencia or ""]
+             for c in certs for cob in [sum((p.valor for p in c.pagos if p.fecha <= hasta), CERO)]]),  # al corte
         "IVA": (["Concepto", "Valor"],
                 [["Ingresos gravados", iva.ingresos_gravados], ["IVA generado", iva.iva_generado_neto],
                  ["IVA descontable", iva.iva_descontable], ["ReteIVA", iva.reteiva], ["Neto", iva.neto]]),
