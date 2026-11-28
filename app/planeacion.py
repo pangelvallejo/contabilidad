@@ -70,6 +70,7 @@ def flujo_de_caja(session, meses=6, hoy: date | None = None):
     # Certificaciones del socio gestor (cuentas en participación) pendientes de transferir: no tienen vencimiento,
     # se esperan desde la fecha de la certificación.
     from .models import CertificacionParticipacion
+    from sqlalchemy.orm import selectinload
     for c in session.query(CertificacionParticipacion).options(selectinload(CertificacionParticipacion.pagos)):
         if c.saldo > 0:
             f = fila_para(c.fecha)
