@@ -26,6 +26,13 @@ def alertas(s, hoy):
     if netas:
         res.append(("advertencia", f"{len(netas)} certificado(s) de reteIVA pendiente(s)",
                     sum(netas, CERO), "/certificados"))
+    # Notas crédito de versiones anteriores que no se pudieron completar (periodo bloqueado o año cerrado)
+    sin_reversion = cartera.notas_sin_reversion(s)
+    if sin_reversion:
+        primera = sin_reversion[0][0]
+        res.append(("advertencia", f"{len(sin_reversion)} factura(s) con nota(s) crédito sin reversar la reteIVA "
+                    "en un periodo bloqueado: desbloquéelo y guarde de nuevo la factura",
+                    sum((d for _, d in sin_reversion), CERO), f"/ventas/{primera.id}"))
     por_revisar = s.query(Gasto).filter(Gasto.revisado.is_(False)).count()
     if por_revisar:
         res.append(("advertencia", f"{por_revisar} gasto(s) importado(s) para revisar la categoría", None,

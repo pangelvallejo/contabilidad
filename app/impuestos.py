@@ -115,11 +115,13 @@ def resumen_iva(session, inicio: date, fin: date) -> ResumenIVA:
                           DocumentoVenta.tipo != "NC",
                           func.coalesce(DocumentoVenta.reteiva_fecha, DocumentoVenta.fecha).between(inicio, fin))
                   .order_by(DocumentoVenta.fecha).all())
-    # Notas crédito del periodo que reversaron parte de la reteIVA de la factura que anulan (en la fecha de la NC)
+    # Notas crédito que reversaron en el periodo parte de la reteIVA de la factura que anulan (en la fecha de la
+    # reversión: la de la NC, o la de la retención si el cliente la practicó después)
+    fecha_rev = func.coalesce(DocumentoVenta.reteiva_reversada_fecha, DocumentoVenta.fecha)
     reversiones = (session.query(DocumentoVenta)
                    .filter(DocumentoVenta.tipo == "NC", DocumentoVenta.anulada.is_(False),
-                           DocumentoVenta.reteiva_reversada != 0, DocumentoVenta.fecha.between(inicio, fin))
-                   .order_by(DocumentoVenta.fecha).all())
+                           DocumentoVenta.reteiva_reversada != 0, fecha_rev.between(inicio, fin))
+                   .order_by(fecha_rev).all())
     r.retenciones = candidatos + reversiones
     r.reteiva = (sum((v.reteiva_valor for v in candidatos), CERO)
                  - sum((v.reteiva_reversada for v in reversiones), CERO))

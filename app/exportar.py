@@ -50,7 +50,7 @@ def _latin1(texto):
 
 
 def estado_de_cuenta_pdf(empresa: dict, cliente, filas, total, corte: date) -> bytes:
-    """filas: lista de dicts con numero, fecha, vencimiento, total, reteiva, abonos, saldo, dias."""
+    """filas: lista de dicts con numero, fecha, vencimiento, total, reteiva, notas, abonos, saldo, dias."""
     pdf = FPDF(orientation="P", unit="mm", format="Letter")
     pdf.set_auto_page_break(True, margin=15)
     pdf.add_page()
@@ -70,8 +70,9 @@ def estado_de_cuenta_pdf(empresa: dict, cliente, filas, total, corte: date) -> b
     pdf.cell(0, 6, _latin1(f"Fecha de corte: {fecha(corte)}"), new_x="LMARGIN", new_y="NEXT")
     pdf.ln(3)
 
-    columnas = [("Factura", 24, "L"), ("Fecha", 21, "C"), ("Vence", 21, "C"), ("Valor", 28, "R"),
-                ("ReteIVA", 22, "R"), ("Abonos y NC", 28, "R"), ("Saldo", 28, "R"), ("Días venc.", 18, "R")]
+    columnas = [("Factura", 22, "L"), ("Fecha", 18, "C"), ("Vence", 18, "C"), ("Valor", 26, "R"),
+                ("ReteIVA", 20, "R"), ("Notas crédito", 24, "R"), ("Abonos", 24, "R"), ("Saldo", 26, "R"),
+                ("Días venc.", 16, "R")]
     pdf.set_font("helvetica", "B", 8)
     pdf.set_fill_color(31, 58, 95)
     pdf.set_text_color(255)
@@ -83,15 +84,15 @@ def estado_de_cuenta_pdf(empresa: dict, cliente, filas, total, corte: date) -> b
     for i, f in enumerate(filas):
         pdf.set_fill_color(242, 245, 249)
         valores = [f["numero"], fecha(f["fecha"]), fecha(f["vencimiento"]), pesos(f["total"]),
-                   pesos(f["reteiva"]), pesos(f["abonos"]), pesos(f["saldo"]),
+                   pesos(f["reteiva"]), pesos(f.get("notas", 0)), pesos(f["abonos"]), pesos(f["saldo"]),
                    str(f["dias"]) if f["dias"] > 0 else "-"]
         for (titulo, ancho, al), v in zip(columnas, valores):
             pdf.cell(ancho, 6, _latin1(v), align=al, fill=i % 2 == 0)
         pdf.ln()
     pdf.set_font("helvetica", "B", 10)
     pdf.ln(2)
-    pdf.cell(sum(c[1] for c in columnas[:6]), 7, "TOTAL A PAGAR", align="R")
-    pdf.cell(columnas[6][1], 7, _latin1(pesos(total)), align="R")
+    pdf.cell(sum(c[1] for c in columnas[:7]), 7, "TOTAL A PAGAR", align="R")
+    pdf.cell(columnas[7][1], 7, _latin1(pesos(total)), align="R")
     pdf.ln(12)
     pdf.set_font("helvetica", "", 8)
     pdf.multi_cell(0, 4, _latin1(

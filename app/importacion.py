@@ -156,6 +156,7 @@ def importar_venta(session, doc: DocumentoDIAN, leido) -> DocumentoVenta:
         if ref is None:
             raise ValueError("La nota crédito no indica la factura que afecta (sin BillingReference). Regístrela a "
                              "mano en Ventas → Nueva, eligiendo la factura.")
+        saldo_previo = cartera.saldo_documento(session, ref)  # para el mensaje: el saldo antes de esta NC
         v.referencia = ref
         v.asunto_id = ref.asunto_id
     rete_xml = doc.retenciones.get("ReteIVA")
@@ -175,7 +176,7 @@ def importar_venta(session, doc: DocumentoDIAN, leido) -> DocumentoVenta:
         saldo = cartera.saldo_documento(session, v.referencia)
         if saldo < 0:
             raise ValueError(f"La nota crédito ({pesos(v.total)}) supera el saldo pendiente de la factura "
-                             f"{v.referencia.numero} ({pesos(saldo + v.total)}).")
+                             f"{v.referencia.numero} ({pesos(saldo_previo)}).")
     elif doc.anticipo > 0:
         # Anticipo descontado en la factura (PrepaidAmount): se cruza con los anticipos del cliente ya recibidos.
         restante = doc.anticipo
@@ -194,6 +195,9 @@ def importar_gasto(session, doc: DocumentoDIAN, leido, origen="xml") -> Gasto:
     categoria, segura = sugerir_categoria(session, proveedor, f"{doc.descripcion} {proveedor.nombre}")
     vencimiento = doc.vencimiento if (doc.vencimiento and doc.vencimiento > doc.fecha) else None
     credito = doc.forma_pago == "2" or vencimiento is not None  # "crédito" en el XML, o un plazo posterior a la emisión
+    # Con anticipo descontado (PrepaidAmount) el total incluye lo que ya se le pagó al proveedor: el gasto queda a
+    # crédito para no sacar del banco el total, y el anticipo se registra como pago del gasto (ver el mensaje).
+    credito = credito or (doc.anticipo > 0 and doc.tipo != "NC")
     if credito and vencimiento is None:
         vencimiento = doc.fecha + timedelta(days=proveedor.plazo_dias or 30)
     g = Gasto(tipo_soporte="NC" if doc.tipo == "NC" else ("DS" if doc.tipo == "DS" else "FE"),
@@ -289,6 +293,10 @@ def importar_archivo(session, nombre: str, contenido: bytes, forzar: str | None 
                     msg = f"Gasto {g.numero} de {g.proveedor.nombre} por {pesos(g.total)} → {g.categoria.nombre}"
                     if not g.revisado:
                         msg += " (revisar categoría)"
+                    if doc.anticipo > 0 and g.tipo_soporte != "NC":
+                        msg += (f" — trae un anticipo de {pesos(doc.anticipo)} ya pagado al proveedor: quedó a crédito; "
+                                "registre ese anticipo como pago del gasto (con la fecha y la cuenta de donde salió) "
+                                f"para que la cuenta por pagar quede en {pesos(g.total - doc.anticipo)}")
                     if g.tipo_soporte == "NC" and g.referencia is None:
                         msg += " — nota crédito sin factura asociada: indique en el gasto la factura que afecta"
                     resultados.append(Resultado(etiqueta, True, msg, f"/gastos/{g.id}"))

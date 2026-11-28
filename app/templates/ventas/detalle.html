@@ -49,7 +49,7 @@
       <tr class="res"><td>Saldo por cobrar</td><td class="n">{{ saldo|pesos }}</td></tr>
       {% elif doc.referencia %}
       <tr><td>Afecta la factura</td><td class="n"><a href="/ventas/{{ doc.referencia.id }}">{{ doc.referencia.numero }}</a></td></tr>
-      {% if doc.reteiva_reversada %}<tr><td>ReteIVA de la factura que reversa</td><td class="n">{{ doc.reteiva_reversada|pesos }}</td></tr>{% endif %}
+      {% if doc.reteiva_reversada %}<tr><td>ReteIVA de la factura que reversa{% if doc.fecha_reversion != doc.fecha %} (el {{ doc.fecha_reversion|fecha }}, fecha de la retención){% endif %}</td><td class="n">{{ doc.reteiva_reversada|pesos }}</td></tr>{% endif %}
       {% endif %}
     </table>
     {% if doc.cufe %}<p class="nota" style="word-break:break-all">CUFE: {{ doc.cufe }}</p>{% endif %}

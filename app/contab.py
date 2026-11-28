@@ -195,9 +195,10 @@ def contabilizar_venta(session, doc):
                     tercero_id=t, lineas=lineas)
 
     if doc.tipo == "NC":
-        # La NC reversa, en su propia fecha, la parte de la reteIVA de la factura que corresponde al IVA que anula.
+        # La NC reversa la parte de la reteIVA de la factura que excede la del IVA que sigue vigente, en su fecha
+        # (o en la de la retención, si el cliente la practicó después de la NC).
         rev = doc.reteiva_reversada or CERO
-        guardar_asiento(session, origen=origen, tipo="RI", fecha=doc.fecha,
+        guardar_asiento(session, origen=origen, tipo="RI", fecha=doc.fecha_reversion,
                         descripcion=f"Reversión reteIVA {doc.numero}", tercero_id=t,
                         lineas=[(CTA_CLIENTES, rev, 0, t, None), (CTA_RETEIVA, 0, rev, t, None)])
         return

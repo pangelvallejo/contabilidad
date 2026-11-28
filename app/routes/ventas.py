@@ -107,6 +107,7 @@ def nueva():
                     raise ValueError("La factura afectada debe ser del mismo cliente.")
                 if ref.anulada or ref.tipo == "NC":
                     raise ValueError("La nota crédito debe afectar una factura vigente.")
+                saldo_previo = cartera.saldo_documento(s, ref)  # para el mensaje: el saldo antes de esta NC
                 doc.asunto_id = doc.asunto_id or ref.asunto_id
             doc.lineas.append(LineaVenta(descripcion=request.form.get("descripcion") or "Honorarios", base=base,
                                          iva_pct=contab.d(TARIFA_IVA * 100) if iva else 0, iva=iva))
@@ -125,7 +126,7 @@ def nueva():
                 saldo = cartera.saldo_documento(s, ref)
                 if saldo < 0:
                     raise ValueError(f"La nota crédito ({pesos(doc.total)}) supera el saldo pendiente de la factura "
-                                     f"{ref.numero} ({pesos(saldo + doc.total)}).")
+                                     f"{ref.numero} ({pesos(saldo_previo)}).")
             doc.pdf_archivo = archivos.guardar_upload("ventas", request.files.get("pdf"))  # al final: si algo falla no queda un PDF huérfano
             s.commit()
             flash(f"{doc.numero} registrada.", "ok")
@@ -193,6 +194,7 @@ def _asunto_valido(s, cliente_id):
 
 
 def _actualizar_venta(s, doc, notas_asociadas):
+    antes = (doc.reteiva_aplica, doc.reteiva_valor, doc.reteiva_fecha, doc.anulada)
     doc.vencimiento = fecha_arg("vencimiento", doc.vencimiento)
     if "asunto_id" in request.form:
         doc.asunto_id = _asunto_valido(s, doc.cliente_id)
@@ -215,11 +217,19 @@ def _actualizar_venta(s, doc, notas_asociadas):
     if check("recordar_reteiva"):
         doc.cliente.aplica_reteiva = doc.reteiva_aplica
     contab.contabilizar_venta(s, doc)
-    # La reversión de reteIVA de las NC depende de la reteIVA de la factura y de qué NC siguen vigentes
-    if doc.tipo != "NC" and notas_asociadas:
-        cartera.repartir_reversion_reteiva(s, doc)
-    elif doc.tipo == "NC" and doc.referencia is not None:
-        cartera.repartir_reversion_reteiva(s, doc.referencia)
+    # La reversión de reteIVA de las NC depende de la reteIVA de la factura y de qué NC siguen vigentes: se recalcula
+    # solo si cambió alguno de esos datos (guardar el certificado no toca las NC ni su periodo).
+    factura = doc.referencia if doc.tipo == "NC" else (doc if notas_asociadas else None)
+    if factura is not None:
+        if (doc.reteiva_aplica, doc.reteiva_valor, doc.reteiva_fecha, doc.anulada) != antes:
+            cartera.repartir_reversion_reteiva(s, factura)
+        elif cartera.reversion_pendiente(s, factura):
+            # NC de una versión anterior sin la reversión: se completa si su periodo ya no está bloqueado
+            try:
+                with s.begin_nested():
+                    cartera.repartir_reversion_reteiva(s, factura)
+            except contab.ErrorContable:
+                pass  # sigue pendiente; el inicio lo avisa
     s.commit()
     flash("Cambios guardados.", "ok")
 
@@ -450,9 +460,12 @@ def cartera_edades():
 def _estado_cuenta(s, cliente, corte):
     filas = []
     for doc, saldo in cartera.documentos_abiertos(s, cliente.id, al=corte):
-        rete = cartera.reteiva_neta(s, doc, al=corte)  # solo la practicada hasta el corte
+        rete = cartera.reteiva_neta(s, doc, al=corte)  # solo la practicada hasta el corte, neta de la reversada
+        # Las notas crédito van aparte de los abonos: el cliente no pagó lo que la NC anuló
+        notas = sum((nc.total for nc in s.query(DocumentoVenta).filter_by(referencia_id=doc.id, tipo="NC",
+                                                                           anulada=False) if nc.fecha <= corte), CERO)
         filas.append({"numero": doc.numero, "fecha": doc.fecha, "vencimiento": doc.vencimiento, "total": doc.total,
-                      "reteiva": rete, "abonos": doc.total - rete - saldo, "saldo": saldo,
+                      "reteiva": rete, "notas": notas, "abonos": doc.total - rete - notas - saldo, "saldo": saldo,
                       "dias": (corte - (doc.vencimiento or doc.fecha)).days, "doc": doc})
     return filas, sum((f["saldo"] for f in filas), CERO)
 

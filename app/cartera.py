@@ -5,6 +5,7 @@ from decimal import Decimal
 from sqlalchemy import func
 
 from . import contab
+from .config import TARIFA_RETEIVA
 from .models import CERO, AplicacionRecaudo, CruceAnticipo, DocumentoVenta, Recaudo
 
 EDADES = [("Por vencer", None, 0), ("1-30", 1, 30), ("31-60", 31, 60), ("61-90", 61, 90), ("+90", 91, None)]
@@ -13,7 +14,8 @@ EDADES = [("Por vencer", None, 0), ("1-30", 1, 30), ("31-60", 31, 60), ("61-90",
 def saldo_documento(session, doc, al: date | None = None) -> Decimal:
     """Saldo por cobrar de una factura/ND: total − reteIVA − notas crédito − abonos − anticipos cruzados.
 
-    Cada NC descuenta su total menos la parte de la reteIVA que reversa (esa retención ya no se descuenta)."""
+    Cada NC descuenta su total menos la parte de la reteIVA que reversa (esa retención ya no se descuenta), cada
+    valor en su fecha: la reversión cuenta desde la NC o desde la retención, si el cliente la practicó después."""
     if doc.anulada or doc.tipo == "NC":
         return CERO
     saldo = doc.total
@@ -22,7 +24,9 @@ def saldo_documento(session, doc, al: date | None = None) -> Decimal:
     q = session.query(DocumentoVenta).filter_by(referencia_id=doc.id, tipo="NC", anulada=False)
     for nc in q:
         if al is None or nc.fecha <= al:
-            saldo -= nc.total - (nc.reteiva_reversada or CERO)
+            saldo -= nc.total
+        if al is None or nc.fecha_reversion <= al:
+            saldo += nc.reteiva_reversada or CERO
     for ap in doc.aplicaciones:
         if al is None or ap.recaudo.fecha <= al:
             saldo -= ap.valor
@@ -38,7 +42,7 @@ def reteiva_neta(session, doc, al: date | None = None) -> Decimal:
         return CERO
     rete = doc.reteiva_valor if (al is None or (doc.reteiva_fecha or doc.fecha) <= al) else CERO
     q = session.query(DocumentoVenta).filter_by(referencia_id=doc.id, tipo="NC", anulada=False)
-    return rete - sum((nc.reteiva_reversada or CERO for nc in q if al is None or nc.fecha <= al), CERO)
+    return rete - sum((nc.reteiva_reversada or CERO for nc in q if al is None or nc.fecha_reversion <= al), CERO)
 
 
 def reteiva_reversada_por_factura(session, ids) -> dict:
@@ -51,30 +55,91 @@ def reteiva_reversada_por_factura(session, ids) -> dict:
     return {k: Decimal(str(v or 0)) for k, v in q}
 
 
-def repartir_reversion_reteiva(session, factura):
-    """Reparte entre las NC vigentes de la factura la reversión de su reteIVA, en proporción al IVA que anula cada
-    una (en orden de fecha): una NC que anula todo el IVA reversa toda la retención. Al anularse la operación no hay
-    IVA sobre el cual retener, y la reversión queda en la fecha de la NC (no reescribe el periodo de la factura).
-    Recontabiliza las NC cuyo valor cambió."""
-    session.flush()
+def reversion_reteiva_calculada(session, factura):
+    """[(nc, valor, fecha)]: reteIVA de la factura que reversa cada NC vigente (en orden de fecha) y desde cuándo.
+
+    Se reversa solo la retención que excede la que corresponde al IVA vigente después de las NC: hasta cada nota,
+    reversión acumulada = reteIVA − 15 % del IVA que sigue vigente. Una NC que anula todo el IVA reversa toda la
+    retención; una retención que el cliente ya calculó sobre el IVA rebajado por la NC no se reversa. La reversión
+    nunca precede a la retención: queda en la fecha de la NC o, si la retención es posterior, en la de la retención
+    (no reescribe el periodo de la factura)."""
     notas = (session.query(DocumentoVenta).filter_by(referencia_id=factura.id, tipo="NC", anulada=False)
              .order_by(DocumentoVenta.fecha, DocumentoVenta.id).all())
     rete = factura.reteiva_valor if (factura.reteiva_aplica and not factura.anulada and factura.tipo != "NC") else CERO
-    iva_anulado, reversado = CERO, CERO
+    fecha_rete = factura.reteiva_fecha or factura.fecha
+    tarifa = contab.d(TARIFA_RETEIVA)
+    res, iva_anulado, reversado = [], CERO, CERO
     for nc in notas:
         iva_anulado += nc.iva
-        if rete <= 0 or factura.iva <= 0:
-            objetivo = CERO
-        elif iva_anulado >= factura.iva:
-            objetivo = rete
-        else:
-            objetivo = min(contab.redondear(rete * iva_anulado / factura.iva, "1"), rete)
+        objetivo = CERO
+        if rete > 0 and factura.iva > 0:
+            vigente = max(factura.iva - iva_anulado, CERO)
+            objetivo = min(max(rete - contab.redondear(vigente * tarifa, "1"), CERO), rete)
         valor = objetivo - reversado
         reversado = objetivo
+        res.append((nc, valor, max(nc.fecha, fecha_rete) if valor else None))
+    return res
+
+
+def _difiere(calculo) -> bool:
+    return any((nc.reteiva_reversada or CERO) != valor or (valor and nc.fecha_reversion != fecha)
+               for nc, valor, fecha in calculo)
+
+
+def reversion_pendiente(session, factura) -> bool:
+    """¿Alguna NC de la factura tiene registrada una reversión de reteIVA distinta de la que corresponde?"""
+    return _difiere(reversion_reteiva_calculada(session, factura))
+
+
+def repartir_reversion_reteiva(session, factura):
+    """Fija en cada NC vigente de la factura la reversión de reteIVA que le corresponde (ver
+    reversion_reteiva_calculada) y recontabiliza las NC cuyo valor o fecha cambió."""
+    session.flush()
+    calculo = reversion_reteiva_calculada(session, factura)
+    for nc, valor, fecha in calculo:
         if (nc.reteiva_reversada or CERO) != valor:
             nc.reteiva_reversada = valor
+        if nc.reteiva_reversada_fecha != fecha:
+            nc.reteiva_reversada_fecha = fecha
         contab.contabilizar_venta(session, nc)
-    return notas
+    return [nc for nc, _, _ in calculo]
+
+
+def facturas_con_nc(session):
+    """Facturas y notas débito vigentes que tienen notas crédito vigentes."""
+    con_nc = (session.query(DocumentoVenta.referencia_id)
+              .filter(DocumentoVenta.tipo == "NC", DocumentoVenta.anulada.is_(False),
+                      DocumentoVenta.referencia_id.isnot(None)))
+    return (session.query(DocumentoVenta).filter(DocumentoVenta.id.in_(con_nc), DocumentoVenta.tipo != "NC",
+                                                  DocumentoVenta.anulada.is_(False))
+            .order_by(DocumentoVenta.fecha, DocumentoVenta.id).all())
+
+
+def reparar_reversion_reteiva(session):
+    """Bases de versiones anteriores: sus NC no reversaban la reteIVA de la factura. La calcula en las que están
+    fuera de un periodo bloqueado o de un año cerrado; las demás se dejan como están (el inicio las avisa).
+    Devuelve (facturas reparadas, facturas que quedaron pendientes)."""
+    reparadas, pendientes = [], []
+    for f in facturas_con_nc(session):
+        if not reversion_pendiente(session, f):
+            continue
+        try:
+            with session.begin_nested():
+                repartir_reversion_reteiva(session, f)
+            reparadas.append(f)
+        except contab.ErrorContable:
+            pendientes.append(f)
+    return reparadas, pendientes
+
+
+def notas_sin_reversion(session):
+    """[(factura, diferencia)] de las facturas cuyas NC no tienen la reversión de reteIVA que les corresponde."""
+    res = []
+    for f in facturas_con_nc(session):
+        calculo = reversion_reteiva_calculada(session, f)
+        if _difiere(calculo):
+            res.append((f, sum((valor - (nc.reteiva_reversada or CERO) for nc, valor, _ in calculo), CERO)))
+    return res
 
 
 def saldos_en_lote(session, docs, al: date | None = None) -> dict:
@@ -82,19 +147,26 @@ def saldos_en_lote(session, docs, al: date | None = None) -> dict:
     ids = [doc.id for doc in docs]
     if not ids:
         return {}
-    q_nc = (session.query(DocumentoVenta.referencia_id,
-                          func.sum(DocumentoVenta.total - func.coalesce(DocumentoVenta.reteiva_reversada, 0)))
+    q_nc = (session.query(DocumentoVenta.referencia_id, func.sum(DocumentoVenta.total))
             .filter(DocumentoVenta.referencia_id.in_(ids), DocumentoVenta.tipo == "NC",
                     DocumentoVenta.anulada.is_(False)))
+    # La reteIVA que reversan las NC vuelve a sumar al saldo, en la fecha de la reversión
+    fecha_rev = func.coalesce(DocumentoVenta.reteiva_reversada_fecha, DocumentoVenta.fecha)
+    q_rev = (session.query(DocumentoVenta.referencia_id, func.sum(func.coalesce(DocumentoVenta.reteiva_reversada, 0)))
+             .filter(DocumentoVenta.referencia_id.in_(ids), DocumentoVenta.tipo == "NC",
+                     DocumentoVenta.anulada.is_(False)))
     q_ab = (session.query(AplicacionRecaudo.documento_id, func.sum(AplicacionRecaudo.valor)).join(Recaudo)
             .filter(AplicacionRecaudo.documento_id.in_(ids)))
     q_cr = (session.query(CruceAnticipo.documento_id, func.sum(CruceAnticipo.valor))
             .filter(CruceAnticipo.documento_id.in_(ids)))
     if al is not None:
         q_nc = q_nc.filter(DocumentoVenta.fecha <= al)
+        q_rev = q_rev.filter(fecha_rev <= al)
         q_ab = q_ab.filter(Recaudo.fecha <= al)
         q_cr = q_cr.filter(CruceAnticipo.fecha <= al)
     notas = {k: Decimal(str(v)) for k, v in q_nc.group_by(DocumentoVenta.referencia_id)}
+    for k, v in q_rev.group_by(DocumentoVenta.referencia_id):
+        notas[k] = notas.get(k, CERO) - Decimal(str(v or 0))
     abonos = {k: Decimal(str(v)) for k, v in q_ab.group_by(AplicacionRecaudo.documento_id)}
     for k, v in q_cr.group_by(CruceAnticipo.documento_id):
         abonos[k] = abonos.get(k, CERO) + Decimal(str(v))

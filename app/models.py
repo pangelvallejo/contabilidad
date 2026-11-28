@@ -223,6 +223,8 @@ class DocumentoVenta(Base):
     reteiva_fecha: Mapped[date | None] = mapped_column(Date)
     # Solo NC: parte de la reteIVA de la factura afectada que esta nota reversa (proporcional al IVA que anula)
     reteiva_reversada: Mapped[Decimal] = mapped_column(Dinero, default=CERO)
+    # Solo NC: fecha de esa reversión (la de la NC, o la de la retención si el cliente la practicó después)
+    reteiva_reversada_fecha: Mapped[date | None] = mapped_column(Date)
     cert_recibido: Mapped[bool] = mapped_column(Boolean, default=False)
     cert_archivo: Mapped[str | None] = mapped_column(String(250))
     xml_archivo: Mapped[str | None] = mapped_column(String(250))
@@ -238,6 +240,11 @@ class DocumentoVenta(Base):
     lineas: Mapped[list["LineaVenta"]] = relationship(cascade="all, delete-orphan")
     aplicaciones: Mapped[list["AplicacionRecaudo"]] = relationship(back_populates="documento")
     cruces: Mapped[list["CruceAnticipo"]] = relationship(back_populates="documento")
+
+    @property
+    def fecha_reversion(self):
+        """Solo NC: fecha en que cuenta la reteIVA que reversa."""
+        return self.reteiva_reversada_fecha or self.fecha
 
     @property
     def signo(self):
