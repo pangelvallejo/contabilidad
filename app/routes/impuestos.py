@@ -111,12 +111,15 @@ def eliminar_pago(id):
         llevaba_reteiva = p.formulario == "2593" and bool(p.bimestre) and contab.pago_lleva_reteiva(s, p)
         bancos.liberar(s, "impuesto", p.id)
         contab.borrar_asientos(s, f"impuesto:{p.id}")
-        anio, bimestre, formulario = p.anio, p.bimestre, p.formulario
+        anio, bimestre, formulario, despues = p.anio, p.bimestre, p.formulario, p.fecha.year > p.anio
         s.delete(p)
         s.flush()
         if formulario == "2593" and bimestre:
             if llevaba_reteiva:
                 contab.recontabilizar_pagos_bimestre(s, anio, bimestre)  # el siguiente pago asume la reteIVA
+            if despues:
+                # Los demás 2593 del año pagados en enero se reparten de nuevo entre el pasivo y el saldo a favor
+                contab.recontabilizar_2593_despues_del_anio(s, anio)
             if not s.query(PagoImpuesto).filter_by(formulario="2593", anio=anio, bimestre=bimestre).first():
                 v = (s.query(Vencimiento).filter(Vencimiento.obligacion.like("Recibo 2593%"),
                                                  Vencimiento.periodo.like(f"Bimestre {bimestre} %{anio}")).first())

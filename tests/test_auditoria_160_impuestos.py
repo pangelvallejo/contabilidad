@@ -284,3 +284,97 @@ def test_bimestre_6_pagado_en_enero_antes_de_causar_no_deja_pasivo_negativo(clie
     assert _saldo(s, "540505", date(2026, 12, 31)) == D("1180000")
     assert _saldo(s, "240405", date(2026, 12, 31)) == D("-1180000")  # pasivo al 31 de diciembre
     assert _saldo(s, "240405", date(2027, 1, 31)) == 0 and _saldo(s, "135595", date(2027, 1, 31)) == 0
+
+
+# ------------------------------------------------------------------ revisión: primer año de uso / base migrada
+
+def _apertura_con_simple_por_pagar(s):
+    """Saldos iniciales al 31-12-2025: SIMPLE e IVA del bimestre 6 de 2025 por pagar (pagados en enero de 2026)."""
+    contab.guardar_asiento(s, origen="apertura", tipo="AJ", fecha=date(2025, 12, 31), descripcion="Saldos iniciales",
+                           tercero_id=None, lineas=[(_banco(s).cuenta, D("5000000"), 0, None, None),
+                                                    ("240405", 0, D("1180000"), None, None),
+                                                    ("240805", 0, D("950000"), None, None),
+                                                    ("310505", 0, D("2870000"), None, None)])
+
+
+def test_primer_anio_el_2593_b6_del_anio_anterior_cancela_el_pasivo_de_apertura(cliente_web, s):
+    _apertura_con_simple_por_pagar(s)
+    _venta(s, _cliente(s), "FV-1", D("5000000"), date(2026, 1, 20))
+    s.commit()
+    r = cliente_web.post("/impuestos/pago", data={
+        "formulario": "2593", "anio": "2025", "bimestre": "6", "fecha": "2026-01-20", "valor_simple": "1.180.000",
+        "valor_iva": "950.000", "banco_id": str(_banco(s).id)})
+    assert r.status_code == 302
+    s.expire_all()
+    # el pago cancela el pasivo de los saldos iniciales: no queda anticipo ficticio
+    assert _saldo(s, "240405") == 0 and _saldo(s, "135595") == 0
+    # 2025 no se liquidó en el programa: no hay saldo a favor del año anterior que imputar
+    dec = impuestos.declaracion_simple(s, 2026)
+    assert dec.saldo_favor_anterior == 0 and dec.saldo == D("295000")
+    iva = impuestos.declaracion_iva(s, 2026)
+    assert iva.saldo_favor_anterior == 0 and iva.saldo == D("950000")
+    html = cliente_web.get("/impuestos/f260?anio=2026").get_data(as_text=True)
+    assert "Saldo a favor del año anterior" not in html
+    impuestos.causar_simple_anual(s, 2026)
+    s.commit()
+    assert _saldo(s, "135595") == 0 and _saldo(s, "240405") == D("-295000")
+    # recontabilizar el pago no cambia su reparto
+    p = s.query(PagoImpuesto).filter_by(anio=2025).one()
+    contab.contabilizar_pago_impuesto(s, p, forzar=True)
+    assert _saldo(s, "240405", date(2026, 1, 31)) == 0 and _saldo(s, "135595", date(2026, 1, 31)) == 0
+
+
+def test_primer_anio_sin_apertura_no_imputa_saldo_a_favor_ficticio(s):
+    _venta(s, _cliente(s), "FV-1", D("5000000"), date(2026, 1, 20))
+    _pago(s, 2025, 6, date(2026, 1, 20), D("1180000"), iva=D("950000"))
+    s.commit()
+    dec = impuestos.declaracion_simple(s, 2026)
+    assert dec.saldo_favor_anterior == 0 and dec.saldo == D("295000")
+    iva = impuestos.declaracion_iva(s, 2026)
+    assert iva.saldo_favor_anterior == 0 and iva.saldo == D("950000")
+
+
+# ------------------------------------------------------------------ revisión: caja con NC posterior al cobro
+
+def test_caja_nota_credito_posterior_al_cobro_no_cambia_bimestres_declarados(s):
+    contab.set_config(s, "simple_base", "caja")
+    c = _cliente(s)
+    fv = _venta(s, c, "FV-1", D("10000000"), date(2026, 3, 5), reteiva=D("285000"))
+    _recaudo(s, fv, D("11615000"), date(2026, 3, 25))
+    s.commit()
+    assert impuestos.ingresos_brutos(s, date(2026, 3, 1), date(2026, 4, 30)) == D("10000000")
+    _venta(s, c, "NC-1", D("4000000"), date(2026, 7, 10), tipo="NC", referencia=fv)
+    s.commit()
+    assert impuestos.ingresos_brutos(s, date(2026, 3, 1), date(2026, 4, 30)) == D("10000000")
+    assert impuestos.ingresos_brutos(s, date(2026, 1, 1), date(2026, 12, 31)) == D("10000000")
+
+
+def test_caja_cobro_parcial_nota_credito_y_saldo(s):
+    contab.set_config(s, "simple_base", "caja")
+    c = _cliente(s)
+    fv = _venta(s, c, "FV-1", D("10000000"), date(2026, 3, 5), reteiva=D("285000"))
+    _recaudo(s, fv, D("5807500"), date(2026, 3, 25))  # la mitad de lo cobrable
+    _venta(s, c, "NC-1", D("4000000"), date(2026, 5, 10), tipo="NC", referencia=fv)
+    _recaudo(s, fv, D("1047500"), date(2026, 5, 20))  # el saldo después de la nota
+    s.commit()
+    assert impuestos.ingresos_brutos(s, date(2026, 3, 1), date(2026, 4, 30)) == D("5000000")
+    assert impuestos.ingresos_brutos(s, date(2026, 5, 1), date(2026, 6, 30)) == D("1000000")
+    assert impuestos.ingresos_brutos(s, date(2026, 1, 1), date(2026, 12, 31)) == D("6000000")
+
+
+# ------------------------------------------------------------------ revisión: eliminar un 2593 pagado en enero
+
+def test_eliminar_2593_de_enero_tras_causar_reparte_de_nuevo_los_demas(cliente_web, s):
+    _venta(s, _cliente(s), "FV-1", D("20000000"), date(2026, 11, 10), iva=False)
+    s.commit()
+    impuestos.causar_simple_anual(s, 2026)
+    s.commit()
+    p1 = _pago(s, 2026, 6, date(2027, 1, 15), D("800000"))
+    _pago(s, 2026, 6, date(2027, 1, 20), D("800000"))
+    s.commit()
+    assert _saldo(s, "240405") == 0 and _saldo(s, "135595") == D("420000")
+    r = cliente_web.post(f"/impuestos/pago/{p1.id}/eliminar", data={})
+    assert r.status_code == 302
+    s.expire_all()
+    assert s.query(PagoImpuesto).count() == 1
+    assert _saldo(s, "240405") == D("-380000") and _saldo(s, "135595") == 0

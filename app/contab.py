@@ -6,7 +6,7 @@ Cada documento (factura, recaudo, gasto, pago) es dueño de sus asientos, identi
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 
-from sqlalchemy import func
+from sqlalchemy import func, or_
 
 from .models import CERO, Asiento, Config, Movimiento, PagoImpuesto
 
@@ -332,24 +332,46 @@ def _simple_pagado_despues_del_anio(session, p):
     """Anticipo SIMPLE de un 2593 pagado después del 31 de diciembre de su año (el bimestre 6 se paga en enero).
 
     Si el impuesto del año ya se causó (asiento simple:<año>), el pago cancela el pasivo que dejó esa causación
-    (240405) y lo que exceda es saldo a favor (135595). Si todavía no se ha causado, queda como anticipo (135595):
-    la causación anual lo vuelve a contabilizar contra el pasivo. Así la 240405 nunca queda con saldo débito."""
+    (240405) y lo que exceda es saldo a favor (135595). Si todavía no se ha causado, cancela el saldo crédito que
+    tenga la 240405 a la fecha del pago (el que deja un asiento de saldos iniciales en el primer año de uso) y el
+    resto queda como anticipo (135595): la causación anual lo vuelve a contabilizar contra el pasivo. Así la 240405
+    nunca queda con saldo débito."""
     causacion = session.query(Asiento).filter_by(origen=f"simple:{p.anio}").first()
-    if causacion is None:
-        return [(CTA_ANTICIPO_SIMPLE, p.valor_simple, 0, None, "Anticipo SIMPLE pagado antes de causar el impuesto del año")]
-    pasivo = sum((l.credito - l.debito for l in causacion.lineas if l.cuenta == CTA_SIMPLE_POR_PAGAR), CERO)
+    mismos = (session.query(PagoImpuesto)
+              .filter(PagoImpuesto.formulario == "2593", PagoImpuesto.anio == p.anio,
+                      PagoImpuesto.fecha > date(p.anio, 12, 31), PagoImpuesto.id != p.id).all())
+    if causacion is not None:
+        pasivo = sum((l.credito - l.debito for l in causacion.lineas if l.cuenta == CTA_SIMPLE_POR_PAGAR), CERO)
+    else:
+        # Saldo crédito de la 240405 a la fecha del pago, sin los 2593 del mismo año pagados después del 31 de
+        # diciembre (los anteriores a este se descuentan abajo, en orden de fecha)
+        excluir = [f"impuesto:{q.id}" for q in mismos] + ([f"impuesto:{p.id}"] if p.id is not None else [])
+        pasivo = redondear(session.query(func.coalesce(func.sum(Movimiento.credito - Movimiento.debito), 0))
+                           .join(Asiento).filter(Movimiento.cuenta == CTA_SIMPLE_POR_PAGAR, Asiento.fecha <= p.fecha,
+                                                 or_(Asiento.origen.is_(None), Asiento.origen.notin_(excluir)))
+                           .scalar() or 0)
     # Lo que ya cancelaron los demás 2593 del mismo año pagados después del 31 de diciembre, en orden de fecha
-    anteriores = [f"impuesto:{q.id}" for q in session.query(PagoImpuesto)
-                  .filter(PagoImpuesto.formulario == "2593", PagoImpuesto.anio == p.anio,
-                          PagoImpuesto.fecha > date(p.anio, 12, 31), PagoImpuesto.id != p.id)
-                  if (q.fecha, q.id) < (p.fecha, p.id or 0) or p.id is None]
+    anteriores = [f"impuesto:{q.id}" for q in mismos if (q.fecha, q.id) < (p.fecha, p.id or 0) or p.id is None]
     if anteriores:
         pasivo -= redondear(session.query(func.coalesce(func.sum(Movimiento.debito - Movimiento.credito), 0))
                             .join(Asiento).filter(Asiento.origen.in_(anteriores),
                                                   Movimiento.cuenta == CTA_SIMPLE_POR_PAGAR).scalar() or 0)
     contra_pasivo = min(p.valor_simple, max(pasivo, CERO))
+    resto = ("Saldo a favor del SIMPLE" if causacion is not None
+             else "Anticipo SIMPLE pagado antes de causar el impuesto del año")
     return [(CTA_SIMPLE_POR_PAGAR, contra_pasivo, 0, None, "Anticipo SIMPLE (incluye ICA consolidado)"),
-            (CTA_ANTICIPO_SIMPLE, p.valor_simple - contra_pasivo, 0, None, "Saldo a favor del SIMPLE")]
+            (CTA_ANTICIPO_SIMPLE, p.valor_simple - contra_pasivo, 0, None, resto)]
+
+
+def recontabilizar_2593_despues_del_anio(session, anio):
+    """Vuelve a contabilizar, en orden de fecha, los 2593 del año pagados después del 31 de diciembre (bimestre 6):
+    cada uno cancela el pasivo SIMPLE que dejaron los anteriores y lleva el exceso a la 135595. Se usa al causar el
+    año y al eliminar uno de esos pagos, para que no quede a la vez pasivo por pagar y saldo a favor."""
+    for p in (session.query(PagoImpuesto).filter(PagoImpuesto.formulario == "2593", PagoImpuesto.anio == anio,
+                                                 PagoImpuesto.fecha > date(anio, 12, 31))
+              .order_by(PagoImpuesto.fecha, PagoImpuesto.id).all()):
+        if p.total > 0:
+            contabilizar_pago_impuesto(session, p, forzar=True)
 
 
 def contabilizar_pago_impuesto(session, p, forzar=False):
