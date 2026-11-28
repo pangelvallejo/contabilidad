@@ -35,7 +35,11 @@ def _contexto_form(s):
 def lista():
     s = Session()
     anio = anio_arg()
-    q = s.query(Gasto).filter(Gasto.fecha.between(date(anio, 1, 1), date(anio, 12, 31)))
+    # anio=todos: sin límite de año (los enlaces de pendientes del tablero cuentan todos los años)
+    todos = request.args.get("anio") == "todos"
+    q = s.query(Gasto)
+    if not todos:
+        q = q.filter(Gasto.fecha.between(date(anio, 1, 1), date(anio, 12, 31)))
     categoria_id = request.args.get("categoria", type=int)
     if categoria_id:
         q = q.filter(Gasto.categoria_id == categoria_id)
@@ -58,11 +62,12 @@ def lista():
                   g.categoria.nombre, g.categoria.cuenta, g.descripcion or "", g.signo * g.subtotal, g.signo * g.iva,
                   g.signo * g.iva_desc_valor, g.signo * g.otros_impuestos, g.signo * g.total,
                   g.saldo if g.tipo_soporte != "NC" else 0, g.cufe or ""] for g in gastos]
-        return descargar(exportar.excel({"Gastos": (enc, datos)}), f"gastos_{anio}.xlsx", XLSX)
+        return descargar(exportar.excel({"Gastos": (enc, datos)}), f"gastos_{'todos' if todos else anio}.xlsx", XLSX)
     totales = {k: sum((g.signo * getattr(g, k) for g in gastos), CERO)
                for k in ("subtotal", "iva", "iva_desc_valor", "total")}
     gastos, pagina, paginas = paginar_lista(gastos)
-    return render_template("gastos/lista.html", gastos=gastos, totales=totales, anio=anio, pagina=pagina, paginas=paginas,
+    return render_template("gastos/lista.html", gastos=gastos, totales=totales, anio=anio, todos=todos,
+                           pagina=pagina, paginas=paginas,
                            categorias=s.query(CategoriaGasto).order_by(CategoriaGasto.nombre).all(),
                            categoria_id=categoria_id, tipos=TIPOS_SOPORTE)
 

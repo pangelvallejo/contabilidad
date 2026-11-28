@@ -4,9 +4,6 @@ from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 
-from sqlalchemy.orm import selectinload
-
-
 from . import cartera, contab, impuestos, reportes
 from .models import CERO, Asiento, Gasto, Vencimiento
 
@@ -70,12 +67,12 @@ def flujo_de_caja(session, meses=6, hoy: date | None = None):
             f.cobros_vencidos += saldo
         else:
             f.cobros += saldo
-    for g in (session.query(Gasto).options(selectinload(Gasto.pagos), selectinload(Gasto.notas_credito))
-              .filter(Gasto.forma_pago == "credito", Gasto.tipo_soporte != "NC")):
-        if g.saldo > 0:
-            f = fila_para(g.vencimiento or g.fecha)
-            if f is not None:
-                f.pagos_proveedores += g.saldo
+    # Todas las facturas por pagar (también las de fecha futura), netas de las NC sin factura asociada
+    from .informes import facturas_por_pagar
+    for g, saldo in facturas_por_pagar(session, date.max):
+        f = fila_para(g.vencimiento or g.fecha)
+        if f is not None:
+            f.pagos_proveedores += saldo
     # Impuestos: recibos 2593 pendientes (estimados) y vencimientos del calendario sin cumplir
     for v in session.query(Vencimiento).filter(Vencimiento.cumplido.is_(False)):
         f = fila_para(v.fecha)
