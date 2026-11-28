@@ -2,7 +2,7 @@
 {% block titulo %}Flujo de caja{% endblock %}
 {% block contenido %}
 <h1>Flujo de caja proyectado</h1>
-<p class="sub">Qué entra y qué sale cada mes según los vencimientos registrados: cartera por cobrar, cuentas por pagar, impuestos pendientes y el promedio de gastos de los últimos tres meses ({{ promedio|pesos }}/mes). Los honorarios mensuales fijos de los clientes se suman desde el mes siguiente.</p>
+<p class="sub">Qué entra y qué sale cada mes según los vencimientos registrados: cartera por cobrar (incluidas las certificaciones del socio gestor pendientes de transferir), cuentas por pagar (menos las notas crédito de proveedores), impuestos pendientes y el promedio de gastos de los últimos tres meses ({{ promedio|pesos }}/mes). Los honorarios mensuales fijos de los clientes se suman desde el mes siguiente.</p>
 <form class="filtros"><div><label>Meses</label><input type="number" name="meses" value="{{ meses }}" min="1" max="24" style="width:80px"></div><button>Ver</button></form>
 <div class="tarjeta tabla-scroll">
   <table>

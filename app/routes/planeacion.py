@@ -27,7 +27,8 @@ def depreciaciones():
         n, omitidos = planeacion.causar_depreciaciones(s, forzar=True)
         flash(f"{n} asiento(s) de depreciación creados." if n else "No había depreciaciones pendientes.", "ok")
         if omitidos:
-            flash(f"{omitidos} cuota(s) quedaron sin causar porque caen en un periodo bloqueado.", "advertencia")
+            flash(f"{omitidos} cuota(s) quedaron sin causar porque caen en un periodo bloqueado o en un año ya "
+                  "cerrado.", "advertencia")
         return redirect(url_for("planeacion.depreciaciones"))
     return render_template("planeacion/depreciaciones.html", filas=planeacion.resumen_activos(s))
 

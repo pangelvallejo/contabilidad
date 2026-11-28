@@ -98,14 +98,19 @@ def periodo_bloqueado_hasta(session):
         return None
 
 
-def verificar_periodo(session, fecha, forzar=False):
-    if forzar or not fecha:
+def verificar_periodo(session, fecha, forzar=False, incluso_anio_cerrado=False):
+    """Rechaza movimientos en el periodo bloqueado por declaración (que `forzar` sí puede saltar: causaciones y
+    pagos de impuestos) y en un año ya cerrado, que solo saltan el cierre y la reapertura del año
+    (`incluso_anio_cerrado`): un asiento más en un año cerrado deja su cierre incompleto y descuadra el balance."""
+    if not fecha:
         return
     tope = periodo_bloqueado_hasta(session)
-    if tope and fecha <= tope:
+    if not forzar and tope and fecha <= tope:
         raise ErrorContable(
             f"El periodo hasta el {tope:%d/%m/%Y} está bloqueado porque ya se declaró. "
             "Para corregirlo cambie la fecha de bloqueo en Configuración.")
+    if incluso_anio_cerrado:
+        return
     if session.query(Asiento.id).filter_by(origen=f"cierre:{fecha.year}").first() is not None:
         raise ErrorContable(f"El año {fecha.year} ya está cerrado: su asiento de cierre quedaría incompleto. "
                             "Reábralo en Contabilidad → Cierre del ejercicio, registre el movimiento y vuelva a cerrarlo.")
@@ -115,11 +120,13 @@ def _siguiente_numero(session, tipo):
     return (session.query(func.max(Asiento.numero)).filter(Asiento.tipo == tipo).scalar() or 0) + 1
 
 
-def guardar_asiento(session, *, origen, tipo, fecha, descripcion, tercero_id, lineas, asiento=None, forzar=False):
+def guardar_asiento(session, *, origen, tipo, fecha, descripcion, tercero_id, lineas, asiento=None, forzar=False,
+                    incluso_anio_cerrado=False):
     """Crea o reemplaza el asiento (origen, tipo). `lineas`: (cuenta, débito, crédito, tercero_id, detalle).
 
     Las líneas con valor cero se omiten; si no queda ninguna, el asiento se elimina.
-    Rechaza fechas dentro de un periodo bloqueado, salvo `forzar` (cierres y causaciones).
+    Rechaza fechas dentro de un periodo bloqueado, salvo `forzar` (cierres y causaciones), y dentro de un año
+    cerrado, salvo `incluso_anio_cerrado` (el propio asiento de cierre). Ver verificar_periodo.
     """
     lineas = [(c, redondear(db), redondear(cr), t, det) for c, db, cr, t, det in lineas
               if redondear(db) != 0 or redondear(cr) != 0]
@@ -137,11 +144,11 @@ def guardar_asiento(session, *, origen, tipo, fecha, descripcion, tercero_id, li
                 l.descripcion = det or None
             return asiento
     if asiento is not None:
-        verificar_periodo(session, asiento.fecha, forzar)
+        verificar_periodo(session, asiento.fecha, forzar, incluso_anio_cerrado)
     if not lineas:
         session.delete(asiento)
         return None
-    verificar_periodo(session, fecha, forzar)
+    verificar_periodo(session, fecha, forzar, incluso_anio_cerrado)
     total_d = sum(l[1] for l in lineas)
     total_c = sum(l[2] for l in lineas)
     if total_d != total_c:
@@ -161,9 +168,9 @@ def guardar_asiento(session, *, origen, tipo, fecha, descripcion, tercero_id, li
     return asiento
 
 
-def borrar_asientos(session, origen, forzar=False):
+def borrar_asientos(session, origen, forzar=False, incluso_anio_cerrado=False):
     for a in session.query(Asiento).filter_by(origen=origen).all():
-        verificar_periodo(session, a.fecha, forzar)
+        verificar_periodo(session, a.fecha, forzar, incluso_anio_cerrado)
         session.delete(a)
     session.flush()
 
@@ -322,13 +329,15 @@ def reparar_reteiva_duplicada(session):
                     .filter(Asiento.origen == f"impuesto:{p.id}", Movimiento.cuenta == CTA_RETEIVA).first()]
         if len(con_rete) > 1:
             # Del último al primero: cada uno descuenta lo que los demás ya llevan, así queda todo en el primero.
+            # Solo se mueven cuentas de balance (reteIVA contra IVA generado), así que el cierre de un año ya
+            # cerrado sigue completo y la reparación puede aplicarse también allí.
             for p in sorted(lista, key=lambda x: -x.id):
-                contabilizar_pago_impuesto(session, p, forzar=True)
+                contabilizar_pago_impuesto(session, p, forzar=True, incluso_anio_cerrado=True)
             reparados.append(clave)
     return reparados
 
 
-def contabilizar_pago_impuesto(session, p, forzar=False):
+def contabilizar_pago_impuesto(session, p, forzar=False, incluso_anio_cerrado=False):
     periodo = f"bimestre {p.bimestre} de {p.anio}" if p.bimestre else str(p.anio)
     desc = f"Formulario {p.formulario} {periodo}"
     if p.formulario == "2593":
@@ -358,4 +367,4 @@ def contabilizar_pago_impuesto(session, p, forzar=False):
         cta = CTA_SIMPLE_POR_PAGAR if p.formulario == "260" else CTA_IVA_PAGADO_2593
         lineas = [(cta, p.total, 0, None, desc), (p.banco.cuenta, 0, p.total, None, desc)]
     guardar_asiento(session, origen=f"impuesto:{p.id}", tipo="IM", fecha=p.fecha, descripcion=desc,
-                    tercero_id=None, lineas=lineas, forzar=forzar)
+                    tercero_id=None, lineas=lineas, forzar=forzar, incluso_anio_cerrado=incluso_anio_cerrado)

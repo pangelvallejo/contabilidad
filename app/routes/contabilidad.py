@@ -307,6 +307,25 @@ def asiento(id=None):
                            terceros=s.query(Tercero).order_by(Tercero.nombre).all())
 
 
+def _uso_automatico(s, codigo):
+    """Por qué los asientos automáticos registran en esta cuenta (o None). Si se le crearan subcuentas dejaría de
+    ser de movimiento, pero bancos, categorías y causaciones seguirían apuntando a ella."""
+    from .. import planeacion
+    from ..models import Banco, CategoriaGasto, OtroIngreso
+    banco = s.query(Banco).filter_by(cuenta=codigo).first()
+    if banco is not None:
+        return f"es la cuenta del banco «{banco.nombre}»"
+    cat = s.query(CategoriaGasto).filter_by(cuenta=codigo).first()
+    if cat is not None:
+        return f"la usa la categoría de gasto «{cat.nombre}»"
+    fijas = {v for k, v in vars(contab).items() if k.startswith("CTA_") and isinstance(v, str)}
+    fijas |= {reportes.CTA_RESULTADOS_ANTERIORES, "371005", "421005"}
+    fijas |= set(planeacion.CTA_DEPRECIACION_GASTO.values()) | set(planeacion.CTA_DEPRECIACION_ACUM.values())
+    if codigo in fijas or s.query(OtroIngreso.id).filter_by(cuenta=codigo).first() is not None:
+        return "la usa el programa en sus asientos automáticos"
+    return None
+
+
 @bp.route("/puc", methods=["GET", "POST"])
 def puc():
     s = Session()
@@ -332,6 +351,12 @@ def puc():
                     if s.query(Movimiento).filter_by(cuenta=padre.codigo).first():
                         flash(f"La cuenta {padre.codigo} ya tiene movimientos; no se le pueden crear subcuentas.",
                               "error")
+                        return redirect(url_for("contabilidad.puc"))
+                    uso = _uso_automatico(s, padre.codigo)
+                    if uso:
+                        flash(f"La cuenta {padre.codigo} {uso}: si se le crean subcuentas deja de recibir "
+                              "movimientos y los asientos automáticos quedarían en una cuenta que no se puede usar. "
+                              "Cree la cuenta al mismo nivel (otra subcuenta de la cuenta mayor).", "error")
                         return redirect(url_for("contabilidad.puc"))
                     padre.movimiento = False
                 s.add(Cuenta(codigo=codigo, nombre=nombre, naturaleza=padre.naturaleza, movimiento=True))

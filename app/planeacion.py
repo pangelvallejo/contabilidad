@@ -70,12 +70,35 @@ def flujo_de_caja(session, meses=6, hoy: date | None = None):
             f.cobros_vencidos += saldo
         else:
             f.cobros += saldo
+    # Certificaciones del socio gestor (cuentas en participación) pendientes de transferir: no tienen vencimiento,
+    # se esperan desde la fecha de la certificación.
+    from .models import CertificacionParticipacion
+    for c in session.query(CertificacionParticipacion).options(selectinload(CertificacionParticipacion.pagos)):
+        if c.saldo > 0:
+            f = fila_para(c.fecha)
+            if f is not None:
+                f.cobros += c.saldo
+    por_proveedor = {}
     for g in (session.query(Gasto).options(selectinload(Gasto.pagos), selectinload(Gasto.notas_credito))
               .filter(Gasto.forma_pago == "credito", Gasto.tipo_soporte != "NC")):
         if g.saldo > 0:
-            f = fila_para(g.vencimiento or g.fecha)
-            if f is not None:
-                f.pagos_proveedores += g.saldo
+            por_proveedor.setdefault(g.proveedor_id or 0, []).append([g.vencimiento or g.fecha, g.saldo])
+    # Las notas crédito a crédito sin factura asociada rebajan lo que se le debe al proveedor, como en Cuentas por
+    # pagar: se descuentan de sus facturas que vencen primero.
+    for nc in session.query(Gasto).filter(Gasto.forma_pago == "credito", Gasto.tipo_soporte == "NC",
+                                          Gasto.referencia_id.is_(None)):
+        pendiente = nc.total
+        for item in sorted(por_proveedor.get(nc.proveedor_id or 0, []), key=lambda x: x[0]):
+            rebaja = min(item[1], pendiente)
+            item[1] -= rebaja
+            pendiente -= rebaja
+            if pendiente <= 0:
+                break
+    for facturas in por_proveedor.values():
+        for venc, saldo in facturas:
+            f = fila_para(venc)
+            if f is not None and saldo > 0:
+                f.pagos_proveedores += saldo
     # Impuestos: recibos 2593 pendientes (estimados) y vencimientos del calendario sin cumplir
     for v in session.query(Vencimiento).filter(Vencimiento.cumplido.is_(False)):
         f = fila_para(v.fecha)
@@ -169,12 +192,14 @@ def causar_depreciaciones(session, hasta: date | None = None, forzar=False):
         existentes = {a.origen for a in session.query(Asiento).filter(Asiento.origen.like(f"depre:{g.id}:%"))}
         mes = _sumar_mes(g.fecha.replace(day=1), 1)  # se deprecia desde el mes siguiente a la compra
         n = 0
-        while n < vida and _fin_mes(mes) <= hasta:
+        # Si la vida útil se redujo por debajo de las cuotas ya causadas, el saldo que falte se causa completo en
+        # el siguiente mes pendiente (n >= vida), en vez de quedar sin depreciar.
+        while (n < vida or acumulado < costo) and _fin_mes(mes) <= hasta:
             n += 1
             origen = f"depre:{g.id}:{mes:%Y%m}"
             if origen not in existentes:
                 restante = costo - acumulado
-                valor = restante if n == vida else contab.redondear(restante / (vida - n + 1))
+                valor = restante if n >= vida else contab.redondear(restante / (vida - n + 1))
                 if valor <= 0:
                     break
                 try:
@@ -229,7 +254,8 @@ def cerrar_anio(session, anio):
     if not lineas:
         raise contab.ErrorContable(f"El año {anio} no tiene ingresos ni gastos registrados; no hay nada que cerrar.")
     contab.guardar_asiento(session, origen=f"cierre:{anio}", tipo="CI", fecha=fin,
-                           descripcion=f"Cierre del ejercicio {anio}", tercero_id=None, lineas=lineas, forzar=True)
+                           descripcion=f"Cierre del ejercicio {anio}", tercero_id=None, lineas=lineas, forzar=True,
+                           incluso_anio_cerrado=True)
     tope = contab.periodo_bloqueado_hasta(session)
     if tope is None or fin > tope:
         contab.set_config(session, "periodo_bloqueado_hasta", fin.isoformat())
@@ -242,5 +268,5 @@ def anio_cerrado(session, anio):
 
 
 def reabrir_anio(session, anio):
-    contab.borrar_asientos(session, f"cierre:{anio}", forzar=True)
+    contab.borrar_asientos(session, f"cierre:{anio}", forzar=True, incluso_anio_cerrado=True)
     session.commit()
