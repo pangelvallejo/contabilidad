@@ -157,9 +157,13 @@ def inicio():
                         raise ValueError("Seleccione un respaldo.")
                     contenido = (respaldo.carpeta_destino(s) / elegido.name).read_bytes()
                 sistema.programar_restauracion(contenido)
-                flash("Respaldo listo para restaurar. Reinicie el programa para aplicarlo (botón de abajo).", "ok")
+                flash("Respaldo listo para restaurar. Reinicie el programa para aplicarlo (botón de abajo). Lo que "
+                      "registre antes de reiniciar no quedará en la base restaurada.", "ok")
             except Exception as e:  # noqa: BLE001
                 flash(f"No se pudo preparar la restauración: {explicar(e)}", "error")
+        elif accion == "cancelar_restauracion":
+            (config.DATOS_DIR / sistema.ARCHIVO_RESTAURAR).unlink(missing_ok=True)
+            flash("Restauración cancelada: se conservan los datos actuales.", "ok")
         elif accion == "reiniciar":
             s.commit()
             return _reiniciando()

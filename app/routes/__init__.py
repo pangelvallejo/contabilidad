@@ -71,6 +71,9 @@ def check(nombre):
 
 
 def descargar(contenido: bytes, nombre: str, tipo: str):
+    # El nombre puede venir de datos del usuario (el nombre de un banco): sin comillas, barras ni caracteres que
+    # Windows o el encabezado HTTP no admiten.
+    nombre = re.sub(r'[\x00-\x1f"\\/:*?<>|\[\]]', "-", nombre)
     return Response(contenido, mimetype=tipo,
                     headers={"Content-Disposition": f'attachment; filename="{nombre}"'})
 

@@ -8,6 +8,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from . import config
+from .db import soltar_bloqueo
 
 _lock = threading.Lock()
 
@@ -35,6 +36,7 @@ def crear_respaldo(session) -> Path:
             conservar = max(1, int(cfg(session, "respaldos_a_conservar", "30")))
         except ValueError:
             conservar = 30
+        soltar_bloqueo(session)  # copiar y comprimir los soportes puede tardar: sin retener la base mientras tanto
         destino.mkdir(parents=True, exist_ok=True)
         nombre = destino / f"respaldo_{datetime.now():%Y%m%d_%H%M%S}.zip"
         with tempfile.TemporaryDirectory() as tmp:

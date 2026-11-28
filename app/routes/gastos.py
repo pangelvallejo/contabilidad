@@ -227,8 +227,10 @@ def revisar():
                     raise ValueError("forma de pago no válida")
                 if forma == "contado" and g.pagos:
                     raise ValueError("tiene pagos registrados; elimínelos antes de marcarlo de contado")
+                conciliado_antes = (g.forma_pago, g.cuenta_pago)
                 g.forma_pago = forma
                 g.cuenta_pago = _cuenta_de_pago(s, request.form.get(f"cuenta_{gid}")) if g.forma_pago == "contado" else None
+                bancos.exigir_sin_conciliar(s, "gasto", g.id, conciliado_antes, (g.forma_pago, g.cuenta_pago))
                 g.recurrente = request.form.get(f"rec_{gid}") == "on"
                 g.revisado = True
                 s.flush()
@@ -293,7 +295,10 @@ def detalle(id):
             categoria_anterior, fecha_anterior = g.categoria.cuenta, g.fecha
             # Datos con efecto tributario (exógena, IVA) aunque no cambien el asiento: respetan el periodo bloqueado
             antes = (g.subtotal, g.iva, g.otros_impuestos, g.iva_descontable, g.categoria_id, g.tipo_soporte, g.fecha)
+            conciliado_antes = (g.total, g.forma_pago, g.cuenta_pago, g.fecha, g.tipo_soporte == "NC")
             _llenar_gasto(s, g)
+            bancos.exigir_sin_conciliar(s, "gasto", g.id, conciliado_antes,
+                                        (g.total, g.forma_pago, g.cuenta_pago, g.fecha, g.tipo_soporte == "NC"))
             if (g.subtotal, g.iva, g.otros_impuestos, g.iva_descontable, g.categoria_id, g.tipo_soporte, g.fecha) != antes:
                 contab.verificar_periodo(s, fecha_anterior)
                 if g.fecha != fecha_anterior:

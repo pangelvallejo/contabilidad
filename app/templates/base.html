@@ -73,6 +73,11 @@
     </div>
   </nav>
   <main>
+    {% if restauracion_pendiente %}<div class="mensaje advertencia"><b>Restauración pendiente:</b> al reiniciar el programa, todos los datos se reemplazarán por los del respaldo elegido; lo que registre desde ahora no quedará en la base restaurada.
+      <form method="post" action="/configuracion/" style="display:inline"><input type="hidden" name="seccion" value="restaurar">
+        <button class="peq" name="accion" value="reiniciar" data-confirmar="Se reiniciará el programa y se aplicará la restauración. ¿Continuar?">Reiniciar y restaurar ahora</button>
+        <button class="peq" name="accion" value="cancelar_restauracion">Cancelar la restauración</button></form></div>
+    {% elif restaurado and request.endpoint == 'inicio.tablero' %}<div class="mensaje info">Se restauró un respaldo al arrancar. La base anterior (con lo registrado antes de restaurar) quedó guardada como <code>contabilidad_antes_de_restaurar_{{ restaurado }}.db</code> en la carpeta de datos.</div>{% endif %}
     {% with mensajes = get_flashed_messages(with_categories=true) %}
       {% for cat, msg in mensajes %}<div class="mensaje {{ cat }}">{{ msg }}</div>{% endfor %}
     {% endwith %}

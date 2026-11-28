@@ -230,6 +230,14 @@ def candidatos(session, mov: MovimientoBanco, dias=5, usados=None):
                 res.append(("pagoparticipacion", pp.id,
                             f"Cuentas en participación {pp.certificacion.contrato.gestor.nombre[:30]} {pp.fecha:%d/%m}",
                             pp.valor))
+        # La nota crédito de contado de un proveedor es un reintegro: dinero que entra al banco
+        from .models import Gasto
+        for g in session.query(Gasto).filter(Gasto.cuenta_pago == cuenta, Gasto.forma_pago == "contado",
+                                             Gasto.tipo_soporte == "NC", Gasto.fecha.between(desde, hasta),
+                                             Gasto.total == mov.valor):
+            if ("gasto", g.id) not in usados:
+                nombre = g.proveedor.nombre if g.proveedor else g.categoria.nombre
+                res.append(("gasto", g.id, f"Nota crédito {nombre} {g.fecha:%d/%m}", g.total))
     else:
         v = -mov.valor
         for p in session.query(PagoGasto).filter(PagoGasto.cuenta_pago == cuenta, PagoGasto.fecha.between(desde, hasta),
@@ -239,7 +247,8 @@ def candidatos(session, mov: MovimientoBanco, dias=5, usados=None):
                 res.append(("pagogasto", p.id, f"Pago {nombre} {p.fecha:%d/%m}", p.valor))
         from .models import Gasto
         for g in session.query(Gasto).filter(Gasto.cuenta_pago == cuenta, Gasto.forma_pago == "contado",
-                                             Gasto.fecha.between(desde, hasta), Gasto.total == v):
+                                             Gasto.tipo_soporte != "NC", Gasto.fecha.between(desde, hasta),
+                                             Gasto.total == v):
             if ("gasto", g.id) not in usados:
                 nombre = g.proveedor.nombre if g.proveedor else g.categoria.nombre
                 res.append(("gasto", g.id, f"Gasto {nombre} {g.fecha:%d/%m}", g.total))
@@ -306,6 +315,28 @@ def origen_existe(session, tipo, oid) -> bool:
     modelo = {"recaudo": Recaudo, "pagogasto": PagoGasto, "gasto": Gasto, "impuesto": PagoImpuesto, "asiento": Asiento,
               "otroingreso": OtroIngreso, "pagoparticipacion": PagoParticipacion}
     return tipo in modelo and session.get(modelo[tipo], oid) is not None
+
+
+def exigir_sin_conciliar(session, tipo, oid, antes, ahora):
+    """Un documento conciliado con una línea del extracto no puede cambiar lo que esa línea respalda (valor, banco,
+    fecha o forma de pago): la línea seguiría «conciliada» con un documento que ya no coincide. `antes` y `ahora`
+    son tuplas con esos datos antes y después de la edición; si no cambiaron, no se exige nada."""
+    if oid is None or antes == ahora:
+        return
+    with session.no_autoflush:
+        conciliado = session.query(MovimientoBanco).filter_by(origen_tipo=tipo, origen_id=oid,
+                                                              estado="conciliado").first()
+    if conciliado is not None:
+        raise ValueError(f"Este documento ya está conciliado con la línea del extracto del {conciliado.fecha:%d/%m/%Y}; "
+                         "deshaga la conciliación (Bancos → Conciliación) antes de cambiar el valor, el banco, la fecha "
+                         "o la forma de pago.")
+
+
+def huella_asiento(fecha, lineas):
+    """Lo que respalda la línea del extracto en un asiento manual: su fecha y lo que mueve en caja y bancos (11xx).
+    `lineas`: (cuenta, débito, crédito, ...)."""
+    return fecha, sorted((c, contab.redondear(db) - contab.redondear(cr)) for c, db, cr, *_ in lineas
+                         if str(c).startswith("11"))
 
 
 def liberar(session, tipo, oid):

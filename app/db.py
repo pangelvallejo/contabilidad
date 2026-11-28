@@ -66,3 +66,11 @@ def sincronizar_esquema():
                     valor = int(valor)
                 default = f" DEFAULT {valor!r}" if isinstance(valor, str) else f" DEFAULT {valor}"
             conn.execute(text(f'ALTER TABLE "{tabla.name}" ADD COLUMN "{col.name}" {tipo}{default}'))
+
+
+def soltar_bloqueo(session):
+    """Cierra la transacción abierta antes de una operación lenta de red o de disco (IMAP, SMTP, descargas, el ZIP del
+    respaldo). Con BEGIN IMMEDIATE incluso una lectura retiene el bloqueo de escritura de SQLite hasta el commit, y la
+    interfaz quedaría esperando (o respondería 'database is locked'). Se confirma, no se descarta: lo que el llamador
+    ya hubiera escrito queda guardado."""
+    session.commit()

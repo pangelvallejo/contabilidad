@@ -291,6 +291,11 @@ def asiento(id=None):
             for cta, *_ in lineas:
                 if cta not in validas:
                     raise contab.ErrorContable(f"La cuenta {cta} no existe o no recibe movimientos.")
+            if a is not None:
+                from .. import bancos
+                bancos.exigir_sin_conciliar(s, "asiento", a.id, bancos.huella_asiento(
+                    a.fecha, [(l.cuenta, l.debito, l.credito) for l in a.lineas]),
+                    bancos.huella_asiento(fecha_arg("fecha", date.today()), lineas))
             nuevo = contab.guardar_asiento(s, origen=None, tipo="AJ", fecha=fecha_arg("fecha", date.today()),
                                            descripcion=request.form.get("descripcion") or "Asiento manual",
                                            tercero_id=None, lineas=lineas, asiento=a)
