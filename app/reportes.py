@@ -64,11 +64,11 @@ def balance_de_prueba(session, desde: date, hasta: date, nivel_max=8):
     agregados = defaultdict(lambda: [CERO, CERO, CERO, CERO])  # deb_prev, cre_prev, deb, cre
     for origen, idx in ((previas, 0), (periodo, 2)):
         for codigo, (dbt, cr) in origen.items():
-            for n in NIVELES:
-                if len(codigo) >= n:
-                    a = agregados[codigo[:n]]
-                    a[idx] += dbt
-                    a[idx + 1] += cr
+            # Cada nivel del PUC más el código completo (auxiliares de 10 o más dígitos)
+            for prefijo in {codigo[:n] for n in NIVELES if len(codigo) >= n} | {codigo}:
+                a = agregados[prefijo]
+                a[idx] += dbt
+                a[idx + 1] += cr
     filas = []
     for codigo in sorted(agregados):
         if codigo not in cuentas or len(codigo) > nivel_max:
@@ -182,6 +182,9 @@ def libro_mayor(session, cuenta: str, desde, hasta, tercero_id=None):
     c = session.get(Cuenta, cuenta)
     q_prev = (session.query(func.sum(Movimiento.debito), func.sum(Movimiento.credito)).join(Asiento)
               .filter(Movimiento.cuenta.like(f"{cuenta}%"), Asiento.fecha < desde))
+    if cuenta[:1] in ("4", "5", "6"):
+        # Cierre implícito, igual que el balance de prueba: las cuentas de resultado arrancan cada 1 de enero
+        q_prev = q_prev.filter(Asiento.fecha >= date(desde.year, 1, 1))
     q = (session.query(Movimiento).join(Asiento)
          .options(joinedload(Movimiento.asiento), joinedload(Movimiento.tercero), joinedload(Movimiento.cuenta_rel))
          .filter(Movimiento.cuenta.like(f"{cuenta}%"), Asiento.fecha.between(desde, hasta)))
@@ -192,6 +195,10 @@ def libro_mayor(session, cuenta: str, desde, hasta, tercero_id=None):
     dp, cp = contab.redondear(dp or 0), contab.redondear(cp or 0)
     nat = c.naturaleza if c else "D"
     saldo = dp - cp if nat == "D" else cp - dp
+    if cuenta and CTA_RESULTADOS_ANTERIORES.startswith(cuenta) and not tercero_id:
+        # El resultado de los años no cerrados se presenta en 370505, como en el balance de prueba y el general
+        anteriores = resultado_acumulado(session, date(desde.year - 1, 12, 31))
+        saldo += anteriores if nat == "C" else -anteriores
     inicial = saldo
     filas = []
     for m in q.order_by(Asiento.fecha, Asiento.id, Movimiento.id):
@@ -222,8 +229,15 @@ def serie_mensual(session, anio):
     return filas
 
 
+def es_activo_fijo(categoria) -> bool:
+    """Las compras de activos fijos (cuentas 15xx) van al balance; su gasto es la depreciación."""
+    return categoria.cuenta.startswith("15")
+
+
 def gastos_por_categoria(session, desde, hasta):
     totales = defaultdict(lambda: CERO)
     for g in session.query(Gasto).filter(Gasto.fecha.between(desde, hasta)):
+        if es_activo_fijo(g.categoria):
+            continue
         totales[g.categoria.nombre] += g.signo * (g.total - g.iva_desc_valor)
     return sorted(((k, v) for k, v in totales.items() if v), key=lambda x: -x[1])

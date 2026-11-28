@@ -7,7 +7,7 @@
   <div class="acciones"><a class="btn" href="?{{ request.query_string.decode() }}&xlsx=1">Exportar a Excel</a><a class="btn" href="?{{ request.query_string.decode() }}&pdf=1">PDF</a></div>
 </div>
 <form class="filtros">{% include "contabilidad/_periodo.html" %}
-  <div><label>Nivel</label><select name="nivel">{% for n, t in [(1,'Clase'),(2,'Grupo'),(4,'Cuenta'),(6,'Subcuenta'),(8,'Auxiliar')] %}<option value="{{ n }}" {{ 'selected' if n == nivel }}>{{ t }}</option>{% endfor %}</select></div>
+  <div><label>Nivel</label><select name="nivel">{% for n, t in [(1,'Clase'),(2,'Grupo'),(4,'Cuenta'),(6,'Subcuenta'),(8,'Auxiliar'),(10,'Auxiliar de 10 dígitos')] %}<option value="{{ n }}" {{ 'selected' if n == nivel }}>{{ t }}</option>{% endfor %}</select></div>
   <button>Ver</button></form>
 <div class="tarjeta tabla-scroll">
   <table>

@@ -5,8 +5,8 @@ from flask import Blueprint, render_template
 
 from .. import bancos, cartera, impuestos, reportes
 from ..db import Session
-from ..models import (CERO, CertificacionParticipacion, DocumentoVenta, Gasto, PagoParticipacion, Recaudo, Tercero,
-                      Vencimiento)
+from ..models import (CERO, CertificacionParticipacion, DocumentoVenta, Gasto, OtroIngreso, PagoParticipacion, Recaudo,
+                      Tercero, Vencimiento)
 
 bp = Blueprint("inicio", __name__)
 
@@ -27,10 +27,11 @@ def alertas(s, hoy):
     por_revisar = s.query(Gasto).filter(Gasto.revisado.is_(False)).count()
     if por_revisar:
         res.append(("advertencia", f"{por_revisar} gasto(s) importado(s) para revisar la categoría", None,
-                    "/gastos?revisar=1"))
+                    "/gastos/revisar"))
     sin_soporte = s.query(Gasto).filter(Gasto.soporte_archivo.is_(None), Gasto.xml_archivo.is_(None)).count()
     if sin_soporte:
-        res.append(("info", f"{sin_soporte} gasto(s) sin soporte adjunto", None, "/gastos?sin_soporte=1"))
+        res.append(("info", f"{sin_soporte} gasto(s) sin soporte adjunto", None,
+                    "/gastos?sin_soporte=1&anio=todos"))
     # Gastos mensuales recurrentes que no se han registrado este mes
     inicio_mes = hoy.replace(day=1)
     recurrentes = (s.query(Gasto).filter(Gasto.recurrente.is_(True), Gasto.fecha < inicio_mes)
@@ -88,6 +89,10 @@ def tablero():
         return sum((c.valor for c in s.query(CertificacionParticipacion)
                     .filter(CertificacionParticipacion.fecha.between(desde, hoy))), CERO)
     part_mes, part_anio = participacion(inicio_mes), participacion(inicio_anio)
+
+    def otros_ingresos(desde):  # intereses y reintegros sin factura: también son ingresos (ER y SIMPLE)
+        return sum((o.valor for o in s.query(OtroIngreso).filter(OtroIngreso.fecha.between(desde, hoy))), CERO)
+    otros_mes, otros_anio = otros_ingresos(inicio_mes), otros_ingresos(inicio_anio)
     filas_cartera, tot_cartera = cartera.cartera_por_edades(s, hoy)
     recibo = impuestos.recibo_2593(s, hoy.year, bim)
     serie = reportes.serie_mensual(s, hoy.year)
@@ -97,7 +102,7 @@ def tablero():
 
     return render_template(
         "tablero.html", ventas_mes=ventas_mes, ventas_anio=ventas_anio, recaudado_mes=recaudado_mes,
-        part_mes=part_mes, part_anio=part_anio,
+        part_mes=part_mes, part_anio=part_anio, otros_mes=otros_mes, otros_anio=otros_anio,
         filas_cartera=filas_cartera[:5], tot_cartera=tot_cartera, edades=cartera.EDADES, recibo=recibo,
         serie=[x for x in serie if x[0] <= hoy.month], por_categoria=por_categoria[:8], gastos_mes=gastos_mes,
         alertas=alertas(s, hoy), nombre_bimestre=impuestos.nombre_bimestre(bim),

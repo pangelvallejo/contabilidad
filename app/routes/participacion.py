@@ -56,17 +56,22 @@ def _conciliado(s, pago_id):
                                               estado="conciliado").first() is not None
 
 
-def resumen(s, desde, hasta):
-    """Totales del periodo: reconocido (certificado), cobrado (transferido) y saldo por cobrar a la fecha final."""
-    certs = (s.query(CertificacionParticipacion).options(selectinload(CertificacionParticipacion.pagos))
-             .filter(CertificacionParticipacion.fecha.between(desde, hasta)).all())
+def resumen(s, desde, hasta, contrato_id=None):
+    """Totales del periodo: reconocido (certificado), cobrado (transferido) y saldo por cobrar a la fecha final.
+    Con `contrato_id`, solo los de ese contrato (los mismos que muestra la tabla filtrada)."""
+    def certificaciones():
+        q = s.query(CertificacionParticipacion).options(selectinload(CertificacionParticipacion.pagos))
+        if contrato_id:
+            q = q.filter(CertificacionParticipacion.contrato_id == contrato_id)
+        return q
+    certs = certificaciones().filter(CertificacionParticipacion.fecha.between(desde, hasta)).all()
     reconocido = sum((c.valor for c in certs), CERO)
-    cobrado = sum((p.valor for p in s.query(PagoParticipacion).filter(PagoParticipacion.fecha.between(desde, hasta))),
-                  CERO)
+    q_pagos = s.query(PagoParticipacion).filter(PagoParticipacion.fecha.between(desde, hasta))
+    if contrato_id:
+        q_pagos = q_pagos.join(CertificacionParticipacion).filter(CertificacionParticipacion.contrato_id == contrato_id)
+    cobrado = sum((p.valor for p in q_pagos), CERO)
     por_cobrar = sum((c.valor - sum((p.valor for p in c.pagos if p.fecha <= hasta), CERO)
-                      for c in s.query(CertificacionParticipacion)
-                      .options(selectinload(CertificacionParticipacion.pagos))
-                      .filter(CertificacionParticipacion.fecha <= hasta)), CERO)
+                      for c in certificaciones().filter(CertificacionParticipacion.fecha <= hasta)), CERO)
     return {"reconocido": reconocido, "cobrado": cobrado, "por_cobrar": por_cobrar}
 
 
@@ -107,7 +112,7 @@ def lista():
     contratos = (s.query(ContratoParticipacion).options(selectinload(ContratoParticipacion.gestor))
                  .order_by(ContratoParticipacion.activo.desc(), ContratoParticipacion.nombre).all())
     return render_template("participacion/lista.html", anio=anio, certs=certs, contratos=contratos,
-                           contrato_id=contrato_id, tot=resumen(s, desde, hasta),
+                           contrato_id=contrato_id, tot=resumen(s, desde, hasta, contrato_id),
                            total_valor=sum((c.valor for c in certs), CERO),
                            total_cobrado=sum((c.cobrado for c in certs), CERO),
                            total_saldo=sum((c.saldo for c in certs), CERO))
