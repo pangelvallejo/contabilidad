@@ -393,7 +393,8 @@ def _simple_pagado_despues_del_anio(session, p):
 def recontabilizar_2593_despues_del_anio(session, anio):
     """Vuelve a contabilizar, en orden de fecha, los 2593 del año pagados después del 31 de diciembre (bimestre 6):
     cada uno cancela el pasivo SIMPLE que dejaron los anteriores y lleva el exceso a la 135595. Se usa al causar el
-    año y al eliminar uno de esos pagos, para que no quede a la vez pasivo por pagar y saldo a favor."""
+    año y al registrar o eliminar uno de esos pagos (uno con fecha anterior a otro ya registrado cambia el reparto
+    de los posteriores), para que no quede a la vez pasivo por pagar y saldo a favor."""
     for p in (session.query(PagoImpuesto).filter(PagoImpuesto.formulario == "2593", PagoImpuesto.anio == anio,
                                                  PagoImpuesto.fecha > date(anio, 12, 31))
               .order_by(PagoImpuesto.fecha, PagoImpuesto.id).all()):

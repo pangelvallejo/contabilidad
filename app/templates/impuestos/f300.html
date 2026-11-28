@@ -8,7 +8,8 @@
 <div class="rejilla k2">
   <div class="tarjeta">
     <table class="liquidacion">
-      <tr><td>Ingresos por servicios gravados a la tarifa general</td><td class="n">{{ r.ingresos_gravados|pesos }}</td></tr>
+      <tr><td>Ingresos por servicios gravados a la tarifa general</td><td class="n">{{ r.ingresos_gravados_brutos|pesos }}</td></tr>
+      {% if r.devoluciones_gravadas %}<tr><td>Devoluciones en ventas gravadas (base de las notas crédito)</td><td class="n">{{ r.devoluciones_gravadas|pesos }}</td></tr>{% endif %}
       {% if r.ingresos_no_gravados %}<tr><td>Ingresos exentos, excluidos o no gravados (sin IVA)</td><td class="n">{{ r.ingresos_no_gravados|pesos }}</td></tr>{% endif %}
       <tr><td>IVA generado a la tarifa del 19%</td><td class="n">{{ r.iva_generado|pesos }}</td></tr>
       <tr><td>(−) IVA recuperado en devoluciones / notas crédito</td><td class="n">{{ r.iva_devoluciones|pesos }}</td></tr>

@@ -296,8 +296,12 @@ def indicadores(session, anio: int, corte: date | None = None):
     er = reportes.estado_resultados(session, inicio, corte)
     bg = reportes.balance_general(session, corte)
     sumas = reportes._sumas_por_cuenta(session, hasta=corte)
-    activo_corriente = sum((reportes._saldo_prefijo(sumas, p, "D") for p in ("11", "12", "13")), CERO)
-    pasivo_corriente = sum((reportes._saldo_prefijo(sumas, p, "C") for p in ("21", "22", "23", "24", "25", "28")), CERO)
+    corrientes = ("21", "22", "23", "24", "25", "28")
+    # Un pasivo corriente con saldo débito (p. ej. el saldo a favor de IVA en la 2408) es un activo corriente,
+    # igual que en el balance: no se resta del pasivo.
+    deudores = sum((v for g, v in reportes.pasivos_con_saldo_debito(sumas).items() if g.startswith(corrientes)), CERO)
+    activo_corriente = sum((reportes._saldo_prefijo(sumas, p, "D") for p in ("11", "12", "13")), CERO) + deudores
+    pasivo_corriente = sum((reportes._saldo_prefijo(sumas, p, "C") for p in corrientes), CERO) + deudores
     ingresos = er["ingresos_op"] + er["ingresos_no_op"]
     gastos = er["gastos_admin"] + er["gastos_ventas"] + er["gastos_no_op"]
     dias = (corte - inicio).days + 1

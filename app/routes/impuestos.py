@@ -86,6 +86,9 @@ def registrar_pago():
         s.flush()
         s.refresh(p)
         contab.contabilizar_pago_impuesto(s, p)
+        if p.formulario == "2593" and p.fecha.year > p.anio:
+            # Un 2593 de enero con fecha anterior a otro ya registrado: todos se reparten de nuevo en orden de fecha
+            contab.recontabilizar_2593_despues_del_anio(s, p.anio)
         if p.formulario == "2593":
             v = (s.query(Vencimiento).filter(Vencimiento.obligacion.like("Recibo 2593%"),
                                              Vencimiento.periodo.like(f"Bimestre {p.bimestre} %{p.anio}")).first())
@@ -378,6 +381,8 @@ def recibos():
                 s.refresh(p)
                 if p.total > 0:
                     contab.contabilizar_pago_impuesto(s, p)
+                if p.fecha.year > p.anio:  # bimestre 6 pagado en enero: los del año se reparten en orden de fecha
+                    contab.recontabilizar_2593_despues_del_anio(s, p.anio)
                 bloqueo = _marcar_bimestre_pagado(s, p) or bloqueo
                 hechos += 1
             actual = contab.periodo_bloqueado_hasta(s)

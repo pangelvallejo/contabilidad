@@ -140,10 +140,41 @@ def estado_resultados(session, desde: date, hasta: date):
     }
 
 
+@dataclass
+class CuentaPresentada:
+    """Cuenta que el balance presenta con otro nombre (un pasivo con saldo débito, mostrado en el activo)."""
+    codigo: str
+    nombre: str
+
+
+# Nombre con el que se presenta en el activo el saldo débito de un grupo del pasivo
+NOMBRES_SALDO_DEBITO = {"2408": "Saldo a favor de IVA (saldo débito de la 2408)"}
+
+
+def pasivos_con_saldo_debito(sumas, nivel=4):
+    """Grupos del pasivo (al nivel del balance) cuyo saldo neto es débito: {grupo: valor positivo}.
+
+    Por ejemplo, la 2408 cuando el IVA descontable supera al generado (saldo a favor del F300). No son
+    obligaciones sino derechos: el balance y los indicadores los presentan en el activo."""
+    grupos = {codigo[:nivel] for codigo in sumas if codigo.startswith("2") and len(codigo) >= nivel}
+    return {g: -saldo for g in sorted(grupos) if (saldo := _saldo_prefijo(sumas, g, "C")) < 0}
+
+
 def balance_general(session, corte: date):
     s = _sumas_por_cuenta(session, hasta=corte)
-    activo = _saldo_prefijo(s, "1", "D")
-    pasivo = _saldo_prefijo(s, "2", "C")
+    # Los grupos del pasivo con saldo débito se presentan en el activo (no como pasivo negativo); el balance sigue
+    # cuadrando porque se suman a ambos lados.
+    deudores = pasivos_con_saldo_debito(s)
+    reclasificado = sum(deudores.values(), CERO)
+    activo = _saldo_prefijo(s, "1", "D") + reclasificado
+    pasivo = _saldo_prefijo(s, "2", "C") + reclasificado
+    det_pasivo = [(c, v) for c, v in _detalle(session, s, ["2"]) if c.codigo not in deudores]
+    det_activo = _detalle(session, s, ["1"])
+    if deudores:
+        cuentas = {c.codigo: c for c in session.query(Cuenta).filter(Cuenta.codigo.in_(list(deudores)))}
+        for g, v in deudores.items():
+            nombre = NOMBRES_SALDO_DEBITO.get(g) or f"{cuentas[g].nombre if g in cuentas else g} (saldo débito)"
+            det_activo.append((CuentaPresentada(g, nombre), v))
     patrimonio = _saldo_prefijo(s, "3", "C")
     anteriores = resultado_acumulado(session, date(corte.year - 1, 12, 31))
     # Resultado del ejercicio en curso (del 1 de enero al corte), sin el asiento de cierre del propio año
@@ -154,8 +185,8 @@ def balance_general(session, corte: date):
     if cerrado:  # el resultado ya quedó en 370505/371005 con el asiento de cierre
         resultado = CERO
     return {
-        "activo": activo, "det_activo": _detalle(session, s, ["1"]),
-        "pasivo": pasivo, "det_pasivo": _detalle(session, s, ["2"]),
+        "activo": activo, "det_activo": det_activo,
+        "pasivo": pasivo, "det_pasivo": det_pasivo,
         "patrimonio": patrimonio, "det_patrimonio": _detalle(session, s, ["3"]),
         "anteriores": anteriores,
         "resultado": resultado,
