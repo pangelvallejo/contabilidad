@@ -10,7 +10,7 @@ from pathlib import Path
 from .. import config, contab, correo, impuestos, respaldo, sistema, vigilancia
 from ..tareas import ESTADO
 from ..db import Session
-from ..models import Banco, CategoriaGasto, Cuenta
+from ..models import Banco, CategoriaGasto, Cuenta, Gasto
 from . import check, explicar
 
 bp = Blueprint("ajustes", __name__, url_prefix="/configuracion")
@@ -110,6 +110,14 @@ def inicio():
                 flash("La categoría necesita un nombre único y una cuenta válida.", "error")
                 return redirect(url_for("ajustes.inicio") + "#categoria")
             c = (s.get(CategoriaGasto, cid) if cid else None) or CategoriaGasto()
+            if c.id and c.cuenta != request.form["cuenta"] and s.query(Gasto.id).filter_by(categoria_id=c.id).first():
+                # Los gastos ya contabilizados (y su depreciación, si es activo) quedaron en la cuenta actual: cambiarla
+                # aquí los reclasificaría en retroactivo sin asiento (un gasto llevado a resultados se depreciaría).
+                flash(f"La categoría «{c.nombre}» ya tiene gastos registrados en la cuenta {c.cuenta}; no se cambió. "
+                      "Para usar otra cuenta cree una categoría nueva y desactive esta: así la nueva cuenta aplica solo "
+                      "a los gastos que se registren desde ahora (o cambie la categoría de cada gasto, que se "
+                      "recontabiliza).", "error")
+                return redirect(url_for("ajustes.inicio") + "#categoria")
             c.nombre = nombre
             c.cuenta = request.form["cuenta"]
             c.concepto_exogena = request.form.get("concepto_exogena") or "5016"
