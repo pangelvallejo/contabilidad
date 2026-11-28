@@ -9,8 +9,8 @@
 <form class="filtros"><div><label>Año</label><input type="number" name="anio" value="{{ anio }}" style="width:90px"></div><button>Ver</button></form>
 {% if incompletos %}
 <div class="tarjeta">
-  <h2>Terceros con datos incompletos ({{ incompletos|length }})</h2>
-  <ul>{% for t, falta in incompletos %}<li><a href="/terceros/{{ t.id }}?volver=/impuestos/exogena?anio={{ anio }}">{{ t.nombre }}</a> — falta {{ falta|join(', ') }}</li>{% endfor %}</ul>
+  <h2>Datos incompletos y avisos ({{ incompletos|length }})</h2>
+  <ul>{% for t, falta in incompletos %}<li>{% if t.id %}<a href="/terceros/{{ t.id }}?volver=/impuestos/exogena?anio={{ anio }}">{{ t.nombre }}</a>{% elif t.enlace %}<a href="{{ t.enlace }}">{{ t.nombre }}</a>{% else %}{{ t.nombre }}{% endif %}{% if falta %} — falta {{ falta|join(', ') }}{% endif %}</li>{% endfor %}</ul>
 </div>
 {% endif %}
 {% for nombre, (enc, filas) in hojas.items() %}

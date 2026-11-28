@@ -11,6 +11,7 @@ from openpyxl.utils import get_column_letter
 from .formato import fecha, pesos
 
 FORMATO_PESOS = '#,##0.00;[Red]-#,##0.00'
+INICIO_FORMULA = ("=", "+", "-", "@", "\t", "\r")  # textos que Excel podría interpretar como fórmula
 
 
 def excel(hojas: dict) -> bytes:
@@ -30,7 +31,11 @@ def excel(hojas: dict) -> bytes:
                 if isinstance(v, Decimal):
                     v = float(v)
                 c = ws.cell(row=r, column=i, value=v)
-                if isinstance(v, float):
+                if isinstance(v, str) and v.startswith(INICIO_FORMULA):
+                    # Un texto de un tercero (nombre en un XML, descripción…) nunca se guarda como fórmula
+                    c.data_type = "s"
+                    c.quotePrefix = True
+                elif isinstance(v, float):
                     c.number_format = "0.0" if "%" in str(encabezados[i - 1]) else FORMATO_PESOS
                 elif isinstance(v, date):
                     c.number_format = "dd/mm/yyyy"

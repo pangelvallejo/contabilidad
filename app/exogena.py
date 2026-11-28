@@ -10,7 +10,8 @@ from sqlalchemy.orm import joinedload, selectinload
 
 
 from . import cartera
-from .models import CERO, DocumentoVenta, Gasto, OtroIngreso, Tercero
+from .models import (CERO, CertificacionParticipacion, ContratoParticipacion, DocumentoVenta, Gasto, OtroIngreso,
+                     Tercero)
 
 COL_TERCERO = ["Tipo de documento", "Número identificación", "DV", "Primer apellido", "Segundo apellido",
                "Primer nombre", "Otros nombres", "Razón social", "Dirección", "Código dpto.", "Código mcp.",
@@ -30,13 +31,20 @@ def faltantes(t: Tercero):
     falta = []
     if not t.direccion:
         falta.append("dirección")
-    if not t.cod_municipio:
+    if not t.cod_municipio and (t.pais or "169") == "169":  # los terceros del exterior van sin dpto. ni municipio
         falta.append("municipio")
     if t.tipo_doc == "13" and not (t.primer_apellido and t.primer_nombre):
         falta.append("nombres y apellidos")
     if t.tipo_doc == "31" and not t.dv:
         falta.append("DV")
     return falta
+
+
+def _aviso(texto, enlace, falta=("tercero",)):
+    """Aviso sin tercero real para la lista de incompletos, con un enlace a donde se corrige."""
+    t = Tercero(nit="", nombre=texto)
+    t.enlace = enlace
+    return t, list(falta)
 
 
 def generar(session, anio):
@@ -47,18 +55,32 @@ def generar(session, anio):
               .filter(DocumentoVenta.fecha.between(inicio, fin), DocumentoVenta.anulada.is_(False)).all())
 
     f1001 = defaultdict(lambda: [CERO, CERO])  # (concepto, tercero) -> pago deducible, IVA mayor valor del costo
-    f1005 = defaultdict(lambda: CERO)
+    # 1005: impuesto descontable (compras) e IVA resultante por devoluciones en ventas (NC emitidas, por cliente)
+    f1005 = defaultdict(lambda: [CERO, CERO])
+    # 1006: impuesto generado (ventas) e IVA recuperado en devoluciones en compras (NC de proveedor, por proveedor)
+    f1006 = defaultdict(lambda: [CERO, CERO])
+    nc_otro_anio = []
     for g in gastos:
+        if g.tipo_soporte == "NC":
+            f1006[g.proveedor_id][1] += g.iva_desc_valor
+            if g.referencia is not None and g.referencia.fecha.year != anio:
+                # La factura ya se reportó completa en el 1001 de su año: no se resta de los pagos de este año
+                nc_otro_anio.append(g)
+                continue
+        else:
+            f1005[g.proveedor_id][0] += g.iva_desc_valor
         clave = (g.categoria.concepto_exogena, g.proveedor_id)
         f1001[clave][0] += g.signo * (g.total - g.iva)
         f1001[clave][1] += g.signo * (g.iva - g.iva_desc_valor)
-        f1005[g.proveedor_id] += g.signo * g.iva_desc_valor
+    # El prevalidador no acepta valores negativos: una NC mayor que los pagos del año se trunca en cero y se avisa
+    negativos_1001 = sorted({t for (_, t), v in f1001.items() if v[0] < 0 or v[1] < 0})
+    for v in f1001.values():
+        v[0], v[1] = max(v[0], CERO), max(v[1], CERO)
 
-    f1006 = defaultdict(lambda: [CERO, CERO])  # IVA generado, IVA de devoluciones
     f1007 = defaultdict(lambda: [CERO, CERO])  # ingresos brutos, devoluciones
     for v in ventas:
         if v.tipo == "NC":
-            f1006[v.cliente_id][1] += v.iva
+            f1005[v.cliente_id][1] += v.iva
             f1007[v.cliente_id][1] += v.ingreso
         else:
             f1006[v.cliente_id][0] += v.iva
@@ -74,14 +96,20 @@ def generar(session, anio):
             continue
         f1007_otros[(concepto, oi.tercero_id)] += oi.valor
     # Cuentas en participación: ingreso operacional certificado por el socio gestor (confirmar con el contador)
-    from .models import CertificacionParticipacion, ContratoParticipacion
     for c in (session.query(CertificacionParticipacion).join(ContratoParticipacion)
               .filter(CertificacionParticipacion.fecha.between(inicio, fin))):
         f1007_otros[("4001", c.contrato.gestor_id)] += c.valor
 
-    f1008 = defaultdict(lambda: CERO)
+    f1008 = defaultdict(lambda: CERO)  # (concepto, tercero) -> saldo al 31-12
     for doc, saldo in cartera.documentos_abiertos(session, al=fin):
-        f1008[doc.cliente_id] += saldo
+        f1008[("1315", doc.cliente_id)] += saldo
+    # Saldo por cobrar al socio gestor (138010) al 31-12: otras cuentas por cobrar (concepto 1317)
+    for c in (session.query(CertificacionParticipacion)
+              .options(selectinload(CertificacionParticipacion.pagos), joinedload(CertificacionParticipacion.contrato))
+              .filter(CertificacionParticipacion.fecha <= fin)):
+        saldo = c.valor - sum((p.valor for p in c.pagos if p.fecha <= fin), CERO)
+        if saldo > 0:
+            f1008[("1317", c.contrato.gestor_id)] += saldo
 
     f1009 = defaultdict(lambda: CERO)
     for g in (session.query(Gasto).options(selectinload(Gasto.pagos), selectinload(Gasto.notas_credito))
@@ -109,23 +137,24 @@ def generar(session, anio):
                        [[c] + _datos_tercero(terceros[t]) + [v[0], 0, v[1], 0, 0, 0, 0, 0]
                         for (c, t), v in sorted(f1001.items()) if v[0] or v[1]]),
         "1005 IVA descontable": (COL_TERCERO[:8] + ["Impuesto descontable", "IVA resultante por devoluciones"],
-                                 [_datos_tercero(terceros[t])[:8] + [v, 0] for t, v in f1005.items() if v]),
+                                 [_datos_tercero(terceros[t])[:8] + [v[0], v[1]] for t, v in f1005.items()
+                                  if v[0] or v[1]]),
         "1006 IVA generado": (COL_TERCERO[:8] + ["Impuesto generado", "IVA recuperado en devoluciones",
                                                  "Impuesto al consumo"],
                               [_datos_tercero(terceros[t])[:8] + [v[0], v[1], 0] for t, v in f1006.items()
                                if v[0] or v[1]]),
         "1007 Ingresos": (["Concepto"] + COL_TERCERO[:8] + ["País", "Ingresos brutos recibidos",
                                                            "Devoluciones, rebajas y descuentos"],
-                          [["4001"] + _datos_tercero(terceros[t])[:8] + ["169", v[0], v[1]]
+                          [["4001"] + _datos_tercero(terceros[t])[:8] + [terceros[t].pais or "169", v[0], v[1]]
                            for t, v in f1007.items() if v[0] or v[1]]
-                          + [[c] + _datos_tercero(terceros[t])[:8] + ["169", v, 0]
+                          + [[c] + _datos_tercero(terceros[t])[:8] + [terceros[t].pais or "169", v, 0]
                              for (c, t), v in sorted(f1007_otros.items()) if v]),
         "1008 Cuentas por cobrar": (["Concepto"] + COL_TERCERO + ["Saldo cuentas por cobrar al 31-12"],
-                                    [["1315"] + _datos_tercero(terceros[t]) + [v] for t, v in f1008.items() if v]),
+                                    [[c] + _datos_tercero(terceros[t]) + [v] for (c, t), v in f1008.items() if v]),
         "1009 Cuentas por pagar": (["Concepto"] + COL_TERCERO + ["Saldo cuentas por pagar al 31-12"],
                                    [["2201"] + _datos_tercero(terceros[t]) + [v] for t, v in f1009.items() if v]),
     }
-    usados = ({t for (_, t) in f1001} | set(f1005) | set(f1006) | set(f1007) | set(f1008) | set(f1009)
+    usados = ({t for (_, t) in f1001} | set(f1005) | set(f1006) | set(f1007) | {t for (_, t) in f1008} | set(f1009)
               | {t for (_, t) in f1007_otros})
     incompletos = [(terceros[t], faltantes(terceros[t])) for t in usados if faltantes(terceros[t])]
     sin_proveedor = session.query(Gasto).filter(Gasto.fecha.between(inicio, fin), Gasto.proveedor_id.is_(None),
@@ -133,19 +162,26 @@ def generar(session, anio):
     if sin_proveedor:
         from .formato import pesos
         total = sum((g.total for g in sin_proveedor), CERO)
-        incompletos.append((Tercero(nit="", nombre=f"{len(sin_proveedor)} gasto(s) por {pesos(total)} sin proveedor "
-                                                   "(indíquelo en cada gasto para incluirlos en el 1001)"),
-                            ["tercero"]))
+        incompletos.append(_aviso(f"{len(sin_proveedor)} gasto(s) por {pesos(total)} sin proveedor "
+                                  "(indíquelo en cada gasto para incluirlos en el 1001)", f"/gastos?anio={anio}"))
     if nc_sueltas:
         from .formato import pesos
         total = sum((nc.total for nc in nc_sueltas), CERO)
-        incompletos.append((Tercero(nit="", nombre=f"{len(nc_sueltas)} nota(s) crédito de proveedor por {pesos(total)} sin "
-                                                   "factura asociada (indíquela en cada nota para que el 1009 quede exacto)"),
-                            ["tercero"]))
+        incompletos.append(_aviso(f"{len(nc_sueltas)} nota(s) crédito de proveedor por {pesos(total)} sin factura "
+                                  "asociada (indíquela en cada nota para que el 1009 quede exacto)", f"/gastos?anio={anio}"))
     if sin_tercero:
         from .formato import pesos
         total = sum((oi.valor for oi in sin_tercero), CERO)
-        incompletos.append((Tercero(nit="", nombre=f"{len(sin_tercero)} ingreso(s) sin factura por {pesos(total)} sin "
-                                                   "tercero (indíquelo en Bancos → Ingresos sin factura)"),
-                            ["tercero"]))
+        incompletos.append(_aviso(f"{len(sin_tercero)} ingreso(s) sin factura por {pesos(total)} sin tercero "
+                                  "(indíquelo en Bancos → Ingresos sin factura)", f"/bancos/ingresos?anio={anio}"))
+    if nc_otro_anio:
+        from .formato import pesos
+        total = sum((nc.total for nc in nc_otro_anio), CERO)
+        incompletos.append(_aviso(f"{len(nc_otro_anio)} nota(s) crédito de proveedor por {pesos(total)} sobre facturas "
+                                  "de años anteriores: no se restan del 1001 de este año (revise con el contador si "
+                                  "corresponde corregir el 1001 del año de la factura)", f"/gastos?anio={anio}", falta=()))
+    for t in negativos_1001:
+        incompletos.append(_aviso(f"{terceros[t].nombre} (NIT {terceros[t].nit}): las notas crédito superan los pagos "
+                                  "del año en el 1001; el valor se reportó en cero (revise la categoría y la factura "
+                                  "asociada de cada nota)", f"/terceros/{t}?volver=/impuestos/exogena?anio={anio}", falta=()))
     return hojas, incompletos
