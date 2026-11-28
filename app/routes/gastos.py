@@ -37,6 +37,12 @@ def _contexto_form(s, gastos=()):
                               ("facturas_proveedor", g.referencia)):
             if actual is not None and actual not in ctx[clave]:
                 ctx[clave].append(actual)
+        # La cuenta de pago (p. ej. un banco que se desactivó): sin ella el gasto pasaría al primer banco de la lista
+        if g.cuenta_pago and g.cuenta_pago not in {cta for cta, _ in ctx["opciones_pago"]}:
+            banco = s.query(Banco).filter_by(cuenta=g.cuenta_pago).first()
+            cuenta = s.get(Cuenta, g.cuenta_pago)
+            nombre = banco.nombre if banco else (cuenta.nombre if cuenta else g.cuenta_pago)
+            ctx["opciones_pago"].append((g.cuenta_pago, nombre))
     return ctx
 
 
@@ -315,6 +321,10 @@ def detalle(id):
             categoria_anterior, fecha_anterior = g.categoria.cuenta, g.fecha
             # Datos con efecto tributario (exógena, IVA) aunque no cambien el asiento: respetan el periodo bloqueado
             antes = (g.subtotal, g.iva, g.otros_impuestos, g.iva_descontable, g.categoria_id, g.tipo_soporte, g.fecha)
+            if g.tipo_soporte != "NC" and request.form.get("tipo_soporte") == "NC" and (g.pagos or g.notas_credito):
+                # Sus pagos y notas crédito quedarían colgados de una NC y su efecto en 2205 no saldría en ningún informe
+                raise ValueError("La factura tiene pagos o notas crédito asociadas; elimínelos antes de cambiarla a "
+                                 "nota crédito.")
             _llenar_gasto(s, g)
             if (g.subtotal, g.iva, g.otros_impuestos, g.iva_descontable, g.categoria_id, g.tipo_soporte, g.fecha) != antes:
                 contab.verificar_periodo(s, fecha_anterior)

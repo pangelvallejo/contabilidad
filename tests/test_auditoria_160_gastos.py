@@ -302,3 +302,86 @@ def test_43_editar_factura_con_nc_no_descuadra_2205(cliente_web, s):
     assert s.get(Gasto, g.id).forma_pago == "credito"
     assert -saldo_cuenta(s, "2205") == _cxp(s) == D("400000")
     cuadra(s)
+
+
+# ------------------------------------------------------------------ 39 y 43: revisión de la rama
+
+def _banco_desactivable(s):
+    """Un segundo banco (cuenta 11100599) para desactivarlo después."""
+    from app.models import Cuenta
+    if s.get(Cuenta, "11100599") is None:
+        s.add(Cuenta(codigo="11100599", nombre="Banco Dos", naturaleza="D", movimiento=True))
+        s.flush()
+    b = Banco(cuenta="11100599", nombre="Banco Dos", activo=True)
+    s.add(b)
+    s.flush()
+    return b
+
+
+def test_39_edicion_conserva_la_cuenta_de_pago_de_un_banco_desactivado(cliente_web, s):
+    cat, b1 = _cat(s), s.query(Banco).first()
+    b2 = _banco_desactivable(s)
+    g = _gasto(s, cat, D("50000"), date(2026, 3, 1), banco=b2)
+    s.commit()
+    b2.activo = False
+    s.commit()
+    html = cliente_web.get(f"/gastos/{g.id}").get_data(as_text=True)
+    assert '<option value="11100599" selected>Banco Dos</option>' in html
+    r = cliente_web.post(f"/gastos/{g.id}", data=_datos(g, notas="nota"))
+    assert r.status_code == 302
+    s.expire_all()
+    assert s.get(Gasto, g.id).cuenta_pago == "11100599"
+    assert saldo_cuenta(s, "11100599") == D("-50000") and saldo_cuenta(s, b1.cuenta) == 0
+    cuadra(s)
+
+
+def test_39_revisar_ofrece_la_cuenta_de_pago_de_un_banco_desactivado(cliente_web, s):
+    importar(s, "f.xml", factura_compra("SF-1", "2026-03-01", PROVEEDOR, 100_000, 0, descripcion="PAPELERIA"))
+    g = s.query(Gasto).filter_by(numero="SF-1").one()
+    b2 = _banco_desactivable(s)
+    g.forma_pago, g.cuenta_pago = "contado", b2.cuenta
+    b2.activo = False
+    s.commit()
+    html = cliente_web.get("/gastos/revisar").get_data(as_text=True)
+    assert '<option value="11100599" selected>Banco Dos</option>' in html
+
+
+def test_43_no_cambia_a_nc_una_factura_con_nc_asociadas(cliente_web, s):
+    prov, cat = _prov(s), _cat(s)
+    a = _gasto(s, cat, D("1000000"), date(2026, 3, 1), forma="credito", proveedor=prov)
+    b = _gasto(s, cat, D("2000000"), date(2026, 3, 2), forma="credito", proveedor=prov)
+    b.numero = "B"
+    s.commit()
+    _nc_manual(cliente_web, prov, cat, a, "300.000")
+    r = cliente_web.post(f"/gastos/{a.id}", data=_datos(a, tipo_soporte="NC", referencia_id=b.id),
+                         follow_redirects=True)
+    assert "elimínelos antes de cambiarla a nota crédito" in r.get_data(as_text=True)
+    s.expire_all()
+    assert s.get(Gasto, a.id).tipo_soporte == "FE"
+    assert -saldo_cuenta(s, "2205") == _cxp(s) == D("2700000")
+    cuadra(s)
+
+
+def test_43_no_cambia_a_nc_una_factura_con_pagos(cliente_web, s):
+    prov, cat, banco = _prov(s), _cat(s), s.query(Banco).first()
+    a = _gasto(s, cat, D("1000000"), date(2026, 3, 1), forma="credito", proveedor=prov)
+    b = _gasto(s, cat, D("2000000"), date(2026, 3, 2), forma="credito", proveedor=prov)
+    b.numero = "B"
+    c = _gasto(s, cat, D("100000"), date(2026, 3, 3), forma="credito", proveedor=prov)
+    s.commit()
+    cliente_web.post(f"/gastos/{a.id}", data={"accion": "pago", "pago_fecha": "2026-03-05",
+                                              "pago_cuenta": banco.cuenta, "pago_valor": "400000"})
+    r = cliente_web.post(f"/gastos/{a.id}", data=_datos(a, tipo_soporte="NC", referencia_id=b.id, subtotal="500000"),
+                         follow_redirects=True)
+    assert "elimínelos antes de cambiarla a nota crédito" in r.get_data(as_text=True)
+    s.expire_all()
+    a = s.get(Gasto, a.id)
+    assert (a.tipo_soporte, a.total) == ("FE", D("1000000"))
+    assert -saldo_cuenta(s, "2205") == _cxp(s) == D("2700000")
+    # Sin pagos ni NC asociadas, la factura sí puede pasar a nota crédito
+    c = s.get(Gasto, c.id)
+    r = cliente_web.post(f"/gastos/{c.id}", data=_datos(c, tipo_soporte="NC", referencia_id=b.id))
+    assert r.status_code == 302
+    s.expire_all()
+    assert s.get(Gasto, c.id).tipo_soporte == "NC"
+    cuadra(s)
