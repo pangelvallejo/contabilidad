@@ -328,23 +328,50 @@ def reparar_reteiva_duplicada(session):
     return reparados
 
 
+def _simple_pagado_despues_del_anio(session, p):
+    """Anticipo SIMPLE de un 2593 pagado después del 31 de diciembre de su año (el bimestre 6 se paga en enero).
+
+    Si el impuesto del año ya se causó (asiento simple:<año>), el pago cancela el pasivo que dejó esa causación
+    (240405) y lo que exceda es saldo a favor (135595). Si todavía no se ha causado, queda como anticipo (135595):
+    la causación anual lo vuelve a contabilizar contra el pasivo. Así la 240405 nunca queda con saldo débito."""
+    causacion = session.query(Asiento).filter_by(origen=f"simple:{p.anio}").first()
+    if causacion is None:
+        return [(CTA_ANTICIPO_SIMPLE, p.valor_simple, 0, None, "Anticipo SIMPLE pagado antes de causar el impuesto del año")]
+    pasivo = sum((l.credito - l.debito for l in causacion.lineas if l.cuenta == CTA_SIMPLE_POR_PAGAR), CERO)
+    # Lo que ya cancelaron los demás 2593 del mismo año pagados después del 31 de diciembre, en orden de fecha
+    anteriores = [f"impuesto:{q.id}" for q in session.query(PagoImpuesto)
+                  .filter(PagoImpuesto.formulario == "2593", PagoImpuesto.anio == p.anio,
+                          PagoImpuesto.fecha > date(p.anio, 12, 31), PagoImpuesto.id != p.id)
+                  if (q.fecha, q.id) < (p.fecha, p.id or 0) or p.id is None]
+    if anteriores:
+        pasivo -= redondear(session.query(func.coalesce(func.sum(Movimiento.debito - Movimiento.credito), 0))
+                            .join(Asiento).filter(Asiento.origen.in_(anteriores),
+                                                  Movimiento.cuenta == CTA_SIMPLE_POR_PAGAR).scalar() or 0)
+    contra_pasivo = min(p.valor_simple, max(pasivo, CERO))
+    return [(CTA_SIMPLE_POR_PAGAR, contra_pasivo, 0, None, "Anticipo SIMPLE (incluye ICA consolidado)"),
+            (CTA_ANTICIPO_SIMPLE, p.valor_simple - contra_pasivo, 0, None, "Saldo a favor del SIMPLE")]
+
+
 def contabilizar_pago_impuesto(session, p, forzar=False):
     periodo = f"bimestre {p.bimestre} de {p.anio}" if p.bimestre else str(p.anio)
     desc = f"Formulario {p.formulario} {periodo}"
     if p.formulario == "2593":
         # El anticipo bimestral (que incluye el ICA consolidado) se reconoce como gasto del impuesto SIMPLE del año
         # al pagarlo; al cierre, causar_simple_anual ajusta la diferencia con el impuesto anual. El del bimestre 6 se
-        # paga en enero: cancela el pasivo que dejó el cierre del año anterior.
-        cta_simple = CTA_SIMPLE_POR_PAGAR if p.fecha.year > p.anio else CTA_GASTO_SIMPLE
-        if cta_simple == CTA_GASTO_SIMPLE and p.id is not None:
-            # Los pagos contabilizados antes de la 1.6 quedaron como anticipo (135595) y el cierre del año ya los
-            # cruzó: al recontabilizarlos se conserva esa cuenta para no duplicar el gasto.
-            previo = session.query(Asiento).filter_by(origen=f"impuesto:{p.id}").first()
-            if previo is not None and any(l.cuenta == CTA_ANTICIPO_SIMPLE for l in previo.lineas):
-                cta_simple = CTA_ANTICIPO_SIMPLE
-        lineas = [(cta_simple, p.valor_simple, 0, None, "Anticipo SIMPLE (incluye ICA consolidado)"),
-                  (CTA_IVA_PAGADO_2593, p.valor_iva, 0, None, "IVA bimestral"),
-                  (p.banco.cuenta, 0, p.total, None, desc)]
+        # paga en enero: cancela el pasivo que dejó la causación del año anterior (o queda como anticipo hasta ella).
+        if p.fecha.year > p.anio:
+            lineas = _simple_pagado_despues_del_anio(session, p)
+        else:
+            cta_simple = CTA_GASTO_SIMPLE
+            if p.id is not None:
+                # Los pagos contabilizados antes de la 1.6 quedaron como anticipo (135595) y el cierre del año ya los
+                # cruzó: al recontabilizarlos se conserva esa cuenta para no duplicar el gasto.
+                previo = session.query(Asiento).filter_by(origen=f"impuesto:{p.id}").first()
+                if previo is not None and any(l.cuenta == CTA_ANTICIPO_SIMPLE for l in previo.lineas):
+                    cta_simple = CTA_ANTICIPO_SIMPLE
+            lineas = [(cta_simple, p.valor_simple, 0, None, "Anticipo SIMPLE (incluye ICA consolidado)")]
+        lineas += [(CTA_IVA_PAGADO_2593, p.valor_iva, 0, None, "IVA bimestral"),
+                   (p.banco.cuenta, 0, p.total, None, desc)]
         if p.bimestre:
             # La reteIVA que practicaron los clientes en el bimestre se aplica contra el IVA generado. Cada pago
             # reclasifica solo lo que los demás pagos del bimestre no hayan reclasificado: un pago complementario

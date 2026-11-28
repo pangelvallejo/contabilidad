@@ -16,7 +16,7 @@
     {% for r in recibos %}
     <tr><td>{{ r.bimestre }}. {{ nombres(r.bimestre) }}</td><td>{{ r.vencimiento|fecha }}</td>
       <td class="n">{{ r.ingresos|pesos }}</td><td class="n">{{ r.tarifa|pct }}</td>
-      <td class="n">{{ r.anticipo_simple|pesos }}</td><td class="n">{{ r.iva_a_pagar|pesos }}</td>
+      <td class="n">{{ r.anticipo_simple|pesos }}{% if r.aportes_pension %}<div class="nota">− {{ r.aportes_pension|pesos }} de aportes a pensión</div>{% endif %}</td><td class="n">{{ r.iva_a_pagar|pesos }}</td>
       <td class="n"><b>{{ r.total|pesos }}</b></td>
       <td class="n">{% for p in r.pagos %}<span class="etiqueta ok" title="{{ p.fecha|fecha }} · {{ p.banco.nombre }}">{{ p.total|pesos }}</span>
         <form method="post" action="/impuestos/pago/{{ p.id }}/eliminar" style="display:inline"><input type="hidden" name="volver" value="/impuestos/simple?anio={{ anio }}">
@@ -41,10 +41,13 @@
       <div><label>Valor IVA</label><input class="n" name="valor_iva" id="vi"></div>
       <div><label>Pagado desde</label><select name="banco_id">{% for b in bancos %}<option value="{{ b.id }}">{{ b.nombre }}</option>{% endfor %}</select></div>
       <div><label>Número del formulario</label><input name="numero_formulario"></div>
+      <div><label>Aportes a pensión descontados</label><input class="n" name="aportes_pension" placeholder="0"></div>
+      <div><label>ICA consolidado incluido (informativo)</label><input class="n" name="componente_ica" placeholder="0"></div>
+      <div><label>Ingresos declarados (informativo)</label><input class="n" name="ingresos_declarados"></div>
       <div class="campo ancho"><label>Recibo (PDF)</label><input type="file" name="archivo" accept=".pdf"></div>
     </div>
     <button class="primario">Registrar pago</button>
-    <p class="nota">Ajuste los valores a lo que efectivamente pagó en el portal de la DIAN.</p>
+    <p class="nota">Ajuste los valores a lo que efectivamente pagó en el portal de la DIAN. Si el recibo descontó aportes a pensión (art. 903 par. 4 E.T.), el anticipo es lo pagado después del descuento y los aportes se indican aparte: el F260 los resta del impuesto del año.</p>
   </form>
   <div class="tarjeta">
     <h2>Tarifas bimestrales · actividades profesionales y de consultoría</h2>

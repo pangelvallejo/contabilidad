@@ -61,15 +61,22 @@ class ResumenIVA:
     ventas: list = field(default_factory=list)
     gastos: list = field(default_factory=list)
     retenciones: list = field(default_factory=list)
-    ingresos_gravados: Decimal = CERO
+    ingresos_gravados: Decimal = CERO      # base de los documentos con IVA (tarifa general)
+    ingresos_no_gravados: Decimal = CERO   # ingresos sin IVA: exentos, excluidos o no gravados
     iva_generado: Decimal = CERO
     iva_devoluciones: Decimal = CERO
-    compras_base: Decimal = CERO
+    compras_base: Decimal = CERO           # base de las compras y servicios con IVA
+    compras_no_gravadas: Decimal = CERO    # compras y gastos sin IVA (cuentas de cobro, GMF, etc.)
     iva_descontable: Decimal = CERO
     iva_no_descontable: Decimal = CERO
     reteiva: Decimal = CERO
     pagado: Decimal = CERO
     saldo_favor_anterior: Decimal = CERO  # solo si se configuró arrastrar el saldo a favor entre bimestres
+
+    @property
+    def ingresos(self):
+        """Ingresos de las facturas y notas del periodo, sin IVA (gravados y no gravados)."""
+        return self.ingresos_gravados + self.ingresos_no_gravados
 
     @property
     def iva_generado_neto(self):
@@ -99,15 +106,22 @@ def resumen_iva(session, inicio: date, fin: date) -> ResumenIVA:
                 .filter(DocumentoVenta.fecha.between(inicio, fin), DocumentoVenta.anulada.is_(False))
                 .order_by(DocumentoVenta.fecha).all())
     for v in r.ventas:
+        # Solo es base gravada lo que lleva IVA: base_gravada si viene del XML (facturas mixtas); si no, el ingreso.
+        gravado = CERO
+        if v.iva > 0:
+            gravado = min(v.base_gravada, v.ingreso) if v.base_gravada and v.base_gravada > 0 else v.ingreso
         if v.tipo == "NC":
             r.iva_devoluciones += v.iva
-            r.ingresos_gravados -= v.ingreso
         else:
             r.iva_generado += v.iva
-            r.ingresos_gravados += v.ingreso
+        r.ingresos_gravados += v.signo * gravado
+        r.ingresos_no_gravados += v.signo * (v.ingreso - gravado)
     r.gastos = session.query(Gasto).filter(Gasto.fecha.between(inicio, fin)).order_by(Gasto.fecha).all()
     for g in r.gastos:
-        r.compras_base += g.signo * g.subtotal
+        if g.iva:
+            r.compras_base += g.signo * g.subtotal
+        else:
+            r.compras_no_gravadas += g.signo * g.subtotal
         r.iva_descontable += g.signo * g.iva_desc_valor
         r.iva_no_descontable += g.signo * (g.iva - g.iva_desc_valor)
     candidatos = (session.query(DocumentoVenta)
@@ -189,17 +203,30 @@ def _recaudos_con_documentos(session, inicio, fin, solo_electronicos=False):
     return q.all()
 
 
+def _ingreso_recaudado(session, recaudos) -> Decimal:
+    """Parte de ingreso (sin IVA) de lo aplicado a facturas en los recaudos. La proporción se toma sobre lo que el
+    cliente debe pagar (total menos reteIVA y menos sus notas crédito) y sobre el ingreso neto de esas notas."""
+    proporciones = {}
+    total = CERO
+    for rec in recaudos:
+        for ap in rec.aplicaciones:
+            doc = ap.documento
+            if doc.id not in proporciones:
+                notas = session.query(DocumentoVenta).filter_by(referencia_id=doc.id, tipo="NC", anulada=False).all()
+                cobrable = (doc.total - (doc.reteiva_valor if doc.reteiva_aplica else CERO)
+                            - sum((n.total for n in notas), CERO))
+                proporciones[doc.id] = (doc.ingreso - sum((n.ingreso for n in notas), CERO), cobrable)
+            ingreso, cobrable = proporciones[doc.id]
+            if cobrable > 0:
+                total += ap.valor * ingreso / cobrable
+    return total
+
+
 def ingresos_brutos(session, inicio: date, fin: date, base: str | None = None) -> Decimal:
     """Ingresos brutos (ordinarios y extraordinarios) del periodo, netos de notas crédito."""
     base = base or contab.config(session, "simple_base", "causacion")
     if base == "caja":
-        total = CERO
-        for rec in _recaudos_con_documentos(session, inicio, fin):
-            for ap in rec.aplicaciones:
-                doc = ap.documento
-                cobrable = doc.total - (doc.reteiva_valor if doc.reteiva_aplica else CERO)
-                if cobrable > 0:
-                    total += ap.valor * doc.ingreso / cobrable
+        total = _ingreso_recaudado(session, _recaudos_con_documentos(session, inicio, fin))
         # cuentas en participación: lo que el socio gestor transfirió en el periodo (no lleva IVA)
         from .models import PagoParticipacion
         total += sum((p.valor for p in session.query(PagoParticipacion)
@@ -235,8 +262,13 @@ class Recibo2593:
         return self.iva.a_pagar
 
     @property
+    def aportes_pension(self):
+        """Aportes a pensión descontados del anticipo en los 2593 pagados del bimestre (art. 903 par. 4 E.T.)."""
+        return min(sum((p.aportes_pension or CERO for p in self.pagos), CERO), max(self.anticipo_simple, CERO))
+
+    @property
     def total(self):
-        return self.anticipo_simple + self.iva_a_pagar
+        return self.anticipo_simple - self.aportes_pension + self.iva_a_pagar
 
     @property
     def pagado(self):
@@ -268,6 +300,7 @@ class DeclaracionSimple:
     anticipos: Decimal
     supera_limite: bool
     descuento_pension: Decimal = CERO  # aportes a pensión descontados en los recibos 2593 del año
+    saldo_favor_anterior: Decimal = CERO  # saldo a favor de la declaración del año anterior, imputado en esta
 
     @property
     def impuesto_neto(self):
@@ -276,7 +309,22 @@ class DeclaracionSimple:
     @property
     def saldo(self):
         """Positivo: saldo a pagar. Negativo: saldo a favor."""
-        return self.impuesto_neto - self.anticipos
+        return self.impuesto_neto - self.anticipos - self.saldo_favor_anterior
+
+    @property
+    def saldo_favor_imputado(self):
+        """Parte del saldo a favor del año anterior que se usa en esta declaración (el resto sigue a favor)."""
+        return min(self.saldo_favor_anterior, max(self.impuesto_neto - self.anticipos, CERO))
+
+
+def _primer_anio(session):
+    """Primer año con movimientos: antes de él no hay declaraciones de las que venga un saldo a favor."""
+    anios = [session.query(func.min(Asiento.fecha)).scalar(), session.query(func.min(DocumentoVenta.fecha)).scalar()]
+    anios = [a.year for a in anios if a is not None]
+    pagos = session.query(func.min(PagoImpuesto.anio)).scalar()
+    if pagos is not None:
+        anios.append(pagos)
+    return min(anios) if anios else None
 
 
 def declaracion_simple(session, anio) -> DeclaracionSimple:
@@ -285,28 +333,26 @@ def declaracion_simple(session, anio) -> DeclaracionSimple:
     t = tarifa(ingresos, anio, cfg.SIMPLE_TARIFA_ANUAL, session)
     impuesto = redondeo_dian(max(ingresos, CERO) * t)
     # Ingresos recibidos por tarjetas y medios electrónicos (art. 912 E.T.), sin IVA.
-    electronicos = CERO
-    for rec in _recaudos_con_documentos(session, inicio, fin, solo_electronicos=True):
-        for ap in rec.aplicaciones:
-            doc = ap.documento
-            cobrable = doc.total - (doc.reteiva_valor if doc.reteiva_aplica else CERO)
-            if cobrable > 0:
-                electronicos += ap.valor * doc.ingreso / cobrable
+    electronicos = _ingreso_recaudado(session, _recaudos_con_documentos(session, inicio, fin, solo_electronicos=True))
     descuento = redondeo_dian(electronicos * contab.d(cfg.SIMPLE_DESCUENTO_MEDIOS_ELECTRONICOS))
     descuento = min(descuento, impuesto)
     recibos = session.query(PagoImpuesto).filter_by(formulario="2593", anio=anio).all()
     anticipos = sum((p.valor_simple for p in recibos), CERO)
     pension = sum((p.aportes_pension or CERO for p in recibos), CERO)
+    primero = _primer_anio(session)
+    anterior = (max(-declaracion_simple(session, anio - 1).saldo, CERO)
+                if primero is not None and primero <= anio - 1 else CERO)
     return DeclaracionSimple(anio, ingresos, contab.redondear(ingresos / uvt(anio, session)), t, impuesto,
                              contab.redondear(electronicos), descuento, anticipos,
-                             ingresos >= uvt(anio, session) * cfg.SIMPLE_LIMITE_UVT, pension)
+                             ingresos >= uvt(anio, session) * cfg.SIMPLE_LIMITE_UVT, pension, anterior)
 
 
 def causar_simple_anual(session, anio):
     """Registra el gasto del impuesto SIMPLE del año contra los anticipos y el saldo por pagar.
 
     Solo se cruzan los anticipos pagados hasta el 31 de diciembre; el del bimestre 6 (que se paga
-    en enero) y el saldo de la declaración quedan como pasivo al cierre.
+    en enero) y el saldo de la declaración quedan como pasivo al cierre. El saldo a favor del año anterior
+    que se imputa en la declaración se cruza contra la 135595, donde quedó.
     """
     if session.query(Asiento).filter_by(origen=f"cierre:{anio}").first() is not None:
         raise contab.ErrorContable(f"El año {anio} ya está cerrado. Reábralo antes de recalcular el impuesto.")
@@ -323,15 +369,25 @@ def causar_simple_anual(session, anio):
     falta = dec.impuesto_neto - ya_gasto
     if falta >= 0:
         contra_anticipos = min(en_anticipos, falta)
+        imputado = min(dec.saldo_favor_imputado, falta - contra_anticipos)
         lineas = [(contab.CTA_GASTO_SIMPLE, falta, 0, None, None),
                   (contab.CTA_ANTICIPO_SIMPLE, 0, contra_anticipos, None, None),
-                  (contab.CTA_SIMPLE_POR_PAGAR, 0, falta - contra_anticipos, None, "Saldo a pagar con la declaración")]
+                  (contab.CTA_ANTICIPO_SIMPLE, 0, imputado, None, "Saldo a favor del año anterior imputado"),
+                  (contab.CTA_SIMPLE_POR_PAGAR, 0, falta - contra_anticipos - imputado, None,
+                   "Saldo a pagar con la declaración")]
     else:  # los anticipos superaron el impuesto del año: el exceso queda como saldo a favor
         lineas = [(contab.CTA_ANTICIPO_SIMPLE, -falta, 0, None, "Saldo a favor del SIMPLE"),
                   (contab.CTA_GASTO_SIMPLE, 0, -falta, None, None)]
     contab.guardar_asiento(
         session, origen=f"simple:{anio}", tipo="AJ", fecha=date(anio, 12, 31),
         descripcion=f"Impuesto unificado SIMPLE año gravable {anio}", tercero_id=None, forzar=True, lineas=lineas)
+    # Los 2593 del año pagados después del 31 de diciembre (bimestre 6) se reparten de nuevo entre el pasivo que
+    # acaba de quedar y el saldo a favor (135595); antes de esta causación habían quedado como anticipo.
+    for p in (session.query(PagoImpuesto).filter(PagoImpuesto.formulario == "2593", PagoImpuesto.anio == anio,
+                                                 PagoImpuesto.fecha > date(anio, 12, 31))
+              .order_by(PagoImpuesto.fecha, PagoImpuesto.id).all()):
+        if p.total > 0:
+            contab.contabilizar_pago_impuesto(session, p, forzar=True)
     return dec
 
 
@@ -340,14 +396,20 @@ class DeclaracionIVA:
     anio: int
     resumen: ResumenIVA
     pagos_bimestrales: Decimal
+    saldo_favor_anterior: Decimal = CERO  # saldo a favor del F300 del año anterior, imputado en este
 
     @property
     def saldo(self):
         """Positivo: saldo a pagar con la declaración anual. Negativo: saldo a favor."""
-        return redondeo_dian(self.resumen.neto) - self.pagos_bimestrales
+        return redondeo_dian(self.resumen.neto) - self.pagos_bimestrales - self.saldo_favor_anterior
 
 
 def declaracion_iva(session, anio) -> DeclaracionIVA:
     r = resumen_iva(session, date(anio, 1, 1), date(anio, 12, 31))
     pagos = sum((p.valor_iva for p in session.query(PagoImpuesto).filter_by(formulario="2593", anio=anio)), CERO)
-    return DeclaracionIVA(anio, r, pagos)
+    # Con el arrastre entre bimestres configurado, el 2593 de enero-febrero ya descontó este mismo saldo y pagó menos:
+    # imputarlo también aquí deja el F300 igual a lo que muestran los recibos (no se cuenta dos veces).
+    primero = _primer_anio(session)
+    anterior = (max(-declaracion_iva(session, anio - 1).saldo, CERO)
+                if primero is not None and primero <= anio - 1 else CERO)
+    return DeclaracionIVA(anio, r, pagos, anterior)

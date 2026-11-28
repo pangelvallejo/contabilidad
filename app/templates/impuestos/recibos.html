@@ -36,7 +36,7 @@
       <td>{% if x.certificado %}<span class="etiqueta ok">ya reconocido</span>
         {% elif r.ingresos > 0 %}<label class="check"><input type="checkbox" name="reconocer_{{ i }}" {{ 'checked' if x.por_reconocer > 0 }}> reconocer</label>
           <input class="n" name="ingreso_{{ i }}" value="{{ x.por_reconocer|entrada }}" style="width:140px;display:block;margin-top:4px">
-          {% if x.registrado %}<div class="nota">Ya registrado en el bimestre: {{ x.registrado|pesos }}</div>{% endif %}
+          {% if x.registrado %}<div class="nota">Ya registrado en el bimestre{{ ' (base caja: recaudos del bimestre y certificaciones sin pagar)' if x.caja }}: {{ x.registrado|pesos }}</div>{% endif %}
         {% else %}<span class="nota">sin ingresos</span>{% endif %}</td>
     </tr>
     {% endfor %}
