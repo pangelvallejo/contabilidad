@@ -170,28 +170,38 @@ def importar_gasto(session, doc: DocumentoDIAN, leido, origen="xml") -> Gasto:
     credito = doc.forma_pago == "2" or vencimiento is not None  # "crédito" en el XML, o un plazo posterior a la emisión
     if credito and vencimiento is None:
         vencimiento = doc.fecha + timedelta(days=proveedor.plazo_dias or 30)
+    ref = None
+    if doc.tipo == "NC":  # nota crédito del proveedor: se asocia a la factura que afecta para descontar su saldo
+        if doc.referencia_cufe:
+            ref = session.query(Gasto).filter(Gasto.cufe == doc.referencia_cufe, Gasto.tipo_soporte != "NC").first()
+        if ref is None and doc.referencia_numero:
+            ref = session.query(Gasto).filter(Gasto.numero == doc.referencia_numero, Gasto.proveedor_id == proveedor.id,
+                                              Gasto.tipo_soporte != "NC").first()
+        if ref is not None:
+            # Reversa lo que se contabilizó en la factura: su categoría y su IVA descontable, no los de la categoría
+            categoria = ref.categoria
     g = Gasto(tipo_soporte="NC" if doc.tipo == "NC" else ("DS" if doc.tipo == "DS" else "FE"),
               numero=doc.numero, cufe=doc.cufe or None, fecha=doc.fecha, vencimiento=vencimiento,
               proveedor=proveedor, categoria=categoria, descripcion=doc.descripcion or None,
               subtotal=doc.subtotal - doc.descuentos + doc.cargos, iva=doc.iva,
-              iva_descontable=categoria.iva_descontable_def and doc.iva > 0,
+              iva_descontable=(ref.iva_descontable if ref is not None else categoria.iva_descontable_def) and doc.iva > 0,
               otros_impuestos=doc.otros_impuestos, total=doc.total, origen=origen, revisado=segura,
               forma_pago="credito" if (credito or doc.tipo == "NC") else "contado")
+    if ref is not None:
+        # Igual que el registro manual: a crédito solo si cabe en lo pendiente de la factura a crédito; si la
+        # factura es de contado o ya está pagada en esa parte, es un reintegro y el usuario indica el banco al revisar.
+        # Una NC mayor que la factura se rechaza (ValueError).
+        g.forma_pago = g.forma_pago_nota_credito(ref, None)
+        if g.forma_pago == "contado":
+            g.revisado = False
     if g.forma_pago == "contado":
         # Por defecto queda pagado desde el primer banco; el usuario lo ajusta al revisar.
         banco = session.query(Banco).filter_by(activo=True).order_by(Banco.id).first()
         g.cuenta_pago = banco.cuenta if banco else contab.CTA_CAJA
     session.add(g)
+    g.referencia = ref
     session.flush()
     contab.contabilizar_gasto(session, g)
-    if doc.tipo == "NC":  # nota crédito del proveedor: se asocia a la factura que afecta para descontar su saldo
-        ref = None
-        if doc.referencia_cufe:
-            ref = session.query(Gasto).filter_by(cufe=doc.referencia_cufe).first()
-        if ref is None and doc.referencia_numero:
-            ref = session.query(Gasto).filter(Gasto.numero == doc.referencia_numero, Gasto.proveedor_id == proveedor.id,
-                                              Gasto.tipo_soporte != "NC").first()
-        g.referencia = ref
     g.xml_archivo, g.soporte_archivo = _guardar_adjuntos("gastos", leido)  # al final: si algo falla no quedan huérfanos
     return g
 
@@ -234,7 +244,10 @@ def importar_archivo(session, nombre: str, contenido: bytes, forzar: str | None 
                 else:
                     g = importar_gasto(session, doc, leido, origen)
                     msg = f"Gasto {g.numero} de {g.proveedor.nombre} por {pesos(g.total)} → {g.categoria.nombre}"
-                    if not g.revisado:
+                    if g.tipo_soporte == "NC" and g.forma_pago == "contado" and not g.revisado:
+                        msg += (" (revisar: la factura es de contado o ya está pagada; indique el banco donde el "
+                                "proveedor reintegró el dinero)")
+                    elif not g.revisado:
                         msg += " (revisar categoría)"
                     if g.tipo_soporte == "NC" and g.referencia is None:
                         msg += " — nota crédito sin factura asociada: indique en el gasto la factura que afecta"

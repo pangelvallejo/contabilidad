@@ -448,18 +448,41 @@ class Gasto(Base):
 
     @property
     def saldo(self):
+        # Solo las NC a crédito rebajan la cuenta por pagar (2205); la de contado es un reintegro al banco.
         if self.tipo_soporte == "NC":
             return CERO
-        return self.total - self.pagado - sum((n.total for n in self.notas_credito), CERO)
+        return self.total - self.pagado - sum((n.total for n in self.notas_credito if n.forma_pago == "credito"), CERO)
 
     def saldo_al(self, al):
-        """Saldo por pagar a una fecha: total menos pagos y notas crédito asociadas hasta esa fecha (una sola
-        fórmula para la pantalla del gasto, cuentas por pagar, flujo de caja y exógena 1009)."""
+        """Saldo por pagar a una fecha: total menos pagos y notas crédito a crédito asociadas hasta esa fecha (una
+        sola fórmula para la pantalla del gasto, cuentas por pagar, flujo de caja y exógena 1009)."""
         if self.tipo_soporte == "NC" or self.forma_pago != "credito":
             return CERO
         pagado = sum((p.valor for p in self.pagos if p.fecha <= al), CERO)
-        notas = sum((n.total for n in self.notas_credito if n.fecha <= al), CERO)
+        notas = sum((n.total for n in self.notas_credito if n.fecha <= al and n.forma_pago == "credito"), CERO)
         return self.total - pagado - notas
+
+    def forma_pago_nota_credito(self, ref, pedida):
+        """Forma de pago que le corresponde a esta NC de proveedor frente a su factura `ref`: a crédito si cabe en lo
+        que la factura a crédito tiene por pagar (rebaja 2205); de contado si la factura es de contado o ya está
+        pagada en esa parte (reintegro al banco). ValueError si supera la factura o si se pidió a crédito una NC
+        que no cabe en lo pendiente."""
+        otras = [n for n in ref.notas_credito if n is not self and (self.id is None or n.id != self.id)]
+        if self.total > ref.total - sum((n.total for n in otras), CERO):
+            raise ValueError("La nota crédito supera el valor pendiente de la factura del proveedor.")
+        if ref.forma_pago == "credito":
+            pendiente = (ref.total - sum((p.valor for p in ref.pagos), CERO)
+                         - sum((n.total for n in otras if n.forma_pago == "credito"), CERO))
+            if self.total <= pendiente:
+                return "credito"
+            if pedida == "credito":
+                raise ValueError("La factura ya está pagada en esa parte: registre la nota crédito de contado con el banco "
+                                 "donde el proveedor reintegró el dinero (o divídala: lo pendiente a crédito y el resto de "
+                                 "contado).")
+        elif pedida == "credito":
+            raise ValueError("La factura del proveedor es de contado: registre la nota crédito de contado con el banco "
+                             "donde el proveedor reintegró el dinero.")
+        return "contado"
 
 
 class PagoGasto(Base):
