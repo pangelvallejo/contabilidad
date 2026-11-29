@@ -66,6 +66,14 @@ def sincronizar_esquema():
                     valor = int(valor)
                 default = f" DEFAULT {valor!r}" if isinstance(valor, str) else f" DEFAULT {valor}"
             conn.execute(text(f'ALTER TABLE "{tabla.name}" ADD COLUMN "{col.name}" {tipo}{default}'))
+        if any((t.name, c.name) == ("certificaciones_participacion", "declarada_2593") for t, c in faltantes):
+            # Las certificaciones que creó la importación del 2593 antes de esta columna ya se declararon en su
+            # bimestre: se marcan una sola vez, al agregar la columna. Las de años cerrados no se tocan (su F260 ya
+            # se causó y se cerró con el criterio anterior).
+            conn.execute(text(
+                "UPDATE certificaciones_participacion SET declarada_2593 = 1 "
+                "WHERE referencia LIKE 'Formulario 2593 %' AND NOT EXISTS (SELECT 1 FROM asientos "
+                "WHERE asientos.origen = 'cierre:' || substr(certificaciones_participacion.fecha, 1, 4))"))
 
 
 def soltar_bloqueo(session):

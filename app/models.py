@@ -391,6 +391,9 @@ class CertificacionParticipacion(Base):
     referencia: Mapped[str | None] = mapped_column(String(80))
     notas: Mapped[str | None] = mapped_column(Text)
     soporte_archivo: Mapped[str | None] = mapped_column(String(250))
+    # Reconocida al importar un Formulario 2593: el ingreso ya se declaró en el bimestre de la certificación. En base
+    # caja cuenta en esa fecha y los pagos posteriores del gestor no se vuelven a sumar a los ingresos brutos.
+    declarada_2593: Mapped[bool] = mapped_column(Boolean, default=False)
     creado: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
 
     contrato: Mapped[ContratoParticipacion] = relationship(back_populates="certificaciones")

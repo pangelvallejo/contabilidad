@@ -1,6 +1,7 @@
 """IVA bimestral, recibo 2593, declaración anual SIMPLE (F260) e IVA anual (F300)."""
 import calendar
-from dataclasses import dataclass, field
+import json
+from dataclasses import asdict, dataclass, field
 from datetime import date
 from decimal import Decimal
 
@@ -226,7 +227,12 @@ def _recaudos_con_documentos(session, inicio, fin, solo_electronicos=False):
 
 
 def _cruces_del_periodo(session, inicio, fin, solo_electronicos=False):
-    """Anticipos de clientes cruzados con facturas en el periodo: el ingreso se percibe en la fecha del cruce."""
+    """Anticipos de clientes cruzados con facturas en el periodo: el ingreso se percibe en la fecha del cruce.
+
+    Regla de la base caja: el anticipo no cuenta cuando entra el dinero sino cuando se cruza con la factura. Lo
+    recibido por anticipado por rentas aún no causadas se grava en el periodo en que se causan (art. 27 E.T.), y
+    mientras no se cruza es un pasivo con el cliente (280505) que puede devolverse. Así cuenta una sola vez (el
+    recaudo sin aplicar no suma) y un anticipo de diciembre cruzado en enero es ingreso del año siguiente."""
     from .models import CruceAnticipo
     q = (session.query(CruceAnticipo).filter(CruceAnticipo.fecha.between(inicio, fin))
          .options(selectinload(CruceAnticipo.documento), selectinload(CruceAnticipo.recaudo)))
@@ -240,8 +246,8 @@ def _ingreso_percibido(session, aplicaciones, cruces) -> Decimal:
     (`cruces`, que cuentan en la fecha del cruce).
 
     Cada abono reconoce, en proporción a lo pagado, el ingreso que le faltaba a la factura sobre lo que le faltaba
-    por cobrar a su fecha: total menos reteIVA, menos las notas crédito con fecha hasta ese día y menos lo ya abonado
-    antes. Así una nota crédito posterior no cambia lo reconocido en abonos anteriores (bimestres ya declarados) y lo
+    por cobrar a su fecha: total menos reteIVA, menos las notas crédito con fecha hasta ese día (netas de la reteIVA
+    que reversan) y menos lo ya abonado antes. Así una nota crédito posterior no cambia lo reconocido en abonos anteriores (bimestres ya declarados) y lo
     reconocido por factura nunca supera su ingreso neto de las notas a esa fecha."""
     calculado = {}
 
@@ -254,7 +260,11 @@ def _ingreso_percibido(session, aplicaciones, cruces) -> Decimal:
         for fecha, _, _, clave, valor_abono in sorted(eventos):
             previas = [n for n in notas if n.fecha <= fecha]
             por_reconocer = doc.ingreso - sum((n.ingreso for n in previas), CERO) - reconocido
-            por_cobrar = doc.total - reteiva - sum((n.total for n in previas), CERO) - cobrado
+            # La reteIVA que reversan las notas crédito vuelve a ser cobrable (como en cartera.saldo_documento): sin
+            # sumarla, el saldo quedaba menor que el real y el abono reconocía más ingreso del que le correspondía.
+            # Cuenta desde la nota, igual que la reteIVA de la factura se descuenta desde el primer abono.
+            por_cobrar = (doc.total - reteiva - sum((n.total - (n.reteiva_reversada or CERO) for n in previas), CERO)
+                          - cobrado)
             valor = CERO
             if por_cobrar > 0 and por_reconocer > 0:
                 valor = min(valor_abono * por_reconocer / por_cobrar, por_reconocer)
@@ -276,10 +286,16 @@ def ingresos_brutos(session, inicio: date, fin: date, base: str | None = None) -
     if base == "caja":
         total = _ingreso_percibido(session, [ap for rec in _recaudos_con_documentos(session, inicio, fin)
                                              for ap in rec.aplicaciones], _cruces_del_periodo(session, inicio, fin))
-        # cuentas en participación: lo que el socio gestor transfirió en el periodo (no lleva IVA)
-        from .models import PagoParticipacion
-        total += sum((p.valor for p in session.query(PagoParticipacion)
-                      .filter(PagoParticipacion.fecha.between(inicio, fin))), CERO)
+        # Cuentas en participación (no llevan IVA): lo que el socio gestor transfirió en el periodo. Las certificaciones
+        # reconocidas al importar un 2593 (declarada_2593) cuentan en su fecha, el bimestre en que se declararon, y su
+        # pago posterior no se vuelve a sumar: así el bimestre y el F260 coinciden con lo declarado en los 2593.
+        from .models import CertificacionParticipacion, PagoParticipacion
+        total += sum((c.valor for c in session.query(CertificacionParticipacion)
+                      .filter(CertificacionParticipacion.fecha.between(inicio, fin),
+                              CertificacionParticipacion.declarada_2593.is_(True))), CERO)
+        total += sum((p.valor for p in session.query(PagoParticipacion).join(CertificacionParticipacion)
+                      .filter(PagoParticipacion.fecha.between(inicio, fin),
+                              CertificacionParticipacion.declarada_2593.isnot(True))), CERO)
         # otros ingresos (financieros, recuperaciones) según contabilidad
         total += _saldo_clase(session, inicio, fin, prefijo="42")
         return contab.redondear(total)
@@ -383,7 +399,51 @@ def _iva_liquidado(session, anio):
             or session.query(Gasto.id).filter(Gasto.fecha.between(inicio, fin)).first() is not None)
 
 
+def _anio_cerrado(session, anio):
+    return session.query(Asiento.id).filter_by(origen=f"cierre:{anio}").first() is not None
+
+
+def _guardar_f260(session, dec):
+    """Guarda las cifras del F260 con que se causó el año: si después se cierra, son las que se conservan."""
+    datos = {k: (str(v) if isinstance(v, Decimal) else v) for k, v in asdict(dec).items()}
+    contab.set_config(session, f"simple_f260_{dec.anio}", json.dumps(datos))
+
+
+def f260_causado(session, anio) -> DeclaracionSimple | None:
+    """El F260 de un año cerrado con su impuesto causado, con las cifras guardadas al causarlo.
+
+    Un año cerrado no cambia: si una versión posterior del programa calcula distinto los ingresos (p. ej. el reparto
+    de los abonos en base caja), recalcularlo cambiaría de forma retroactiva lo declarado y el saldo a favor que pasa
+    al año siguiente. None si el año está abierto, no se causó o se causó con una versión que no guardaba las cifras."""
+    if not (_anio_cerrado(session, anio) and _simple_liquidado(session, anio)):
+        return None
+    try:
+        datos = json.loads(contab.config(session, f"simple_f260_{anio}") or "null")
+        if not isinstance(datos, dict):
+            return None
+        return DeclaracionSimple(**{k: (Decimal(v) if isinstance(v, str) else v) for k, v in datos.items()})
+    except (ValueError, TypeError, ArithmeticError):
+        return None
+
+
+def impuesto_causado(session, anio) -> Decimal | None:
+    """Impuesto SIMPLE neto que quedó en la contabilidad del año: el gasto (540505) de los 2593 pagados en el año más
+    el ajuste de la causación anual (asiento simple:<año>), que es lo que causar_simple_anual lleva al gasto. None si
+    el año no se ha causado."""
+    if not _simple_liquidado(session, anio):
+        return None
+    valor = (session.query(func.coalesce(func.sum(Movimiento.debito - Movimiento.credito), 0)).join(Asiento)
+             .filter(Movimiento.cuenta == contab.CTA_GASTO_SIMPLE,
+                     Asiento.fecha.between(date(anio, 1, 1), date(anio, 12, 31)),
+                     (Asiento.origen == f"simple:{anio}") | Asiento.origen.like("impuesto:%"))
+             .scalar())
+    return contab.redondear(Decimal(valor or 0))
+
+
 def declaracion_simple(session, anio) -> DeclaracionSimple:
+    causado = f260_causado(session, anio)
+    if causado is not None:
+        return causado
     inicio, fin = date(anio, 1, 1), date(anio, 12, 31)
     ingresos = ingresos_brutos(session, inicio, fin)
     t = tarifa(ingresos, anio, cfg.SIMPLE_TARIFA_ANUAL, session)
@@ -397,8 +457,15 @@ def declaracion_simple(session, anio) -> DeclaracionSimple:
     recibos = session.query(PagoImpuesto).filter_by(formulario="2593", anio=anio).all()
     anticipos = sum((p.valor_simple for p in recibos), CERO)
     pension = sum((p.aportes_pension or CERO for p in recibos), CERO)
-    anterior = (max(-declaracion_simple(session, anio - 1).saldo, CERO)
-                if _simple_liquidado(session, anio - 1) else CERO)
+    anterior = CERO
+    if _simple_liquidado(session, anio - 1):
+        previa = declaracion_simple(session, anio - 1)
+        neto = previa.impuesto_neto
+        if _anio_cerrado(session, anio - 1) and f260_causado(session, anio - 1) is None:
+            # Año cerrado con una versión que no guardaba el F260: el saldo a favor que quedó en la 135595 sale del
+            # impuesto causado en la contabilidad, no de recalcularlo con el criterio actual.
+            neto = impuesto_causado(session, anio - 1)
+        anterior = max(previa.anticipos + previa.saldo_favor_anterior - neto, CERO)
     return DeclaracionSimple(anio, ingresos, contab.redondear(ingresos / uvt(anio, session)), t, impuesto,
                              contab.redondear(electronicos), descuento, anticipos,
                              ingresos >= uvt(anio, session) * cfg.SIMPLE_LIMITE_UVT, pension, anterior)
@@ -438,6 +505,7 @@ def causar_simple_anual(session, anio):
     contab.guardar_asiento(
         session, origen=f"simple:{anio}", tipo="AJ", fecha=date(anio, 12, 31),
         descripcion=f"Impuesto unificado SIMPLE año gravable {anio}", tercero_id=None, forzar=True, lineas=lineas)
+    _guardar_f260(session, dec)
     # Los 2593 del año pagados después del 31 de diciembre (bimestre 6) se reparten de nuevo entre el pasivo que
     # acaba de quedar y el saldo a favor (135595); antes de esta causación habían quedado como anticipo.
     contab.recontabilizar_2593_despues_del_anio(session, anio)
