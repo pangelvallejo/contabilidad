@@ -7,8 +7,9 @@
       {{ 'causación (fecha de factura)' if base == 'causacion' else 'caja (fecha de recaudo)' }}; se cambia en Configuración.
       {% if base == 'caja' %}Los anticipos de clientes cuentan cuando se cruzan con la factura, no cuando se reciben
       (criterio del art. 27 E.T. para lo recibido por anticipado; confírmelo con su contador), y las certificaciones
-      de cuentas en participación reconocidas desde un 2593 cuentan en el bimestre declarado, no cuando paga el
-      gestor.{% endif %}</p></div>
+      de cuentas en participación reconocidas desde un 2593, o que el 2593 registrado del bimestre ya incluyó sin
+      estar pagadas, cuentan en el bimestre declarado, no cuando paga el gestor (las que importó una versión anterior
+      en años ya cerrados siguen contando con el pago).{% endif %}</p></div>
   <div class="acciones"><a class="btn primario" href="/impuestos/recibos">Adjuntar formularios 2593 (PDF)</a><a class="btn" href="/impuestos/f260?anio={{ anio }}">Declaración anual SIMPLE</a></div>
 </div>
 <form class="filtros"><div><label>Año</label><input type="number" name="anio" value="{{ anio }}" style="width:90px"></div><button>Ver</button></form>

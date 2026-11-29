@@ -154,7 +154,12 @@ def f260():
         return redirect(url_for("impuestos.f260", anio=anio))
     dec = impuestos.declaracion_simple(s, anio)
     pagos = s.query(PagoImpuesto).filter_by(formulario="260", anio=anio).all()
+    # Año cerrado: se muestran las cifras guardadas al causar. Si no las hay (causado con una versión anterior) o el
+    # año sigue abierto, se avisa cuando el recálculo no coincide con el impuesto que quedó en la contabilidad.
+    congelado = impuestos.f260_causado(s, anio) is not None
+    causado = None if congelado else impuestos.impuesto_causado(s, anio)
     return render_template("impuestos/f260.html", dec=dec, anio=anio, tabla=SIMPLE_TARIFA_ANUAL,
+                           congelado=congelado, causado=causado, cerrado=impuestos._anio_cerrado(s, anio),
                            uvt=impuestos.uvt(anio, s), pagos=pagos, bancos=s.query(Banco).filter_by(activo=True).all())
 
 
@@ -249,6 +254,36 @@ def _ingreso_registrado(s, anio, bimestre):
     return total
 
 
+def _certificaciones_sin_pagar(s, anio, bimestre):
+    """Certificaciones de cuentas en participación del bimestre que _ingreso_registrado cuenta como ya registradas en
+    base caja: no reconocidas desde un 2593, con saldo por cobrar y sin pagos del gestor fuera del bimestre."""
+    from ..models import CertificacionParticipacion
+    inicio, fin = impuestos.rango_bimestre(anio, bimestre)
+    certs = (s.query(CertificacionParticipacion)
+             .filter(CertificacionParticipacion.fecha.between(inicio, fin),
+                     CertificacionParticipacion.declarada_2593.isnot(True))
+             .order_by(CertificacionParticipacion.fecha, CertificacionParticipacion.id).all())
+    return [(c, c.saldo) for c in certs if c.saldo > 0 and all(inicio <= p.fecha <= fin for p in c.pagos)]
+
+
+def _marcar_certificaciones_declaradas(s, r):
+    """En base caja, al registrar un 2593 las certificaciones del bimestre aún sin pagar que cubre lo declarado quedan
+    como declaradas en el bimestre (declarada_2593): al leer el formulario no se propuso reconocerlas porque ya
+    estaban registradas, y sin la marca solo contarían cuando pague el gestor, en otro bimestre o en otro año.
+    Lo declarado se aproxima a miles: se admite esa diferencia. Si el 2593 declaró solo lo recaudado, no se marcan."""
+    if contab.config(s, "simple_base", "causacion") != "caja":
+        return 0
+    inicio, fin = impuestos.rango_bimestre(r.anio, r.bimestre)
+    margen = r.ingresos - impuestos.ingresos_brutos(s, inicio, fin, base="caja") + impuestos.MIL / 2
+    marcadas = 0
+    for c, pendiente in _certificaciones_sin_pagar(s, r.anio, r.bimestre):
+        if pendiente <= margen:
+            c.declarada_2593 = True
+            margen -= pendiente
+            marcadas += 1
+    return marcadas
+
+
 def _propuesta(s, r, archivo):
     """Lo que se registraría con un 2593: pago, gasto por impuesto e ingreso por reconocer."""
     from ..models import CertificacionParticipacion
@@ -274,6 +309,10 @@ def _propuesta(s, r, archivo):
         estado = "nuevo"
     por_reconocer = max(r.ingresos - registrado, contab.CERO) if not cert else contab.CERO
     caja = contab.config(s, "simple_base", "causacion") == "caja"
+    if caja and estado != "registrado" and _certificaciones_sin_pagar(s, r.anio, r.bimestre):
+        avisos.append("Lo ya registrado incluye certificaciones de cuentas en participación del bimestre que el socio "
+                      "gestor aún no ha pagado. Si este 2593 las declaró, al registrarlo quedan como ingreso de este "
+                      "bimestre y su pago posterior no se vuelve a sumar a los ingresos del SIMPLE.")
     if caja and por_reconocer > 0:
         avisos.append("En base caja la diferencia también puede ser un recaudo de cartera aún no registrado: "
                       "verifíquelo antes de reconocerla como ingreso de cuentas en participación. Si la reconoce, "
@@ -382,6 +421,7 @@ def recibos():
                 s.refresh(p)
                 if p.total > 0:
                     contab.contabilizar_pago_impuesto(s, p)
+                _marcar_certificaciones_declaradas(s, r)
                 bloqueo = _marcar_bimestre_pagado(s, p) or bloqueo
                 hechos += 1
             actual = contab.periodo_bloqueado_hasta(s)

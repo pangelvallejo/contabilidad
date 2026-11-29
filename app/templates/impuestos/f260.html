@@ -6,6 +6,9 @@
     <p class="sub">Borrador por conceptos para trasladar al formulario. Verifique contra el formulario vigente antes de presentar.</p></div>
 </div>
 <form class="filtros"><div><label>Año</label><input type="number" name="anio" value="{{ anio }}" style="width:90px"></div><button>Ver</button></form>
+{% if congelado %}<div class="mensaje info">El año está cerrado: se muestran las cifras con que se causó el impuesto SIMPLE {{ anio }} (asiento del 31 de diciembre). Para recalcularlas, reabra el año y vuelva a causarlo.</div>
+{% elif causado is not none and causado != dec.impuesto_neto %}<div class="mensaje advertencia">El impuesto neto recalculado ({{ dec.impuesto_neto|pesos }}) difiere del causado en la contabilidad ({{ causado|pesos }}).
+  {% if cerrado %}El año está cerrado: el saldo a favor que pasa al año siguiente se calcula con lo causado. Revise con el contador si la declaración presentada debe corregirse.{% else %}Vuelva a causar el impuesto para actualizar el asiento.{% endif %}</div>{% endif %}
 {% if dec.supera_limite %}<div class="mensaje critico">Los ingresos alcanzan {{ SIMPLE_LIMITE_UVT|numero }} UVT ({{ (SIMPLE_LIMITE_UVT * uvt)|pesos }}): el art. 905 E.T. exige ingresos inferiores a ese tope para pertenecer al SIMPLE. Confírmelo con el contador.</div>{% endif %}
 <div class="rejilla k2">
   <div class="tarjeta">
