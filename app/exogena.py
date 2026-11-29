@@ -6,12 +6,13 @@ reportar, la versión vigente de cada formato y las cuantías menores de la reso
 from collections import defaultdict
 from datetime import date
 
+from sqlalchemy import func
 from sqlalchemy.orm import joinedload, selectinload
 
-
-from . import cartera
-from .models import (CERO, CertificacionParticipacion, ContratoParticipacion, DocumentoVenta, Gasto, OtroIngreso,
-                     Tercero)
+from . import cartera, contab
+from .models import (CERO, Asiento, CertificacionParticipacion, ContratoParticipacion, DocumentoVenta, Gasto, Movimiento,
+                     OtroIngreso, Tercero)
+from .reportes import saldo_cuenta
 
 COL_TERCERO = ["Tipo de documento", "Número identificación", "DV", "Primer apellido", "Segundo apellido",
                "Primer nombre", "Otros nombres", "Razón social", "Dirección", "Código dpto.", "Código mcp.",
@@ -123,7 +124,24 @@ def generar(session, anio):
                                              Gasto.referencia_id.is_(None), Gasto.proveedor_id.isnot(None)).all())
     for nc in nc_sueltas:
         f1009[nc.proveedor_id] -= nc.total
-    f1009 = {t: v for t, v in f1009.items() if v > 0}  # un saldo a favor con el proveedor no es cuenta por pagar
+    # (concepto, tercero) -> saldo al 31-12. Un saldo a favor con el proveedor no es cuenta por pagar.
+    f1009 = {("2201", t): v for t, v in f1009.items() if v > 0}
+    # Anticipos recibidos de clientes (2805) al 31-12, por cliente: demás pasivos (2206; confirmar con el contador)
+    anticipos = (session.query(Movimiento.tercero_id, func.sum(Movimiento.credito - Movimiento.debito)).join(Asiento)
+                 .filter(Movimiento.cuenta.like("2805%"), Asiento.fecha <= fin).group_by(Movimiento.tercero_id))
+    anticipos_sin_tercero = CERO
+    for t, v in anticipos:
+        v = contab.redondear(v or 0)
+        if v > 0 and t is None:
+            anticipos_sin_tercero += v
+        elif v > 0:
+            f1009[("2206", t)] = f1009.get(("2206", t), CERO) + v
+    # Reembolsos y préstamos del socio (235505) al 31-12, a nombre del socio: pasivos con socios (2202). Las líneas de
+    # versiones anteriores quedaron con el proveedor como tercero, así que se toma el saldo de la cuenta completa.
+    saldo_socio = -saldo_cuenta(session, contab.CTA_SOCIOS, fin)
+    socio = contab.socio_id(session)
+    if saldo_socio > 0 and socio is not None:
+        f1009[("2202", socio)] = f1009.get(("2202", socio), CERO) + saldo_socio
 
     terceros = {t.id: t for t in session.query(Tercero)}
     hojas = {
@@ -152,9 +170,10 @@ def generar(session, anio):
         "1008 Cuentas por cobrar": (["Concepto"] + COL_TERCERO + ["Saldo cuentas por cobrar al 31-12"],
                                     [[c] + _datos_tercero(terceros[t]) + [v] for (c, t), v in f1008.items() if v]),
         "1009 Cuentas por pagar": (["Concepto"] + COL_TERCERO + ["Saldo cuentas por pagar al 31-12"],
-                                   [["2201"] + _datos_tercero(terceros[t]) + [v] for t, v in f1009.items() if v]),
+                                   [[c] + _datos_tercero(terceros[t]) + [v] for (c, t), v in f1009.items() if v]),
     }
-    usados = ({t for (_, t) in f1001} | set(f1005) | set(f1006) | set(f1007) | {t for (_, t) in f1008} | set(f1009)
+    usados = ({t for (_, t) in f1001} | set(f1005) | set(f1006) | set(f1007) | {t for (_, t) in f1008}
+              | {t for (_, t) in f1009}
               | {t for (_, t) in f1007_otros})
     incompletos = [(terceros[t], faltantes(terceros[t])) for t in usados if faltantes(terceros[t])]
     sin_proveedor = session.query(Gasto).filter(Gasto.fecha.between(inicio, fin), Gasto.proveedor_id.is_(None),
@@ -169,6 +188,15 @@ def generar(session, anio):
         total = sum((nc.total for nc in nc_sueltas), CERO)
         incompletos.append(_aviso(f"{len(nc_sueltas)} nota(s) crédito de proveedor por {pesos(total)} sin factura "
                                   "asociada (indíquela en cada nota para que el 1009 quede exacto)", f"/gastos?anio={anio}"))
+    if saldo_socio > 0 and socio is None:
+        from .formato import pesos
+        incompletos.append(_aviso(f"Saldo de {pesos(saldo_socio)} en la 235505 (gastos pagados por el socio y sus "
+                                  "préstamos) sin socio configurado: indíquelo en Configuración para incluirlo en el "
+                                  "1009", "/configuracion/#empresa"))
+    if anticipos_sin_tercero:
+        from .formato import pesos
+        incompletos.append(_aviso(f"Anticipos de clientes (2805) por {pesos(anticipos_sin_tercero)} sin tercero en la "
+                                  "contabilidad: no se incluyeron en el 1009", "/contabilidad"))
     if sin_tercero:
         from .formato import pesos
         total = sum((oi.valor for oi in sin_tercero), CERO)

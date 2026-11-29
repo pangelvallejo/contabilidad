@@ -122,7 +122,7 @@ def nueva():
             if doc.tipo == "NC":
                 # La NC reversa la parte proporcional de la reteIVA de la factura (que ya no se descuenta del
                 # saldo), así que puede anularla completa; lo que no puede es dejarla con saldo negativo.
-                cartera.repartir_reversion_reteiva(s, ref)
+                cartera.repartir_reversion_reteiva(s, ref, desde=(doc.fecha, doc.id))
                 saldo = cartera.saldo_documento(s, ref)
                 if saldo < 0:
                     raise ValueError(f"La nota crédito ({pesos(doc.total)}) supera el saldo pendiente de la factura "
@@ -155,10 +155,14 @@ def detalle(id):
                 return redirect(url_for("ventas.detalle", id=id))
             try:
                 ref = doc.referencia if doc.tipo == "NC" else None
+                desde = (doc.fecha, doc.id)
+                retirada = [doc.fecha_reversion] if ref and doc.reteiva_reversada and not doc.anulada else []
                 contab.borrar_asientos(s, f"venta:{doc.id}")
                 s.delete(doc)
                 if ref is not None:
-                    cartera.repartir_reversion_reteiva(s, ref)  # las demás NC pueden reversar otra parte
+                    # Las NC posteriores pueden reversar otra parte; las anteriores pendientes no impiden borrar.
+                    # El 2593 ya pagado del bimestre de esta NC deja de reclasificar su reversión.
+                    cartera.repartir_reversion_reteiva(s, ref, desde=desde, fechas_retiradas=retirada)
                 s.commit()
                 flash("Documento eliminado.", "ok")
                 return redirect(url_for("ventas.lista"))
@@ -195,6 +199,9 @@ def _asunto_valido(s, cliente_id):
 
 def _actualizar_venta(s, doc, notas_asociadas):
     antes = (doc.reteiva_aplica, doc.reteiva_valor, doc.reteiva_fecha, doc.anulada)
+    # Bimestre de la reversión de una NC antes del cambio: si se anula (o se quita la anulación) su 2593 ya pagado
+    # debe recontabilizarse aunque la NC no esté entre las que cambian
+    fecha_reversion = doc.fecha_reversion if doc.tipo == "NC" and doc.reteiva_reversada else None
     doc.vencimiento = fecha_arg("vencimiento", doc.vencimiento)
     if "asunto_id" in request.form:
         doc.asunto_id = _asunto_valido(s, doc.cliente_id)
@@ -221,7 +228,12 @@ def _actualizar_venta(s, doc, notas_asociadas):
     # solo si cambió alguno de esos datos (guardar el certificado no toca las NC ni su periodo).
     factura = doc.referencia if doc.tipo == "NC" else (doc if notas_asociadas else None)
     if factura is not None:
-        if (doc.reteiva_aplica, doc.reteiva_valor, doc.reteiva_fecha, doc.anulada) != antes:
+        if doc.tipo == "NC" and doc.anulada != antes[3]:
+            # Como al registrar o eliminar una NC: las anteriores que quedaron pendientes en un periodo bloqueado o
+            # en un año cerrado no impiden anularla (ni quitarle la anulación)
+            cartera.repartir_reversion_reteiva(s, factura, desde=(doc.fecha, doc.id),
+                                               fechas_retiradas=[fecha_reversion])
+        elif (doc.reteiva_aplica, doc.reteiva_valor, doc.reteiva_fecha, doc.anulada) != antes:
             cartera.repartir_reversion_reteiva(s, factura)
         elif cartera.reversion_pendiente(s, factura):
             # NC de una versión anterior sin la reversión: se completa si su periodo ya no está bloqueado

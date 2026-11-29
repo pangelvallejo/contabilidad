@@ -17,6 +17,10 @@
     <div><label>Código municipio DANE</label><input name="empresa_cod_municipio" value="{{ v.empresa_cod_municipio }}"></div>
     <div><label>Email</label><input name="empresa_email" value="{{ v.empresa_email }}"></div>
     <div><label>Teléfono</label><input name="empresa_telefono" value="{{ v.empresa_telefono }}"></div>
+    <div class="campo ancho"><label>Socio que paga gastos de su bolsillo</label>
+      <select name="socio_tercero_id"><option value="">— Sin indicar —</option>
+        {% for t in terceros %}<option value="{{ t.id }}" {{ 'selected' if v.socio_tercero_id == t.id|string }}>{{ t.nombre }} ({{ t.nit }})</option>{% endfor %}</select>
+      <p class="nota">Los gastos «Pagado por el socio (reembolsable)» y sus préstamos (235505) quedan a su nombre en la contabilidad y en el formato 1009. Créelo antes en Terceros.</p></div>
   </div>
   <h2>Parámetros del SIMPLE</h2>
   <div class="campos">

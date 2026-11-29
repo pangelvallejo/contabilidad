@@ -22,6 +22,7 @@ def _reparaciones_al_actualizar(session):
     """Correcciones de datos que una versión nueva aplica una sola vez sobre bases de versiones anteriores."""
     from . import contab
     _reparar_reversion_reteiva(session)
+    _marcar_nc_proveedor_mal_a_credito(session)
     if contab.config(session, "reparacion_reteiva") == "si":
         return
     try:
@@ -55,6 +56,24 @@ def _reparar_reversion_reteiva(session):
     except Exception as e:  # noqa: BLE001 — nunca impide arrancar
         session.rollback()
         print(f"[actualización] no se pudo revisar la reteIVA de las notas crédito: {e}")
+
+
+def _marcar_nc_proveedor_mal_a_credito(session):
+    """Bases de la 1.6.0: importaban toda NC de proveedor a crédito, aun sobre facturas de contado. Se marcan para
+    revisar (sin tocar asientos ni periodos), donde se indica el banco del reintegro; el inicio las avisa. Una NC
+    ya corregida no vuelve a marcarse."""
+    from . import informes
+    try:
+        marcadas = [nc for nc in informes.notas_credito_proveedor_mal_a_credito(session) if nc.revisado]
+        for nc in marcadas:
+            nc.revisado = False
+        session.commit()
+        if marcadas:
+            print(f"[actualización] {len(marcadas)} nota(s) crédito de proveedor por pagar sobre facturas de "
+                  "contado o ya pagadas quedaron en Gastos → Revisar: indique el banco del reintegro")
+    except Exception as e:  # noqa: BLE001 — nunca impide arrancar
+        session.rollback()
+        print(f"[actualización] no se pudieron revisar las notas crédito de proveedor: {e}")
 
 
 def create_app(datos_dir=None, respaldo_automatico=False):
