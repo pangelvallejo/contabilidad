@@ -84,6 +84,26 @@ def test_7_eliminar_la_nc_nueva_deja_la_antigua_como_estaba(cliente_web, s):
     cuadra(s)
 
 
+def test_7_anular_la_nc_nueva_deja_la_antigua_como_estaba(cliente_web, s):
+    c, fv = _base_migrada_con_nc_en_anio_cerrado(cliente_web, s)
+    _venta(cliente_web, c, "NC-5", "2026-04-01", 1_000_000, 190_000, tipo="NC", referencia_id=fv.id)
+    nc5 = _doc(s, "NC-5")
+    assert nc5.reteiva_reversada == D("85500")
+    html = _guardar(cliente_web, nc5, anulada="on")
+    assert "Cambios guardados" in html and "No se pudo guardar" not in html
+    s.expire_all()
+    nc4, nc5 = _doc(s, "NC-4"), _doc(s, "NC-5")
+    assert nc5.anulada is True
+    assert s.query(Asiento).filter_by(origen=f"venta:{nc5.id}").count() == 0
+    # La NC antigua del año cerrado sigue como estaba (pendiente) y el inicio lo vuelve a avisar
+    assert nc4.reteiva_reversada == 0 and nc4.reteiva_reversada_fecha is None
+    fv = _doc(s, "FV-4")
+    assert cartera.reteiva_neta(s, fv) == D("285000")
+    assert impuestos.resumen_iva_bimestre(s, 2026, 2).reteiva == 0
+    assert ALERTA_NC in cliente_web.get("/").get_data(as_text=True)
+    cuadra(s)
+
+
 def test_7_nc_importada_en_periodo_abierto_sobre_factura_con_nc_antigua_pendiente(cliente_web, s):
     s.add(Tercero(nit=CLIENTE[0], dv=CLIENTE[1], nombre=CLIENTE[2], es_cliente=True, aplica_reteiva=True))
     s.commit()
@@ -149,6 +169,49 @@ def test_9_reparacion_al_arrancar_recontabiliza_el_2593_del_bimestre(cliente_web
     contab.set_config(s, "reparacion_reversion_reteiva", "")
     s.commit()
     _reparaciones_al_actualizar(s)
+    s.expire_all()
+    assert _doc(s, "NC-1").reteiva_reversada == D("14250")
+    assert _lineas(s, f"impuesto:{p.id}", contab.CTA_RETEIVA) == [(0, D("14250"))]
+    assert saldo_cuenta(s, contab.CTA_RETEIVA) == 0
+    cuadra(s)
+
+
+def _nc_con_2593_pagado(cliente_web, s):
+    """FV-1 de marzo de 2026 con NC-1 que reversa 14.250 y el 2593 del bimestre 2 ya pagado con esa reversión."""
+    c = _cliente(s, rete=True)
+    _venta(cliente_web, c, "FV-1", "2026-03-10", 1_000_000, 190_000)
+    _venta(cliente_web, c, "NC-1", "2026-03-20", 500_000, 95_000, tipo="NC", referencia_id=_doc(s, "FV-1").id)
+    nc = _doc(s, "NC-1")
+    assert nc.reteiva_reversada == D("14250")
+    p = _pago_2593(s, 2026, 2, date(2026, 5, 15))
+    assert _lineas(s, f"impuesto:{p.id}", contab.CTA_RETEIVA) == [(0, D("14250"))]
+    assert impuestos.resumen_iva_bimestre(s, 2026, 2).reteiva == D("14250")
+    assert saldo_cuenta(s, contab.CTA_RETEIVA) == 0
+    return nc, p
+
+
+def _verificar_2593_sin_la_nc(s, p):
+    s.expire_all()
+    # Sin la NC, el 2593 del bimestre reclasifica toda la reteIVA de la factura
+    assert impuestos.resumen_iva_bimestre(s, 2026, 2).reteiva == D("28500")
+    assert _lineas(s, f"impuesto:{p.id}", contab.CTA_RETEIVA) == [(0, D("28500"))]
+    assert saldo_cuenta(s, contab.CTA_RETEIVA) == 0
+    cuadra(s)
+
+
+def test_9_eliminar_una_nc_con_reversion_recontabiliza_el_2593_del_bimestre(cliente_web, s):
+    nc, p = _nc_con_2593_pagado(cliente_web, s)
+    r = cliente_web.post(f"/ventas/{nc.id}", data={"accion": "eliminar"}, follow_redirects=True)
+    assert "Documento eliminado" in r.get_data(as_text=True)
+    _verificar_2593_sin_la_nc(s, p)
+
+
+def test_9_anular_una_nc_con_reversion_recontabiliza_el_2593_del_bimestre(cliente_web, s):
+    nc, p = _nc_con_2593_pagado(cliente_web, s)
+    assert "Cambios guardados" in _guardar(cliente_web, nc, anulada="on")
+    _verificar_2593_sin_la_nc(s, p)
+    # Al quitar la anulación la NC vuelve a reversar y el 2593 la recoge otra vez
+    assert "Cambios guardados" in _guardar(cliente_web, _doc(s, "NC-1"))
     s.expire_all()
     assert _doc(s, "NC-1").reteiva_reversada == D("14250")
     assert _lineas(s, f"impuesto:{p.id}", contab.CTA_RETEIVA) == [(0, D("14250"))]

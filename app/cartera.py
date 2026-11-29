@@ -115,7 +115,7 @@ def _fijar_reversion(session, nc, valor, fecha, fecha_antes, cambia):
         _recontabilizar_2593(session, [fecha_antes, fecha])
 
 
-def repartir_reversion_reteiva(session, factura, desde=None):
+def repartir_reversion_reteiva(session, factura, desde=None, fechas_retiradas=()):
     """Fija en cada NC vigente de la factura la reversión de reteIVA que le corresponde (ver
     reversion_reteiva_calculada), recontabiliza las NC cuyo valor o fecha cambió y el 2593 ya pagado de los
     bimestres afectados.
@@ -124,7 +124,11 @@ def repartir_reversion_reteiva(session, factura, desde=None):
     periodo lo permite: una NC de una versión anterior que quedó sin reversión en un periodo bloqueado o en un año
     cerrado sigue pendiente sin impedir la nueva, y la reversión que le faltaba la asume la primera NC posterior que
     sí se contabiliza (así la reteIVA neta de la factura queda completa, en un periodo abierto). Sin `desde`, todas
-    las NC deben poder contabilizarse."""
+    las NC deben poder contabilizarse.
+
+    `fechas_retiradas` = fechas de reversión de una NC que sale del cálculo (eliminada o anulada) o vuelve a él
+    (se quita la anulación): su bimestre no aparece entre las NC que cambian, así que su 2593 ya pagado se
+    recontabiliza aparte."""
     session.flush()
     calculo = reversion_reteiva_calculada(session, factura)
     fecha_rete = factura.reteiva_fecha or factura.fecha
@@ -146,6 +150,9 @@ def repartir_reversion_reteiva(session, factura, desde=None):
         else:
             _fijar_reversion(session, nc, nuevo, nueva_fecha, fecha_antes, cambia)
         registrado += nc.reteiva_reversada or CERO
+    if any(f is not None for f in fechas_retiradas):
+        session.flush()
+        _recontabilizar_2593(session, fechas_retiradas)
     return [nc for nc, _, _ in calculo]
 
 
