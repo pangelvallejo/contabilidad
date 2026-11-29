@@ -63,7 +63,8 @@ class ResumenIVA:
     retenciones: list = field(default_factory=list)
     ingresos_gravados: Decimal = CERO      # base de los documentos con IVA (tarifa general), neta de notas crédito
     devoluciones_gravadas: Decimal = CERO  # base de las notas crédito con IVA (devoluciones en ventas gravadas)
-    ingresos_no_gravados: Decimal = CERO   # ingresos sin IVA: exentos, excluidos o no gravados
+    ingresos_no_gravados: Decimal = CERO   # ingresos sin IVA: exentos, excluidos o no gravados, netos de notas crédito
+    devoluciones_no_gravadas: Decimal = CERO  # base de las notas crédito sin IVA (devoluciones en ventas no gravadas)
     iva_generado: Decimal = CERO
     iva_devoluciones: Decimal = CERO
     compras_base: Decimal = CERO           # base de las compras y servicios con IVA
@@ -83,6 +84,11 @@ class ResumenIVA:
     def ingresos_gravados_brutos(self):
         """Base gravada de las facturas, antes de notas crédito: la que corresponde al IVA generado (19 %)."""
         return self.ingresos_gravados + self.devoluciones_gravadas
+
+    @property
+    def ingresos_no_gravados_brutos(self):
+        """Ingresos sin IVA de las facturas, antes de notas crédito: el formulario los pide en bruto."""
+        return self.ingresos_no_gravados + self.devoluciones_no_gravadas
 
     @property
     def iva_generado_neto(self):
@@ -119,6 +125,7 @@ def resumen_iva(session, inicio: date, fin: date) -> ResumenIVA:
         if v.tipo == "NC":
             r.iva_devoluciones += v.iva
             r.devoluciones_gravadas += gravado
+            r.devoluciones_no_gravadas += v.ingreso - gravado
         else:
             r.iva_generado += v.iva
         r.ingresos_gravados += v.signo * gravado

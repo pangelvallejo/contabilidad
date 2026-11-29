@@ -241,20 +241,27 @@ def comparativo_balance(session, corte, modo="anio"):
     a, b = reportes.balance_general(session, corte), reportes.balance_general(session, corte2)
 
     def filas_de(bg):
-        filas = [("ACTIVO", bg["activo"], "grupo")]
-        filas += [(f"   {c.codigo} {c.nombre}", v, "") for c, v in bg["det_activo"]]
-        filas.append(("PASIVO", bg["pasivo"], "grupo"))
-        filas += [(f"   {c.codigo} {c.nombre}", v, "") for c, v in bg["det_pasivo"]]
-        filas.append(("PATRIMONIO", bg["total_patrimonio"], "grupo"))
-        filas += [(f"   {c.codigo} {c.nombre}", v, "") for c, v in bg["det_patrimonio"]]
-        filas.append(("   Resultados de ejercicios anteriores", bg["anteriores"], ""))
-        filas.append(("   Resultado del ejercicio", bg["resultado"], ""))
-        filas.append(("Total pasivo y patrimonio", bg["pasivo"] + bg["total_patrimonio"], "total"))
-        return filas
-    fa, fb = filas_de(a), filas_de(b)
+        """Filas del balance agrupadas por sección, para que las cuentas que solo trae una fecha queden en su sección."""
+        return [
+            [("ACTIVO", bg["activo"], "grupo")]
+            + [(f"   {c.codigo} {c.nombre}", v, "") for c, v in bg["det_activo"]],
+            [("PASIVO", bg["pasivo"], "grupo")]
+            + [(f"   {c.codigo} {c.nombre}", v, "") for c, v in bg["det_pasivo"]],
+            [("PATRIMONIO", bg["total_patrimonio"], "grupo")]
+            + [(f"   {c.codigo} {c.nombre}", v, "") for c, v in bg["det_patrimonio"]],
+            [("   Resultados de ejercicios anteriores", bg["anteriores"], ""),
+             ("   Resultado del ejercicio", bg["resultado"], ""),
+             ("Total pasivo y patrimonio", bg["pasivo"] + bg["total_patrimonio"], "total")],
+        ]
+    sa, sb = filas_de(a), filas_de(b)
+    fa, fb = [f for sec in sa for f in sec], [f for sec in sb for f in sec]
     da, db = {k: v for k, v, _ in fa}, {k: v for k, v, _ in fb}
     estilos = {k: e for k, _, e in fa + fb}
-    orden = [k for k, _, _ in fa] + [k for k, _, _ in fb if k not in da]
+    # Las filas que solo trae el periodo anterior (p. ej. la 2408 por pagar cuando hoy es saldo a favor) van al
+    # final de su sección, no después del total.
+    orden = []
+    for seca, secb in zip(sa, sb):
+        orden += [k for k, _, _ in seca] + [k for k, _, _ in secb if k not in da]
     filas = []
     for k in orden:
         va, vb = da.get(k, CERO), db.get(k, CERO)

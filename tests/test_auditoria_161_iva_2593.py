@@ -149,3 +149,51 @@ def test_f300_muestra_base_bruta_junto_al_iva_generado(cliente_web, s):
     t = _texto(cliente_web.get("/impuestos/iva/2026/1"))
     assert re.search(r"Ingresos gravados \(base\) \$\s?10\.000\.000", t)
     assert re.search(r"Devoluciones en ventas gravadas[^$]*\$\s?4\.000\.000", t)
+
+
+# ------------------------------------------------------------------ revisión: no gravados en bruto en el F300
+
+def test_f300_muestra_no_gravados_en_bruto_y_sus_devoluciones(cliente_web, s):
+    c = _cliente(s)
+    fv1 = _venta(s, c, "FV-1", D("10000000"), date(2026, 1, 15))
+    _venta(s, c, "NC-1", D("4000000"), date(2026, 2, 10), tipo="NC", referencia=fv1)
+    fv2 = _venta(s, c, "FV-2", D("5000000"), date(2026, 1, 20), iva=False)
+    _venta(s, c, "NC-2", D("1000000"), date(2026, 2, 12), iva=False, tipo="NC", referencia=fv2)
+    s.commit()
+    r = impuestos.resumen_iva(s, date(2026, 1, 1), date(2026, 12, 31))
+    assert r.ingresos_no_gravados == D("4000000")  # neto, como antes
+    assert r.devoluciones_no_gravadas == D("1000000")
+    assert r.ingresos_no_gravados_brutos == D("5000000")
+    assert r.ingresos == D("10000000")  # el total neto no cambia
+    for url, etiqueta in (("/impuestos/f300?anio=2026", r"Ingresos exentos, excluidos o no gravados \(sin IVA\)"),
+                          ("/impuestos/iva/2026/1", r"Ingresos sin IVA \(exentos, excluidos o no gravados\)")):
+        t = _texto(cliente_web.get(url))
+        assert re.search(etiqueta + r" \$\s?5\.000\.000", t)
+        assert re.search(r"Devoluciones en ventas gravadas[^$]*\$\s?4\.000\.000", t)
+        assert re.search(r"Devoluciones en ventas no gravadas[^$]*\$\s?1\.000\.000", t)
+
+
+# ------------------------------------------------------------------ revisión: filas del periodo anterior en su sección
+
+def test_comparativo_balance_ubica_la_2408_del_anio_anterior_en_el_pasivo(cliente_web, s):
+    r = cliente_web.post("/contabilidad/asiento/nuevo", data={
+        "fecha": "2025-01-02", "descripcion": "Aporte de capital", "cuenta": [_banco(s).cuenta, "310505"],
+        "tercero": ["", ""], "detalle": ["", ""], "debito": ["20.000.000", ""], "credito": ["", "20.000.000"]})
+    assert r.status_code == 302
+    c = _cliente(s)
+    _venta(s, c, "FV-1", D("1000000"), date(2025, 2, 15))  # 2408 por pagar de 190.000 al 31/03/2025
+    _gasto(s, D("5000000"), D("950000"), date(2026, 2, 10))  # 2408 a favor al 31/03/2026
+    s.commit()
+    assert _saldo(s, "2408", date(2025, 3, 31)) == D("-190000")  # saldo crédito: IVA por pagar
+    assert _saldo(s, "2408", date(2026, 3, 31)) == D("760000")  # saldo débito: saldo a favor
+    filas = informes.comparativo_balance(s, date(2026, 3, 31))["filas"]
+    conceptos = [f["concepto"] for f in filas]
+    i_pasivo, i_patrimonio = conceptos.index("PASIVO"), conceptos.index("PATRIMONIO")
+    assert conceptos.index("Total pasivo y patrimonio") == len(conceptos) - 1  # nada queda después del total
+    i_a_favor = next(i for i, k in enumerate(conceptos) if "saldo a favor" in k.lower())
+    i_por_pagar = next(i for i, k in enumerate(conceptos) if k.strip().startswith("2408") and i != i_a_favor)
+    assert i_a_favor < i_pasivo < i_por_pagar < i_patrimonio
+    assert filas[i_a_favor]["actual"] == D("760000") and filas[i_a_favor]["anterior"] == 0
+    assert filas[i_por_pagar]["actual"] == 0 and filas[i_por_pagar]["anterior"] == D("190000")
+    t = _texto(cliente_web.get("/informes/comparativo-balance?corte=2026-03-31"))
+    assert "2408" in t.split(" PASIVO ", 1)[1].split(" PATRIMONIO ", 1)[0]
