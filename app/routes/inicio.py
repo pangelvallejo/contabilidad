@@ -3,10 +3,10 @@ from datetime import date, timedelta
 
 from flask import Blueprint, render_template
 
-from .. import bancos, cartera, impuestos, reportes
+from .. import bancos, cartera, impuestos, informes, reportes
 from ..db import Session
-from ..models import (CERO, CertificacionParticipacion, DocumentoVenta, Gasto, PagoParticipacion, Recaudo, Tercero,
-                      Vencimiento)
+from ..models import (CERO, CertificacionParticipacion, DocumentoVenta, Gasto, OtroIngreso, PagoParticipacion, Recaudo,
+                      Tercero, Vencimiento)
 
 bp = Blueprint("inicio", __name__)
 
@@ -19,18 +19,34 @@ def alertas(s, hoy):
         total = sum((x[1] for x in vencidas), CERO)
         res.append(("critico", f"{len(vencidas)} factura(s) vencida(s) por cobrar", total, "/cartera"))
     sin_cert = (s.query(DocumentoVenta).filter(DocumentoVenta.reteiva_aplica.is_(True),
-                                               DocumentoVenta.cert_recibido.is_(False),
+                                               DocumentoVenta.cert_recibido.is_(False), DocumentoVenta.tipo != "NC",
                                                DocumentoVenta.anulada.is_(False)).all())
-    if sin_cert:
-        res.append(("advertencia", f"{len(sin_cert)} certificado(s) de reteIVA pendiente(s)",
-                    sum((v.reteiva_valor for v in sin_cert), CERO), "/certificados"))
+    reversada = cartera.reteiva_reversada_por_factura(s, [v.id for v in sin_cert])  # reteIVA anulada por NC
+    netas = [n for n in (v.reteiva_valor - reversada.get(v.id, CERO) for v in sin_cert) if n > 0]
+    if netas:
+        res.append(("advertencia", f"{len(netas)} certificado(s) de reteIVA pendiente(s)",
+                    sum(netas, CERO), "/certificados"))
+    # Notas crédito de versiones anteriores que no se pudieron completar (periodo bloqueado o año cerrado)
+    sin_reversion = cartera.notas_sin_reversion(s)
+    if sin_reversion:
+        primera = sin_reversion[0][0]
+        res.append(("advertencia", f"{len(sin_reversion)} factura(s) con nota(s) crédito sin reversar la reteIVA "
+                    "en un periodo bloqueado: desbloquéelo y guarde de nuevo la factura",
+                    sum((d for _, d in sin_reversion), CERO), f"/ventas/{primera.id}"))
+    # NC de proveedor de la 1.6.0 a crédito sobre facturas de contado: la 2205 no coincide con las cuentas por pagar
+    nc_mal = informes.notas_credito_proveedor_mal_a_credito(s)
+    if nc_mal:
+        res.append(("advertencia", f"{len(nc_mal)} nota(s) crédito de proveedor registrada(s) por pagar sobre facturas "
+                    "de contado o ya pagadas: márquelas como pagadas con el banco del reintegro",
+                    sum((nc.total for nc in nc_mal), CERO), "/gastos/revisar"))
     por_revisar = s.query(Gasto).filter(Gasto.revisado.is_(False)).count()
     if por_revisar:
         res.append(("advertencia", f"{por_revisar} gasto(s) importado(s) para revisar la categoría", None,
-                    "/gastos?revisar=1"))
+                    "/gastos/revisar"))
     sin_soporte = s.query(Gasto).filter(Gasto.soporte_archivo.is_(None), Gasto.xml_archivo.is_(None)).count()
     if sin_soporte:
-        res.append(("info", f"{sin_soporte} gasto(s) sin soporte adjunto", None, "/gastos?sin_soporte=1"))
+        res.append(("info", f"{sin_soporte} gasto(s) sin soporte adjunto", None,
+                    "/gastos?sin_soporte=1&anio=todos"))
     # Gastos mensuales recurrentes que no se han registrado este mes
     inicio_mes = hoy.replace(day=1)
     recurrentes = (s.query(Gasto).filter(Gasto.recurrente.is_(True), Gasto.fecha < inicio_mes)
@@ -88,6 +104,10 @@ def tablero():
         return sum((c.valor for c in s.query(CertificacionParticipacion)
                     .filter(CertificacionParticipacion.fecha.between(desde, hoy))), CERO)
     part_mes, part_anio = participacion(inicio_mes), participacion(inicio_anio)
+
+    def otros_ingresos(desde):  # intereses y reintegros sin factura: también son ingresos (ER y SIMPLE)
+        return sum((o.valor for o in s.query(OtroIngreso).filter(OtroIngreso.fecha.between(desde, hoy))), CERO)
+    otros_mes, otros_anio = otros_ingresos(inicio_mes), otros_ingresos(inicio_anio)
     filas_cartera, tot_cartera = cartera.cartera_por_edades(s, hoy)
     recibo = impuestos.recibo_2593(s, hoy.year, bim)
     serie = reportes.serie_mensual(s, hoy.year)
@@ -97,7 +117,7 @@ def tablero():
 
     return render_template(
         "tablero.html", ventas_mes=ventas_mes, ventas_anio=ventas_anio, recaudado_mes=recaudado_mes,
-        part_mes=part_mes, part_anio=part_anio,
+        part_mes=part_mes, part_anio=part_anio, otros_mes=otros_mes, otros_anio=otros_anio,
         filas_cartera=filas_cartera[:5], tot_cartera=tot_cartera, edades=cartera.EDADES, recibo=recibo,
         serie=[x for x in serie if x[0] <= hoy.month], por_categoria=por_categoria[:8], gastos_mes=gastos_mes,
         alertas=alertas(s, hoy), nombre_bimestre=impuestos.nombre_bimestre(bim),

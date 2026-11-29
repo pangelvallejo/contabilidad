@@ -230,6 +230,14 @@ def candidatos(session, mov: MovimientoBanco, dias=5, usados=None):
                 res.append(("pagoparticipacion", pp.id,
                             f"Cuentas en participación {pp.certificacion.contrato.gestor.nombre[:30]} {pp.fecha:%d/%m}",
                             pp.valor))
+        # La nota crédito de contado de un proveedor es un reintegro: dinero que entra al banco
+        from .models import Gasto
+        for g in session.query(Gasto).filter(Gasto.cuenta_pago == cuenta, Gasto.forma_pago == "contado",
+                                             Gasto.tipo_soporte == "NC", Gasto.fecha.between(desde, hasta),
+                                             Gasto.total == mov.valor):
+            if ("gasto", g.id) not in usados:
+                nombre = g.proveedor.nombre if g.proveedor else g.categoria.nombre
+                res.append(("gasto", g.id, f"Nota crédito {nombre} {g.fecha:%d/%m}", g.total))
     else:
         v = -mov.valor
         for p in session.query(PagoGasto).filter(PagoGasto.cuenta_pago == cuenta, PagoGasto.fecha.between(desde, hasta),
@@ -239,7 +247,8 @@ def candidatos(session, mov: MovimientoBanco, dias=5, usados=None):
                 res.append(("pagogasto", p.id, f"Pago {nombre} {p.fecha:%d/%m}", p.valor))
         from .models import Gasto
         for g in session.query(Gasto).filter(Gasto.cuenta_pago == cuenta, Gasto.forma_pago == "contado",
-                                             Gasto.fecha.between(desde, hasta), Gasto.total == v):
+                                             Gasto.tipo_soporte != "NC", Gasto.fecha.between(desde, hasta),
+                                             Gasto.total == v):
             if ("gasto", g.id) not in usados:
                 nombre = g.proveedor.nombre if g.proveedor else g.categoria.nombre
                 res.append(("gasto", g.id, f"Gasto {nombre} {g.fecha:%d/%m}", g.total))
@@ -308,6 +317,40 @@ def origen_existe(session, tipo, oid) -> bool:
     return tipo in modelo and session.get(modelo[tipo], oid) is not None
 
 
+def exigir_sin_conciliar(session, tipo, oid, antes, ahora, fecha_antes=None):
+    """Un documento conciliado con una línea del extracto no puede dejar de coincidir con ella (valor, sentido,
+    banco o forma de pago, o una fecha lejana): la línea seguiría «conciliada» con un documento que ya no le
+    corresponde. `antes` y `ahora` son tuplas con esos datos antes y después de la edición; si no cambiaron, no se
+    exige nada. Si cambiaron, se acepta mientras el documento ya editado siga siendo candidato de la línea, a ±5 días
+    (o a la distancia que ya tenía, `fecha_antes`, si se vinculó a mano más lejos): corregir la fecha con la de la
+    factura no obliga a deshacer. Debe llamarse con los cambios ya aplicados al documento en la sesión."""
+    if oid is None or antes == ahora:
+        return
+    conciliado = session.query(MovimientoBanco).filter_by(origen_tipo=tipo, origen_id=oid,
+                                                          estado="conciliado").first()
+    if conciliado is None:
+        return
+    dias = 5
+    if fecha_antes is not None:
+        dias = max(dias, abs((fecha_antes - conciliado.fecha).days))
+    if (tipo, oid) in {(c[0], c[1]) for c in candidatos(session, conciliado, dias=dias, usados=set())}:
+        return
+    mensaje = (f"Este documento está conciliado con la línea del extracto del {conciliado.fecha:%d/%m/%Y} y con este "
+               "cambio dejaría de coincidir con ella (valor, banco, forma de pago o una fecha alejada de la del "
+               "extracto); deshaga la conciliación (Bancos → Conciliación) antes de cambiarlo.")
+    if conciliado.creado_aqui:
+        mensaje += (" Ojo: este documento se creó desde el extracto y «Deshacer» lo elimina; después tendría que "
+                    "registrarlo de nuevo. Si solo corrige la fecha, use una a no más de 5 días de la del extracto.")
+    raise ValueError(mensaje)
+
+
+def huella_asiento(fecha, lineas):
+    """Lo que respalda la línea del extracto en un asiento manual: su fecha y lo que mueve en caja y bancos (11xx).
+    `lineas`: (cuenta, débito, crédito, ...)."""
+    return fecha, sorted((c, contab.redondear(db) - contab.redondear(cr)) for c, db, cr, *_ in lineas
+                         if str(c).startswith("11"))
+
+
 def liberar(session, tipo, oid):
     """Cuando se elimina un documento, sus líneas de extracto vuelven a 'pendiente'."""
     for m in session.query(MovimientoBanco).filter_by(origen_tipo=tipo, origen_id=oid):
@@ -337,6 +380,9 @@ def deshacer(session, mov: MovimientoBanco):
     elif tipo == "recaudo":
         r = session.get(Recaudo, oid)
         if r is not None:
+            if r.cruces:
+                raise ValueError("El recaudo creado desde el extracto tiene su anticipo cruzado con facturas; "
+                                 "elimine primero esos cruces.")
             contab.borrar_asientos(session, f"recaudo:{r.id}")
             session.delete(r)
     elif tipo == "pagogasto":

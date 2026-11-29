@@ -56,17 +56,22 @@ def _conciliado(s, pago_id):
                                               estado="conciliado").first() is not None
 
 
-def resumen(s, desde, hasta):
-    """Totales del periodo: reconocido (certificado), cobrado (transferido) y saldo por cobrar a la fecha final."""
-    certs = (s.query(CertificacionParticipacion).options(selectinload(CertificacionParticipacion.pagos))
-             .filter(CertificacionParticipacion.fecha.between(desde, hasta)).all())
+def resumen(s, desde, hasta, contrato_id=None):
+    """Totales del periodo: reconocido (certificado), cobrado (transferido) y saldo por cobrar a la fecha final.
+    Con `contrato_id`, solo los de ese contrato (los mismos que muestra la tabla filtrada)."""
+    def certificaciones():
+        q = s.query(CertificacionParticipacion).options(selectinload(CertificacionParticipacion.pagos))
+        if contrato_id:
+            q = q.filter(CertificacionParticipacion.contrato_id == contrato_id)
+        return q
+    certs = certificaciones().filter(CertificacionParticipacion.fecha.between(desde, hasta)).all()
     reconocido = sum((c.valor for c in certs), CERO)
-    cobrado = sum((p.valor for p in s.query(PagoParticipacion).filter(PagoParticipacion.fecha.between(desde, hasta))),
-                  CERO)
+    q_pagos = s.query(PagoParticipacion).filter(PagoParticipacion.fecha.between(desde, hasta))
+    if contrato_id:
+        q_pagos = q_pagos.join(CertificacionParticipacion).filter(CertificacionParticipacion.contrato_id == contrato_id)
+    cobrado = sum((p.valor for p in q_pagos), CERO)
     por_cobrar = sum((c.valor - sum((p.valor for p in c.pagos if p.fecha <= hasta), CERO)
-                      for c in s.query(CertificacionParticipacion)
-                      .options(selectinload(CertificacionParticipacion.pagos))
-                      .filter(CertificacionParticipacion.fecha <= hasta)), CERO)
+                      for c in certificaciones().filter(CertificacionParticipacion.fecha <= hasta)), CERO)
     return {"reconocido": reconocido, "cobrado": cobrado, "por_cobrar": por_cobrar}
 
 
@@ -93,24 +98,30 @@ def lista():
     if contrato_id:
         q = q.filter(CertificacionParticipacion.contrato_id == contrato_id)
     certs = q.order_by(CertificacionParticipacion.fecha.desc(), CertificacionParticipacion.id.desc()).all()
+    # Cobrado y por cobrar al 31/12 del año mostrado, con el mismo corte de los indicadores (y del paquete): un pago
+    # del gestor en enero no deja «cobrada» una certificación que al cierre del año estaba por cobrar.
+    cobrado = {c.id: sum((p.valor for p in c.pagos if p.fecha <= hasta), CERO) for c in certs}
+    saldo = {c.id: c.valor - cobrado[c.id] for c in certs}
     if request.args.get("xlsx"):
         from .. import exportar
         from . import XLSX, descargar
         enc = ["Fecha", "Contrato", "Socio gestor", "NIT", "Periodo desde", "Periodo hasta", "Ingresos del contrato",
-               "% participación", "Ingreso reconocido", "Cobrado", "Por cobrar", "Referencia"]
+               "% participación", "Ingreso reconocido", f"Cobrado al 31/12/{anio}", f"Por cobrar al 31/12/{anio}",
+               "Referencia"]
         datos = [[c.fecha, c.contrato.nombre, c.contrato.gestor.nombre, c.contrato.gestor.nit, c.periodo_desde or "",
                   c.periodo_hasta or "", c.ingresos_contrato if c.ingresos_contrato is not None else "",
-                  c.porcentaje if c.porcentaje is not None else "", c.valor, c.cobrado, c.saldo, c.referencia or ""]
+                  c.porcentaje if c.porcentaje is not None else "", c.valor, cobrado[c.id], saldo[c.id],
+                  c.referencia or ""]
                  for c in certs]
         return descargar(exportar.excel({"Cuentas en participación": (enc, datos)}),
                          f"cuentas_participacion_{anio}.xlsx", XLSX)
     contratos = (s.query(ContratoParticipacion).options(selectinload(ContratoParticipacion.gestor))
                  .order_by(ContratoParticipacion.activo.desc(), ContratoParticipacion.nombre).all())
     return render_template("participacion/lista.html", anio=anio, certs=certs, contratos=contratos,
-                           contrato_id=contrato_id, tot=resumen(s, desde, hasta),
+                           contrato_id=contrato_id, tot=resumen(s, desde, hasta, contrato_id),
+                           cobrado=cobrado, saldo=saldo,
                            total_valor=sum((c.valor for c in certs), CERO),
-                           total_cobrado=sum((c.cobrado for c in certs), CERO),
-                           total_saldo=sum((c.saldo for c in certs), CERO))
+                           total_cobrado=sum(cobrado.values(), CERO), total_saldo=sum(saldo.values(), CERO))
 
 
 # ------------------------------------------------------------------ contratos

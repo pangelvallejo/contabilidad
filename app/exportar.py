@@ -1,5 +1,6 @@
 """Exportación a Excel y PDF (estado de cuenta)."""
 import io
+import re
 from datetime import date
 from decimal import Decimal
 
@@ -11,6 +12,7 @@ from openpyxl.utils import get_column_letter
 from .formato import fecha, pesos
 
 FORMATO_PESOS = '#,##0.00;[Red]-#,##0.00'
+INICIO_FORMULA = ("=", "+", "-", "@", "\t", "\r")  # textos que Excel podría interpretar como fórmula
 
 
 def excel(hojas: dict) -> bytes:
@@ -18,7 +20,8 @@ def excel(hojas: dict) -> bytes:
     wb = Workbook()
     wb.remove(wb.active)
     for nombre, (encabezados, filas) in hojas.items():
-        ws = wb.create_sheet(nombre[:31])
+        # Excel no admite / \ : * ? [ ] en el nombre de la hoja (p. ej. un banco llamado «Ahorros 1/2»)
+        ws = wb.create_sheet(re.sub(r"[\\/:*?\[\]]", "-", str(nombre))[:31].strip("'") or "Hoja")
         ws.append(encabezados)
         for celda in ws[1]:
             celda.font = Font(bold=True, color="FFFFFF")
@@ -30,7 +33,11 @@ def excel(hojas: dict) -> bytes:
                 if isinstance(v, Decimal):
                     v = float(v)
                 c = ws.cell(row=r, column=i, value=v)
-                if isinstance(v, float):
+                if isinstance(v, str) and v.startswith(INICIO_FORMULA):
+                    # Un texto de un tercero (nombre en un XML, descripción…) nunca se guarda como fórmula
+                    c.data_type = "s"
+                    c.quotePrefix = True
+                elif isinstance(v, float):
                     c.number_format = "0.0" if "%" in str(encabezados[i - 1]) else FORMATO_PESOS
                 elif isinstance(v, date):
                     c.number_format = "dd/mm/yyyy"
@@ -50,7 +57,7 @@ def _latin1(texto):
 
 
 def estado_de_cuenta_pdf(empresa: dict, cliente, filas, total, corte: date) -> bytes:
-    """filas: lista de dicts con numero, fecha, vencimiento, total, reteiva, abonos, saldo, dias."""
+    """filas: lista de dicts con numero, fecha, vencimiento, total, reteiva, notas, abonos, saldo, dias."""
     pdf = FPDF(orientation="P", unit="mm", format="Letter")
     pdf.set_auto_page_break(True, margin=15)
     pdf.add_page()
@@ -70,8 +77,9 @@ def estado_de_cuenta_pdf(empresa: dict, cliente, filas, total, corte: date) -> b
     pdf.cell(0, 6, _latin1(f"Fecha de corte: {fecha(corte)}"), new_x="LMARGIN", new_y="NEXT")
     pdf.ln(3)
 
-    columnas = [("Factura", 24, "L"), ("Fecha", 21, "C"), ("Vence", 21, "C"), ("Valor", 28, "R"),
-                ("ReteIVA", 22, "R"), ("Abonos y NC", 28, "R"), ("Saldo", 28, "R"), ("Días venc.", 18, "R")]
+    columnas = [("Factura", 22, "L"), ("Fecha", 18, "C"), ("Vence", 18, "C"), ("Valor", 26, "R"),
+                ("ReteIVA", 20, "R"), ("Notas crédito", 24, "R"), ("Abonos", 24, "R"), ("Saldo", 26, "R"),
+                ("Días venc.", 16, "R")]
     pdf.set_font("helvetica", "B", 8)
     pdf.set_fill_color(31, 58, 95)
     pdf.set_text_color(255)
@@ -83,15 +91,15 @@ def estado_de_cuenta_pdf(empresa: dict, cliente, filas, total, corte: date) -> b
     for i, f in enumerate(filas):
         pdf.set_fill_color(242, 245, 249)
         valores = [f["numero"], fecha(f["fecha"]), fecha(f["vencimiento"]), pesos(f["total"]),
-                   pesos(f["reteiva"]), pesos(f["abonos"]), pesos(f["saldo"]),
+                   pesos(f["reteiva"]), pesos(f.get("notas", 0)), pesos(f["abonos"]), pesos(f["saldo"]),
                    str(f["dias"]) if f["dias"] > 0 else "-"]
         for (titulo, ancho, al), v in zip(columnas, valores):
             pdf.cell(ancho, 6, _latin1(v), align=al, fill=i % 2 == 0)
         pdf.ln()
     pdf.set_font("helvetica", "B", 10)
     pdf.ln(2)
-    pdf.cell(sum(c[1] for c in columnas[:6]), 7, "TOTAL A PAGAR", align="R")
-    pdf.cell(columnas[6][1], 7, _latin1(pesos(total)), align="R")
+    pdf.cell(sum(c[1] for c in columnas[:7]), 7, "TOTAL A PAGAR", align="R")
+    pdf.cell(columnas[7][1], 7, _latin1(pesos(total)), align="R")
     pdf.ln(12)
     pdf.set_font("helvetica", "", 8)
     pdf.multi_cell(0, 4, _latin1(
@@ -208,9 +216,9 @@ def recibo_de_caja_pdf(empresa, rec) -> bytes:
                                             pesos(a.valor)]):
             pdf.cell(w, 6, _latin1(v), align=al)
         pdf.ln()
-    if rec.sin_aplicar > 0:
+    if rec.anticipo_inicial > 0:  # lo que quedó como anticipo al recibir el pago (aunque luego se haya cruzado)
         pdf.cell(110, 6, "Anticipo (sin aplicar a facturas)", align="R")
-        pdf.cell(40, 6, _latin1(pesos(rec.sin_aplicar)), align="R")
+        pdf.cell(40, 6, _latin1(pesos(rec.anticipo_inicial)), align="R")
         pdf.ln()
     pdf.ln(10)
     pdf.set_font("helvetica", "", 8)

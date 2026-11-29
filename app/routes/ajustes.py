@@ -10,7 +10,7 @@ from pathlib import Path
 from .. import config, contab, correo, impuestos, respaldo, sistema, vigilancia
 from ..tareas import ESTADO
 from ..db import Session
-from ..models import Banco, CategoriaGasto, Cuenta
+from ..models import Banco, CategoriaGasto, Cuenta, Gasto, Tercero
 from . import check, explicar
 
 bp = Blueprint("ajustes", __name__, url_prefix="/configuracion")
@@ -20,7 +20,8 @@ CAMPOS_EMPRESA = ["empresa_nombre", "empresa_nit", "empresa_dv", "empresa_direcc
                   "carpeta_respaldo", "respaldos_a_conservar", "periodo_bloqueado_hasta", "carpeta_vigilada",
                   "correo_servidor", "correo_usuario", "correo_clave", "correo_carpeta", "correo_dias", "correo_filtro",
                   "iva_arrastre_saldo_favor", "acceso_red", "clave_acceso", "actualizaciones_repo", "github_token",
-                  "correo_smtp", "correo_copia", "resumen_mensual", "resumen_correo", "ica_por_mil"]
+                  "correo_smtp", "correo_copia", "resumen_mensual", "resumen_correo", "ica_por_mil",
+                  "socio_tercero_id"]
 
 
 SECRETOS = {"correo_clave", "github_token", "clave_acceso"}
@@ -68,6 +69,12 @@ def inicio():
                         continue
                     if campo == "respaldos_a_conservar":
                         continue  # se valida como entero más abajo
+                    if campo == "socio_tercero_id" and valor and (not valor.isdigit()
+                                                                  or s.get(Tercero, int(valor)) is None):
+                        flash("El socio elegido no existe; se mantuvo el anterior.", "error")
+                        continue
+                    if campo == "acceso_red" and valor != "si" and contab.config(s, "acceso_red", "no") == "si":
+                        sistema.cerrar_sesiones_red(s)  # apagar el acceso en red expulsa a los equipos remotos
                     contab.set_config(s, campo, valor)
             if request.form.get("uvt_anio") and request.form.get("uvt_valor", "").strip():
                 try:
@@ -110,6 +117,14 @@ def inicio():
                 flash("La categoría necesita un nombre único y una cuenta válida.", "error")
                 return redirect(url_for("ajustes.inicio") + "#categoria")
             c = (s.get(CategoriaGasto, cid) if cid else None) or CategoriaGasto()
+            if c.id and c.cuenta != request.form["cuenta"] and s.query(Gasto.id).filter_by(categoria_id=c.id).first():
+                # Los gastos ya contabilizados (y su depreciación, si es activo) quedaron en la cuenta actual: cambiarla
+                # aquí los reclasificaría en retroactivo sin asiento (un gasto llevado a resultados se depreciaría).
+                flash(f"La categoría «{c.nombre}» ya tiene gastos registrados en la cuenta {c.cuenta}; no se cambió. "
+                      "Para usar otra cuenta cree una categoría nueva y desactive esta: así la nueva cuenta aplica solo "
+                      "a los gastos que se registren desde ahora (o cambie la categoría de cada gasto, que se "
+                      "recontabiliza).", "error")
+                return redirect(url_for("ajustes.inicio") + "#categoria")
             c.nombre = nombre
             c.cuenta = request.form["cuenta"]
             c.concepto_exogena = request.form.get("concepto_exogena") or "5016"
@@ -157,9 +172,13 @@ def inicio():
                         raise ValueError("Seleccione un respaldo.")
                     contenido = (respaldo.carpeta_destino(s) / elegido.name).read_bytes()
                 sistema.programar_restauracion(contenido)
-                flash("Respaldo listo para restaurar. Reinicie el programa para aplicarlo (botón de abajo).", "ok")
+                flash("Respaldo listo para restaurar. Reinicie el programa para aplicarlo (botón de abajo). Lo que "
+                      "registre antes de reiniciar no quedará en la base restaurada.", "ok")
             except Exception as e:  # noqa: BLE001
                 flash(f"No se pudo preparar la restauración: {explicar(e)}", "error")
+        elif accion == "cancelar_restauracion":
+            (config.DATOS_DIR / sistema.ARCHIVO_RESTAURAR).unlink(missing_ok=True)
+            flash("Restauración cancelada: se conservan los datos actuales.", "ok")
         elif accion == "reiniciar":
             s.commit()
             return _reiniciando()
@@ -211,6 +230,7 @@ def inicio():
                                                                  or_(Cuenta.codigo.like("5%"),
                                                                      Cuenta.codigo.like("15%"))).order_by(Cuenta.codigo).all(),
                            carpeta_respaldo=respaldo.carpeta_destino(s), datos_dir=config.DATOS_DIR, uvts=uvts,
+                           terceros=s.query(Tercero).order_by(Tercero.nombre).all(),
                            estado_tareas=ESTADO, version=sistema.version_actual(), ip_local=sistema.ip_local(),
                            puerto=config.PUERTO, respaldos=sistema.respaldos_disponibles(s),
                            actualizacion=contab.config(s, "actualizacion_disponible", ""),

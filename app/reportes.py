@@ -64,11 +64,11 @@ def balance_de_prueba(session, desde: date, hasta: date, nivel_max=8):
     agregados = defaultdict(lambda: [CERO, CERO, CERO, CERO])  # deb_prev, cre_prev, deb, cre
     for origen, idx in ((previas, 0), (periodo, 2)):
         for codigo, (dbt, cr) in origen.items():
-            for n in NIVELES:
-                if len(codigo) >= n:
-                    a = agregados[codigo[:n]]
-                    a[idx] += dbt
-                    a[idx + 1] += cr
+            # Cada nivel del PUC más el código completo (auxiliares de 10 o más dígitos)
+            for prefijo in {codigo[:n] for n in NIVELES if len(codigo) >= n} | {codigo}:
+                a = agregados[prefijo]
+                a[idx] += dbt
+                a[idx + 1] += cr
     filas = []
     for codigo in sorted(agregados):
         if codigo not in cuentas or len(codigo) > nivel_max:
@@ -140,10 +140,41 @@ def estado_resultados(session, desde: date, hasta: date):
     }
 
 
+@dataclass
+class CuentaPresentada:
+    """Cuenta que el balance presenta con otro nombre (un pasivo con saldo débito, mostrado en el activo)."""
+    codigo: str
+    nombre: str
+
+
+# Nombre con el que se presenta en el activo el saldo débito de un grupo del pasivo
+NOMBRES_SALDO_DEBITO = {"2408": "Saldo a favor de IVA (saldo débito de la 2408)"}
+
+
+def pasivos_con_saldo_debito(sumas, nivel=4):
+    """Grupos del pasivo (al nivel del balance) cuyo saldo neto es débito: {grupo: valor positivo}.
+
+    Por ejemplo, la 2408 cuando el IVA descontable supera al generado (saldo a favor del F300). No son
+    obligaciones sino derechos: el balance y los indicadores los presentan en el activo."""
+    grupos = {codigo[:nivel] for codigo in sumas if codigo.startswith("2") and len(codigo) >= nivel}
+    return {g: -saldo for g in sorted(grupos) if (saldo := _saldo_prefijo(sumas, g, "C")) < 0}
+
+
 def balance_general(session, corte: date):
     s = _sumas_por_cuenta(session, hasta=corte)
-    activo = _saldo_prefijo(s, "1", "D")
-    pasivo = _saldo_prefijo(s, "2", "C")
+    # Los grupos del pasivo con saldo débito se presentan en el activo (no como pasivo negativo); el balance sigue
+    # cuadrando porque se suman a ambos lados.
+    deudores = pasivos_con_saldo_debito(s)
+    reclasificado = sum(deudores.values(), CERO)
+    activo = _saldo_prefijo(s, "1", "D") + reclasificado
+    pasivo = _saldo_prefijo(s, "2", "C") + reclasificado
+    det_pasivo = [(c, v) for c, v in _detalle(session, s, ["2"]) if c.codigo not in deudores]
+    det_activo = _detalle(session, s, ["1"])
+    if deudores:
+        cuentas = {c.codigo: c for c in session.query(Cuenta).filter(Cuenta.codigo.in_(list(deudores)))}
+        for g, v in deudores.items():
+            nombre = NOMBRES_SALDO_DEBITO.get(g) or f"{cuentas[g].nombre if g in cuentas else g} (saldo débito)"
+            det_activo.append((CuentaPresentada(g, nombre), v))
     patrimonio = _saldo_prefijo(s, "3", "C")
     anteriores = resultado_acumulado(session, date(corte.year - 1, 12, 31))
     # Resultado del ejercicio en curso (del 1 de enero al corte), sin el asiento de cierre del propio año
@@ -154,8 +185,8 @@ def balance_general(session, corte: date):
     if cerrado:  # el resultado ya quedó en 370505/371005 con el asiento de cierre
         resultado = CERO
     return {
-        "activo": activo, "det_activo": _detalle(session, s, ["1"]),
-        "pasivo": pasivo, "det_pasivo": _detalle(session, s, ["2"]),
+        "activo": activo, "det_activo": det_activo,
+        "pasivo": pasivo, "det_pasivo": det_pasivo,
         "patrimonio": patrimonio, "det_patrimonio": _detalle(session, s, ["3"]),
         "anteriores": anteriores,
         "resultado": resultado,
@@ -182,6 +213,9 @@ def libro_mayor(session, cuenta: str, desde, hasta, tercero_id=None):
     c = session.get(Cuenta, cuenta)
     q_prev = (session.query(func.sum(Movimiento.debito), func.sum(Movimiento.credito)).join(Asiento)
               .filter(Movimiento.cuenta.like(f"{cuenta}%"), Asiento.fecha < desde))
+    if cuenta[:1] in ("4", "5", "6"):
+        # Cierre implícito, igual que el balance de prueba: las cuentas de resultado arrancan cada 1 de enero
+        q_prev = q_prev.filter(Asiento.fecha >= date(desde.year, 1, 1))
     q = (session.query(Movimiento).join(Asiento)
          .options(joinedload(Movimiento.asiento), joinedload(Movimiento.tercero), joinedload(Movimiento.cuenta_rel))
          .filter(Movimiento.cuenta.like(f"{cuenta}%"), Asiento.fecha.between(desde, hasta)))
@@ -192,6 +226,10 @@ def libro_mayor(session, cuenta: str, desde, hasta, tercero_id=None):
     dp, cp = contab.redondear(dp or 0), contab.redondear(cp or 0)
     nat = c.naturaleza if c else "D"
     saldo = dp - cp if nat == "D" else cp - dp
+    if cuenta and CTA_RESULTADOS_ANTERIORES.startswith(cuenta) and not tercero_id:
+        # El resultado de los años no cerrados se presenta en 370505, como en el balance de prueba y el general
+        anteriores = resultado_acumulado(session, date(desde.year - 1, 12, 31))
+        saldo += anteriores if nat == "C" else -anteriores
     inicial = saldo
     filas = []
     for m in q.order_by(Asiento.fecha, Asiento.id, Movimiento.id):
@@ -222,8 +260,15 @@ def serie_mensual(session, anio):
     return filas
 
 
+def es_activo_fijo(categoria) -> bool:
+    """Las compras de activos fijos (cuentas 15xx) van al balance; su gasto es la depreciación."""
+    return categoria.cuenta.startswith("15")
+
+
 def gastos_por_categoria(session, desde, hasta):
     totales = defaultdict(lambda: CERO)
     for g in session.query(Gasto).filter(Gasto.fecha.between(desde, hasta)):
+        if es_activo_fijo(g.categoria):
+            continue
         totales[g.categoria.nombre] += g.signo * (g.total - g.iva_desc_valor)
     return sorted(((k, v) for k, v in totales.items() if v), key=lambda x: -x[1])

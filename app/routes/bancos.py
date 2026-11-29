@@ -143,7 +143,7 @@ def accion(id):
                           medio_electronico=check("medio_electronico"), referencia=(mov.referencia or mov.descripcion)[:80],
                           notas="Conciliación bancaria")
             s.add(rec)
-            sugerencia, _ = cartera.aplicar_automatico(s, cliente_id, mov.valor)
+            sugerencia, _ = cartera.aplicar_automatico(s, cliente_id, mov.valor, hasta=mov.fecha)
             cartera.registrar_aplicaciones(rec, {doc: v for doc, _, v in sugerencia})
             s.flush()
             contab.contabilizar_recaudo(s, rec)
@@ -352,12 +352,10 @@ def otro_ingreso(id=None):
                 return redirect(url_for("bancos.otros_ingresos"))
             nuevo = oi is None
             oi = oi or OtroIngreso()
-            anterior = (oi.banco_id, oi.neto) if not nuevo else None
+            anterior = (oi.banco_id, oi.neto, oi.fecha) if not nuevo else None
             _llenar_otro_ingreso(s, oi)
-            if anterior and anterior != (oi.banco_id, oi.neto) and s.query(MovimientoBanco).filter_by(
-                    origen_tipo="otroingreso", origen_id=oi.id, estado="conciliado").first():
-                raise ValueError("Este ingreso ya está conciliado con el extracto; deshaga la conciliación antes de "
-                                 "cambiar el banco o el valor.")
+            bancos.exigir_sin_conciliar(s, "otroingreso", oi.id, anterior, (oi.banco_id, oi.neto, oi.fecha),
+                                        fecha_antes=anterior[2] if anterior else None)
             s.add(oi)
             s.flush()
             s.refresh(oi)

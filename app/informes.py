@@ -172,6 +172,30 @@ def _anio_anterior(f: date) -> date:
         return f.replace(year=f.year - 1, day=28)
 
 
+# Filas fijas del estado de resultados, en su orden; las demás son detalle por cuenta del grupo que las precede.
+FILAS_FIJAS_ER = ["Ingresos operacionales", "(−) Gastos de administración", "(−) Gastos de ventas",
+                  "Utilidad operacional", "(+) Ingresos no operacionales", "(−) Gastos no operacionales",
+                  "Utilidad antes de impuestos", "(−) Impuesto SIMPLE", "Utilidad neta"]
+
+
+def _orden_filas_er(ers):
+    """Orden común de las filas de varios estados de resultados: cada cuenta de detalle queda bajo su grupo
+    aunque solo tenga saldo en alguno de ellos (un mes o el periodo comparable)."""
+    detalle = defaultdict(set)
+    for er in ers:
+        grupo = None
+        for k, _, _ in _filas_er(er):
+            if k in FILAS_FIJAS_ER:
+                grupo = k
+            else:
+                detalle[grupo].add(k)
+    orden = sorted(detalle[None])
+    for g in FILAS_FIJAS_ER:
+        orden.append(g)
+        orden += sorted(detalle[g])  # las etiquetas empiezan por el código de la cuenta
+    return orden
+
+
 def _filas_er(er):
     """Filas (etiqueta, valor, estilo) del estado de resultados, con el detalle por cuenta."""
     filas = [("Ingresos operacionales", er["ingresos_op"], "grupo")]
@@ -198,11 +222,7 @@ def comparativo_resultados(session, desde, hasta, modo="anio"):
     b = {k: v for k, v, _ in _filas_er(anterior)}
     estilos = {k: e for k, _, e in _filas_er(actual)}
     estilos.update({k: e for k, _, e in _filas_er(anterior) if k not in estilos})
-    orden = [k for k, _, _ in _filas_er(actual)]
-    for k, _, _ in _filas_er(anterior):
-        if k not in orden:
-            # insertar las cuentas del periodo anterior junto a su grupo
-            orden.append(k)
+    orden = _orden_filas_er([actual, anterior])  # las cuentas del periodo anterior quedan junto a su grupo
     base_a, base_b = actual["ingresos_op"] + actual["ingresos_no_op"], anterior["ingresos_op"] + anterior["ingresos_no_op"]
     filas = []
     for k in orden:
@@ -221,20 +241,27 @@ def comparativo_balance(session, corte, modo="anio"):
     a, b = reportes.balance_general(session, corte), reportes.balance_general(session, corte2)
 
     def filas_de(bg):
-        filas = [("ACTIVO", bg["activo"], "grupo")]
-        filas += [(f"   {c.codigo} {c.nombre}", v, "") for c, v in bg["det_activo"]]
-        filas.append(("PASIVO", bg["pasivo"], "grupo"))
-        filas += [(f"   {c.codigo} {c.nombre}", v, "") for c, v in bg["det_pasivo"]]
-        filas.append(("PATRIMONIO", bg["total_patrimonio"], "grupo"))
-        filas += [(f"   {c.codigo} {c.nombre}", v, "") for c, v in bg["det_patrimonio"]]
-        filas.append(("   Resultados de ejercicios anteriores", bg["anteriores"], ""))
-        filas.append(("   Resultado del ejercicio", bg["resultado"], ""))
-        filas.append(("Total pasivo y patrimonio", bg["pasivo"] + bg["total_patrimonio"], "total"))
-        return filas
-    fa, fb = filas_de(a), filas_de(b)
+        """Filas del balance agrupadas por sección, para que las cuentas que solo trae una fecha queden en su sección."""
+        return [
+            [("ACTIVO", bg["activo"], "grupo")]
+            + [(f"   {c.codigo} {c.nombre}", v, "") for c, v in bg["det_activo"]],
+            [("PASIVO", bg["pasivo"], "grupo")]
+            + [(f"   {c.codigo} {c.nombre}", v, "") for c, v in bg["det_pasivo"]],
+            [("PATRIMONIO", bg["total_patrimonio"], "grupo")]
+            + [(f"   {c.codigo} {c.nombre}", v, "") for c, v in bg["det_patrimonio"]],
+            [("   Resultados de ejercicios anteriores", bg["anteriores"], ""),
+             ("   Resultado del ejercicio", bg["resultado"], ""),
+             ("Total pasivo y patrimonio", bg["pasivo"] + bg["total_patrimonio"], "total")],
+        ]
+    sa, sb = filas_de(a), filas_de(b)
+    fa, fb = [f for sec in sa for f in sec], [f for sec in sb for f in sec]
     da, db = {k: v for k, v, _ in fa}, {k: v for k, v, _ in fb}
     estilos = {k: e for k, _, e in fa + fb}
-    orden = [k for k, _, _ in fa] + [k for k, _, _ in fb if k not in da]
+    # Las filas que solo trae el periodo anterior (p. ej. la 2408 por pagar cuando hoy es saldo a favor) van al
+    # final de su sección, no después del total.
+    orden = []
+    for seca, secb in zip(sa, sb):
+        orden += [k for k, _, _ in seca] + [k for k, _, _ in secb if k not in da]
     filas = []
     for k in orden:
         va, vb = da.get(k, CERO), db.get(k, CERO)
@@ -255,11 +282,7 @@ def resultados_mensuales(session, anio: int):
         fin = _dia_anterior(date(anio + (mes == 12), (mes % 12) + 1, 1))
         meses.append(reportes.estado_resultados(session, inicio, fin))
     anual = reportes.estado_resultados(session, date(anio, 1, 1), date(anio, 12, 31))
-    claves = []
-    for er in meses + [anual]:
-        for k, _, _ in _filas_er(er):
-            if k not in claves:
-                claves.append(k)
+    claves = _orden_filas_er(meses + [anual])
     estilos = {k: e for er in meses + [anual] for k, _, e in _filas_er(er)}
     filas = []
     for k in claves:
@@ -280,8 +303,12 @@ def indicadores(session, anio: int, corte: date | None = None):
     er = reportes.estado_resultados(session, inicio, corte)
     bg = reportes.balance_general(session, corte)
     sumas = reportes._sumas_por_cuenta(session, hasta=corte)
-    activo_corriente = sum((reportes._saldo_prefijo(sumas, p, "D") for p in ("11", "12", "13")), CERO)
-    pasivo_corriente = sum((reportes._saldo_prefijo(sumas, p, "C") for p in ("21", "22", "23", "24", "25", "28")), CERO)
+    corrientes = ("21", "22", "23", "24", "25", "28")
+    # Un pasivo corriente con saldo débito (p. ej. el saldo a favor de IVA en la 2408) es un activo corriente,
+    # igual que en el balance: no se resta del pasivo.
+    deudores = sum((v for g, v in reportes.pasivos_con_saldo_debito(sumas).items() if g.startswith(corrientes)), CERO)
+    activo_corriente = sum((reportes._saldo_prefijo(sumas, p, "D") for p in ("11", "12", "13")), CERO) + deudores
+    pasivo_corriente = sum((reportes._saldo_prefijo(sumas, p, "C") for p in corrientes), CERO) + deudores
     ingresos = er["ingresos_op"] + er["ingresos_no_op"]
     gastos = er["gastos_admin"] + er["gastos_ventas"] + er["gastos_no_op"]
     dias = (corte - inicio).days + 1
@@ -341,17 +368,47 @@ def saldo_gasto_al(g: Gasto, al: date) -> Decimal:
 
 
 def facturas_por_pagar(session, al: date | None = None, proveedor_id=None):
+    """Facturas a crédito con saldo a la fecha. Las notas crédito a crédito sin factura asociada rebajan el saldo
+    de las facturas más antiguas del mismo proveedor (así el total coincide con la 2205 y el 1009)."""
     al = al or date.today()
     q = (session.query(Gasto).options(selectinload(Gasto.pagos), selectinload(Gasto.notas_credito),
                                       selectinload(Gasto.proveedor), selectinload(Gasto.categoria))
          .filter(Gasto.forma_pago == "credito", Gasto.tipo_soporte != "NC", Gasto.fecha <= al))
+    q_nc = session.query(Gasto).filter(Gasto.fecha <= al, Gasto.forma_pago == "credito", Gasto.tipo_soporte == "NC",
+                                       Gasto.referencia_id.is_(None))
     if proveedor_id:
         q = q.filter(Gasto.proveedor_id == proveedor_id)
+        q_nc = q_nc.filter(Gasto.proveedor_id == proveedor_id)
     res = []
     for g in q.order_by(Gasto.fecha, Gasto.id):
         saldo = saldo_gasto_al(g, al)
         if saldo > 0:
-            res.append((g, saldo))
+            res.append([g, saldo])
+    sueltas = defaultdict(lambda: CERO)
+    for nc in q_nc:
+        sueltas[nc.proveedor_id] += nc.total
+    if sueltas:
+        for fila in sorted(res, key=lambda f: (f[0].vencimiento or f[0].fecha, f[0].fecha, f[0].id)):
+            credito = sueltas.get(fila[0].proveedor_id, CERO)
+            if credito > 0:
+                aplicado = min(credito, fila[1])
+                fila[1] -= aplicado
+                sueltas[fila[0].proveedor_id] = credito - aplicado
+    return [(g, saldo) for g, saldo in res if saldo > 0]
+
+
+def notas_credito_proveedor_mal_a_credito(session):
+    """NC de proveedor por pagar (rebajan la 2205) que no caben en lo pendiente de su factura. La 1.6.0 importaba
+    toda NC a crédito, aun sobre facturas de contado o ya pagadas: su reintegro es al banco y, mientras no se
+    corrijan, la 2205 no coincide con las cuentas por pagar ni con el 1009."""
+    res = []
+    for nc in (session.query(Gasto).filter(Gasto.tipo_soporte == "NC", Gasto.forma_pago == "credito",
+                                           Gasto.referencia_id.isnot(None)).order_by(Gasto.fecha, Gasto.id)):
+        try:
+            if nc.forma_pago_nota_credito(nc.referencia, None) != "credito":
+                res.append(nc)
+        except ValueError:  # supera lo que queda de la factura
+            res.append(nc)
     return res
 
 
@@ -367,15 +424,7 @@ def cuentas_por_pagar_edades(session, al: date | None = None):
                 fila[nombre] += saldo
                 break
         fila["total"] += saldo
-    # Notas crédito a crédito sin factura asociada rebajan la cuenta por pagar del proveedor (coincide con 2205 y el 1009)
-    for nc in session.query(Gasto).options(selectinload(Gasto.proveedor)).filter(
-            Gasto.fecha <= al, Gasto.forma_pago == "credito", Gasto.tipo_soporte == "NC", Gasto.referencia_id.is_(None)):
-        clave = nc.proveedor_id or 0
-        fila = proveedores.get(clave)
-        if fila is None:
-            continue
-        fila["total"] -= nc.total
-        fila[EDADES_CXP[0][0]] -= nc.total
+    # Las notas crédito sin factura asociada ya rebajaron las facturas más antiguas en facturas_por_pagar
     proveedores = {k: f for k, f in proveedores.items() if f["total"] > 0}
     filas = sorted(proveedores.values(), key=lambda f: -f["total"])
     totales = {"total": sum((f["total"] for f in filas), CERO)}
@@ -386,8 +435,10 @@ def cuentas_por_pagar_edades(session, al: date | None = None):
 
 def gastos_por_proveedor(session, desde, hasta):
     totales = defaultdict(lambda: {"total": CERO, "iva": CERO, "n": 0, "proveedor": None})
-    for g in (session.query(Gasto).options(selectinload(Gasto.proveedor))
+    for g in (session.query(Gasto).options(selectinload(Gasto.proveedor), selectinload(Gasto.categoria))
               .filter(Gasto.fecha.between(desde, hasta))):
+        if reportes.es_activo_fijo(g.categoria):  # compra de un activo: no es gasto (se deprecia)
+            continue
         f = totales[g.proveedor_id or 0]
         f["proveedor"] = g.proveedor
         f["total"] += g.signo * (g.total - g.iva_desc_valor)
@@ -404,6 +455,8 @@ def gastos_por_categoria_mensual(session, anio: int):
     tabla = defaultdict(lambda: [CERO] * 12)
     for g in session.query(Gasto).options(selectinload(Gasto.categoria)).filter(
             Gasto.fecha.between(date(anio, 1, 1), date(anio, 12, 31))):
+        if reportes.es_activo_fijo(g.categoria):  # compra de un activo: no es gasto (se deprecia)
+            continue
         tabla[g.categoria.nombre][g.fecha.month - 1] += g.signo * (g.total - g.iva_desc_valor)
     filas = [(nombre, meses, sum(meses, CERO)) for nombre, meses in tabla.items()]
     filas.sort(key=lambda f: -f[2])
@@ -486,30 +539,47 @@ def presupuesto_vs_real(session, anio: int, corte: date | None = None):
     factor = Decimal((corte - inicio_anio).days + 1) / Decimal((fin_anio - inicio_anio).days + 1)
     pres = presupuesto_del_anio(session, anio)
     inicio = date(anio, 1, 1)
-    ingresos_real = impuestos.ingresos_brutos(session, inicio, corte)
+    # Lo real sale de la contabilidad causada (clase 4, sin el asiento de cierre), como el estado de resultados,
+    # y no de la base del SIMPLE, que puede estar en base de caja.
+    er = reportes.estado_resultados(session, inicio, corte)
+    ingresos_real = er["ingresos_op"] + er["ingresos_no_op"]
     filas = []
 
-    def fila(nombre, clave, real):
+    def fila(nombre, clave, real, inversion=False):
         anual = pres.get(clave, CERO)
         esperado = contab.redondear(anual * factor)
         filas.append({"concepto": nombre, "clave": clave, "anual": anual, "esperado": esperado, "real": real,
-                      "diferencia": real - esperado, "ejecucion_anual": _pct(real, anual), "ejecucion": _pct(real, esperado)})
+                      "diferencia": real - esperado, "ejecucion_anual": _pct(real, anual), "ejecucion": _pct(real, esperado),
+                      "inversion": inversion})
     fila("Ingresos", "ingresos", ingresos_real)
     reales = defaultdict(lambda: CERO)
     for g in session.query(Gasto).filter(Gasto.fecha.between(inicio, corte)):
         reales[g.categoria_id] += g.signo * (g.total - g.iva_desc_valor)
     categorias = session.query(CategoriaGasto).order_by(CategoriaGasto.nombre).all()
-    total_gasto_pres = CERO
-    total_gasto_real = CERO
+    total_gasto_pres = total_gasto_real = CERO
+    total_inv_pres = total_inv_real = CERO
     for c in categorias:
         clave = f"categoria:{c.id}"
         if clave in pres or reales.get(c.id):
-            fila(c.nombre, clave, reales.get(c.id, CERO))
-            total_gasto_pres += pres.get(clave, CERO)
-            total_gasto_real += reales.get(c.id, CERO)
+            # Las compras de activos fijos son inversión: van al balance y su gasto es la depreciación
+            inversion = reportes.es_activo_fijo(c)
+            fila(c.nombre, clave, reales.get(c.id, CERO), inversion)
+            if inversion:
+                total_inv_pres += pres.get(clave, CERO)
+                total_inv_real += reales.get(c.id, CERO)
+            else:
+                total_gasto_pres += pres.get(clave, CERO)
+                total_gasto_real += reales.get(c.id, CERO)
+    # Depreciación, gastos bancarios descontados de rendimientos y ajustes manuales: gastos contables sin factura
+    otros = er["gastos_admin"] + er["gastos_ventas"] + er["gastos_no_op"] - total_gasto_real
+    if otros:
+        fila("Depreciación y otros gastos contables", "otros_contables", otros)
+        total_gasto_real += otros
     return {"filas": filas, "meses": meses, "corte": corte, "categorias": categorias,
             "total_gastos_anual": total_gasto_pres, "total_gastos_real": total_gasto_real,
             "total_gastos_esperado": contab.redondear(total_gasto_pres * factor),
+            "total_inversion_anual": total_inv_pres, "total_inversion_real": total_inv_real,
+            "total_inversion_esperado": contab.redondear(total_inv_pres * factor),
             "utilidad_presupuestada": pres.get("ingresos", CERO) - total_gasto_pres,
             "utilidad_real": ingresos_real - total_gasto_real}
 

@@ -221,6 +221,10 @@ class DocumentoVenta(Base):
     reteiva_aplica: Mapped[bool] = mapped_column(Boolean, default=False)
     reteiva_valor: Mapped[Decimal] = mapped_column(Dinero, default=CERO)
     reteiva_fecha: Mapped[date | None] = mapped_column(Date)
+    # Solo NC: parte de la reteIVA de la factura afectada que esta nota reversa (proporcional al IVA que anula)
+    reteiva_reversada: Mapped[Decimal] = mapped_column(Dinero, default=CERO)
+    # Solo NC: fecha de esa reversión (la de la NC, o la de la retención si el cliente la practicó después)
+    reteiva_reversada_fecha: Mapped[date | None] = mapped_column(Date)
     cert_recibido: Mapped[bool] = mapped_column(Boolean, default=False)
     cert_archivo: Mapped[str | None] = mapped_column(String(250))
     xml_archivo: Mapped[str | None] = mapped_column(String(250))
@@ -235,6 +239,12 @@ class DocumentoVenta(Base):
     referencia: Mapped["DocumentoVenta | None"] = relationship(remote_side=[id])
     lineas: Mapped[list["LineaVenta"]] = relationship(cascade="all, delete-orphan")
     aplicaciones: Mapped[list["AplicacionRecaudo"]] = relationship(back_populates="documento")
+    cruces: Mapped[list["CruceAnticipo"]] = relationship(back_populates="documento")
+
+    @property
+    def fecha_reversion(self):
+        """Solo NC: fecha en que cuenta la reteIVA que reversa."""
+        return self.reteiva_reversada_fecha or self.fecha
 
     @property
     def signo(self):
@@ -273,14 +283,26 @@ class Recaudo(Base):
     banco: Mapped[Banco] = relationship()
     aplicaciones: Mapped[list["AplicacionRecaudo"]] = relationship(
         back_populates="recaudo", cascade="all, delete-orphan")
+    cruces: Mapped[list["CruceAnticipo"]] = relationship(back_populates="recaudo")
 
     @property
     def aplicado(self):
         return sum((a.valor for a in self.aplicaciones), CERO)
 
     @property
-    def sin_aplicar(self):
+    def cruzado(self):
+        """Parte del anticipo que se cruzó después con facturas (cada cruce con su propia fecha)."""
+        return sum((c.valor for c in self.cruces), CERO)
+
+    @property
+    def anticipo_inicial(self):
+        """Lo que quedó como anticipo (280505) en la fecha del recaudo."""
         return self.valor - self.aplicado
+
+    @property
+    def sin_aplicar(self):
+        """Anticipo todavía disponible para cruzar con facturas."""
+        return self.valor - self.aplicado - self.cruzado
 
 
 class AplicacionRecaudo(Base):
@@ -292,6 +314,22 @@ class AplicacionRecaudo(Base):
 
     recaudo: Mapped[Recaudo] = relationship(back_populates="aplicaciones")
     documento: Mapped[DocumentoVenta] = relationship(back_populates="aplicaciones")
+
+
+class CruceAnticipo(Base):
+    """Aplicación de un anticipo de cliente (lo que un recaudo dejó sin aplicar) a una factura. Es un documento propio,
+    con la fecha del cruce: no modifica el recaudo ni el periodo en que se recibió el dinero."""
+    __tablename__ = "cruces_anticipo"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    fecha: Mapped[date] = mapped_column(Date, index=True)
+    recaudo_id: Mapped[int] = mapped_column(ForeignKey("recaudos.id"))
+    documento_id: Mapped[int] = mapped_column(ForeignKey("documentos_venta.id"))
+    valor: Mapped[Decimal] = mapped_column(Dinero)
+    notas: Mapped[str | None] = mapped_column(Text)
+    creado: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+
+    recaudo: Mapped[Recaudo] = relationship(back_populates="cruces")
+    documento: Mapped[DocumentoVenta] = relationship(back_populates="cruces")
 
 
 class OtroIngreso(Base):
@@ -353,6 +391,9 @@ class CertificacionParticipacion(Base):
     referencia: Mapped[str | None] = mapped_column(String(80))
     notas: Mapped[str | None] = mapped_column(Text)
     soporte_archivo: Mapped[str | None] = mapped_column(String(250))
+    # Reconocida al importar un Formulario 2593: el ingreso ya se declaró en el bimestre de la certificación. En base
+    # caja cuenta en esa fecha y los pagos posteriores del gestor no se vuelven a sumar a los ingresos brutos.
+    declarada_2593: Mapped[bool] = mapped_column(Boolean, default=False)
     creado: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
 
     contrato: Mapped[ContratoParticipacion] = relationship(back_populates="certificaciones")
@@ -448,18 +489,41 @@ class Gasto(Base):
 
     @property
     def saldo(self):
+        # Solo las NC a crédito rebajan la cuenta por pagar (2205); la de contado es un reintegro al banco.
         if self.tipo_soporte == "NC":
             return CERO
-        return self.total - self.pagado - sum((n.total for n in self.notas_credito), CERO)
+        return self.total - self.pagado - sum((n.total for n in self.notas_credito if n.forma_pago == "credito"), CERO)
 
     def saldo_al(self, al):
-        """Saldo por pagar a una fecha: total menos pagos y notas crédito asociadas hasta esa fecha (una sola
-        fórmula para la pantalla del gasto, cuentas por pagar, flujo de caja y exógena 1009)."""
+        """Saldo por pagar a una fecha: total menos pagos y notas crédito a crédito asociadas hasta esa fecha (una
+        sola fórmula para la pantalla del gasto, cuentas por pagar, flujo de caja y exógena 1009)."""
         if self.tipo_soporte == "NC" or self.forma_pago != "credito":
             return CERO
         pagado = sum((p.valor for p in self.pagos if p.fecha <= al), CERO)
-        notas = sum((n.total for n in self.notas_credito if n.fecha <= al), CERO)
+        notas = sum((n.total for n in self.notas_credito if n.fecha <= al and n.forma_pago == "credito"), CERO)
         return self.total - pagado - notas
+
+    def forma_pago_nota_credito(self, ref, pedida):
+        """Forma de pago que le corresponde a esta NC de proveedor frente a su factura `ref`: a crédito si cabe en lo
+        que la factura a crédito tiene por pagar (rebaja 2205); de contado si la factura es de contado o ya está
+        pagada en esa parte (reintegro al banco). ValueError si supera la factura o si se pidió a crédito una NC
+        que no cabe en lo pendiente."""
+        otras = [n for n in ref.notas_credito if n is not self and (self.id is None or n.id != self.id)]
+        if self.total > ref.total - sum((n.total for n in otras), CERO):
+            raise ValueError("La nota crédito supera el valor pendiente de la factura del proveedor.")
+        if ref.forma_pago == "credito":
+            pendiente = (ref.total - sum((p.valor for p in ref.pagos), CERO)
+                         - sum((n.total for n in otras if n.forma_pago == "credito"), CERO))
+            if self.total <= pendiente:
+                return "credito"
+            if pedida == "credito":
+                raise ValueError("La factura ya está pagada en esa parte: registre la nota crédito de contado con el banco "
+                                 "donde el proveedor reintegró el dinero (o divídala: lo pendiente a crédito y el resto de "
+                                 "contado).")
+        elif pedida == "credito":
+            raise ValueError("La factura del proveedor es de contado: registre la nota crédito de contado con el banco "
+                             "donde el proveedor reintegró el dinero.")
+        return "contado"
 
 
 class PagoGasto(Base):

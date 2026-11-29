@@ -5,12 +5,13 @@ from decimal import Decimal
 from sqlalchemy import event, inspect
 
 from .models import (Asiento, Banco, Bitacora, CategoriaGasto, CertificacionParticipacion, Config, ContratoParticipacion,
-                     DocumentoVenta, Gasto, MovimientoBanco, OtroIngreso, PagoGasto, PagoImpuesto, PagoParticipacion,
+                     CruceAnticipo, DocumentoVenta, Gasto, MovimientoBanco, OtroIngreso, PagoGasto, PagoImpuesto, PagoParticipacion,
                      Recaudo, Tercero, Vencimiento)
 
 VIGILADOS = {
     DocumentoVenta: ("Factura de venta", lambda o: f"{o.tipo} {o.numero}"),
     Recaudo: ("Recaudo", lambda o: f"{o.fecha} {o.valor}"),
+    CruceAnticipo: ("Cruce de anticipo", lambda o: f"{o.fecha} {o.valor}"),
     Gasto: ("Gasto", lambda o: f"{o.numero or o.tipo_soporte} {o.fecha} {o.total}"),
     PagoGasto: ("Pago a proveedor", lambda o: f"{o.fecha} {o.valor}"),
     PagoImpuesto: ("Pago de impuesto", lambda o: f"{o.formulario} {o.anio} {o.fecha}"),

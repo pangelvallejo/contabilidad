@@ -6,6 +6,7 @@ import shutil
 from pathlib import Path
 
 from . import contab
+from .db import soltar_bloqueo
 from .importacion import importar_archivo
 
 
@@ -17,6 +18,7 @@ def carpeta(session) -> Path | None:
 def revisar(session):
     """Importa los archivos nuevos de la carpeta. Devuelve lista de (archivo, ok, mensaje)."""
     base = carpeta(session)
+    soltar_bloqueo(session)  # la carpeta puede estar en OneDrive o en la red: sin retener la base al recorrerla
     resultados = []
     try:
         if base is None or not base.is_dir():

@@ -21,21 +21,40 @@ def opciones_pago(s):
     return ops
 
 
-def _contexto_form(s):
-    return {"categorias": s.query(CategoriaGasto).filter_by(activa=True).order_by(CategoriaGasto.nombre).all(),
-            "proveedores": s.query(Tercero).filter_by(es_proveedor=True).order_by(Tercero.nombre).all(),
-            "opciones_pago": opciones_pago(s), "tipos": TIPOS_SOPORTE,
-            "facturas_proveedor": s.query(Gasto).filter(Gasto.tipo_soporte != "NC", Gasto.proveedor_id.isnot(None))
-            .order_by(Gasto.fecha.desc()).limit(300).all(),
-            "asuntos": s.query(Asunto).options(selectinload(Asunto.cliente)).filter_by(estado="abierto")
-            .order_by(Asunto.nombre).all()}
+def _contexto_form(s, gastos=()):
+    """Opciones de los formularios. A las listas filtradas (categorías activas, proveedores, asuntos abiertos, últimas
+    facturas) se agregan los valores actuales de los gastos que se muestran: si no, al guardar el navegador enviaría
+    otra opción y el gasto perdería en silencio su categoría, proveedor, asunto o factura asociada."""
+    ctx = {"categorias": s.query(CategoriaGasto).filter_by(activa=True).order_by(CategoriaGasto.nombre).all(),
+           "proveedores": s.query(Tercero).filter_by(es_proveedor=True).order_by(Tercero.nombre).all(),
+           "opciones_pago": opciones_pago(s), "tipos": TIPOS_SOPORTE,
+           "facturas_proveedor": s.query(Gasto).filter(Gasto.tipo_soporte != "NC", Gasto.proveedor_id.isnot(None))
+           .order_by(Gasto.fecha.desc()).limit(300).all(),
+           "asuntos": s.query(Asunto).options(selectinload(Asunto.cliente)).filter_by(estado="abierto")
+           .order_by(Asunto.nombre).all()}
+    for g in gastos:
+        for clave, actual in (("categorias", g.categoria), ("proveedores", g.proveedor), ("asuntos", g.asunto),
+                              ("facturas_proveedor", g.referencia)):
+            if actual is not None and actual not in ctx[clave]:
+                ctx[clave].append(actual)
+        # La cuenta de pago (p. ej. un banco que se desactivó): sin ella el gasto pasaría al primer banco de la lista
+        if g.cuenta_pago and g.cuenta_pago not in {cta for cta, _ in ctx["opciones_pago"]}:
+            banco = s.query(Banco).filter_by(cuenta=g.cuenta_pago).first()
+            cuenta = s.get(Cuenta, g.cuenta_pago)
+            nombre = banco.nombre if banco else (cuenta.nombre if cuenta else g.cuenta_pago)
+            ctx["opciones_pago"].append((g.cuenta_pago, nombre))
+    return ctx
 
 
 @bp.route("/gastos")
 def lista():
     s = Session()
     anio = anio_arg()
-    q = s.query(Gasto).filter(Gasto.fecha.between(date(anio, 1, 1), date(anio, 12, 31)))
+    # anio=todos: sin límite de año (los enlaces de pendientes del tablero cuentan todos los años)
+    todos = request.args.get("anio") == "todos"
+    q = s.query(Gasto)
+    if not todos:
+        q = q.filter(Gasto.fecha.between(date(anio, 1, 1), date(anio, 12, 31)))
     categoria_id = request.args.get("categoria", type=int)
     if categoria_id:
         q = q.filter(Gasto.categoria_id == categoria_id)
@@ -58,11 +77,12 @@ def lista():
                   g.categoria.nombre, g.categoria.cuenta, g.descripcion or "", g.signo * g.subtotal, g.signo * g.iva,
                   g.signo * g.iva_desc_valor, g.signo * g.otros_impuestos, g.signo * g.total,
                   g.saldo if g.tipo_soporte != "NC" else 0, g.cufe or ""] for g in gastos]
-        return descargar(exportar.excel({"Gastos": (enc, datos)}), f"gastos_{anio}.xlsx", XLSX)
+        return descargar(exportar.excel({"Gastos": (enc, datos)}), f"gastos_{'todos' if todos else anio}.xlsx", XLSX)
     totales = {k: sum((g.signo * getattr(g, k) for g in gastos), CERO)
                for k in ("subtotal", "iva", "iva_desc_valor", "total")}
     gastos, pagina, paginas = paginar_lista(gastos)
-    return render_template("gastos/lista.html", gastos=gastos, totales=totales, anio=anio, pagina=pagina, paginas=paginas,
+    return render_template("gastos/lista.html", gastos=gastos, totales=totales, anio=anio, todos=todos,
+                           pagina=pagina, paginas=paginas,
                            categorias=s.query(CategoriaGasto).order_by(CategoriaGasto.nombre).all(),
                            categoria_id=categoria_id, tipos=TIPOS_SOPORTE)
 
@@ -99,12 +119,28 @@ def _proveedor_desde_form(s):
 
 
 def _cuenta_de_pago(s, codigo):
-    """Cuenta de caja o bancos (clase 11, de movimiento) con la que se pagó; si no, un mensaje claro."""
+    """Cuenta de caja o bancos (clase 11, de movimiento) con la que se pagó, o el reembolso al socio que pagó de su
+    bolsillo (235505); si no, un mensaje claro."""
     with s.no_autoflush:
         cta = s.get(Cuenta, codigo or "")
-    if cta is None or not cta.movimiento or not cta.codigo.startswith("11"):
+    if cta is None or not cta.movimiento or not (cta.codigo.startswith("11") or cta.codigo == contab.CTA_SOCIOS):
         raise ValueError("Elija la cuenta con la que se pagó (caja o un banco).")
     return cta.codigo
+
+
+def _validar_factura_con_nc(g):
+    """Una factura con notas crédito no puede dejar la cuenta por pagar (2205) en negativo sin que ningún informe lo
+    muestre: ni pasar a contado con NC a crédito, ni quedar con un total menor que lo pagado más sus notas crédito."""
+    if g.tipo_soporte == "NC" or not g.notas_credito:
+        return
+    nc_credito = sum((n.total for n in g.notas_credito if n.forma_pago == "credito"), CERO)
+    if g.forma_pago == "contado" and nc_credito:
+        raise ValueError("La factura tiene notas crédito que rebajan su cuenta por pagar; elimínelas o ajústelas antes "
+                         "de marcarla de contado.")
+    if g.total < sum((n.total for n in g.notas_credito), CERO) or (
+            g.forma_pago == "credito" and g.total < sum((p.valor for p in g.pagos), CERO) + nc_credito):
+        raise ValueError("El total no puede ser menor que lo ya pagado más las notas crédito asociadas; ajuste primero "
+                         "los pagos o las notas crédito.")
 
 
 def _llenar_gasto(s, g):
@@ -135,17 +171,11 @@ def _llenar_gasto(s, g):
         if ref is not None and ref.tipo_soporte == "NC":
             ref = None
         if ref is not None:
-            otras = sum((n.total for n in s.query(Gasto).filter(Gasto.referencia_id == ref.id, Gasto.id != (g.id or 0))),
-                        CERO)
-            if g.total > ref.total - otras:
-                raise ValueError("La nota crédito supera el valor pendiente de la factura del proveedor.")
-            pendiente = ref.total - otras - ref.pagado
-            if ref.forma_pago == "credito" and g.total <= pendiente:
-                g.forma_pago = "credito"  # rebaja la cuenta por pagar de esa factura; no es un reintegro al banco
-            elif ref.forma_pago == "credito" and g.forma_pago == "credito":
-                raise ValueError("La factura ya está pagada en esa parte: registre la nota crédito de contado con el banco "
-                                 "donde el proveedor reintegró el dinero.")
+            # A crédito si cabe en lo pendiente (rebaja la cuenta por pagar); si no, reintegro al banco
+            g.forma_pago = g.forma_pago_nota_credito(ref, g.forma_pago)
         g.referencia = ref
+    else:
+        g.referencia = None  # solo una NC afecta una factura: si dejó de serlo, la factura recupera su saldo
     g.cuenta_pago = _cuenta_de_pago(s, request.form.get("cuenta_pago")) if g.forma_pago == "contado" else None
     g.notas = request.form.get("notas") or None
     g.recurrente = check("recurrente")
@@ -227,8 +257,14 @@ def revisar():
                     raise ValueError("forma de pago no válida")
                 if forma == "contado" and g.pagos:
                     raise ValueError("tiene pagos registrados; elimínelos antes de marcarlo de contado")
+                conciliado_antes = (g.forma_pago, g.cuenta_pago)
+                if g.tipo_soporte == "NC" and g.referencia is not None:
+                    forma = g.forma_pago_nota_credito(g.referencia, forma)  # la misma regla que el formulario
                 g.forma_pago = forma
+                _validar_factura_con_nc(g)
                 g.cuenta_pago = _cuenta_de_pago(s, request.form.get(f"cuenta_{gid}")) if g.forma_pago == "contado" else None
+                bancos.exigir_sin_conciliar(s, "gasto", g.id, conciliado_antes, (g.forma_pago, g.cuenta_pago),
+                                            fecha_antes=g.fecha)
                 g.recurrente = request.form.get(f"rec_{gid}") == "on"
                 g.revisado = True
                 s.flush()
@@ -244,7 +280,7 @@ def revisar():
         return redirect(url_for("gastos.revisar") if s.query(Gasto).filter_by(revisado=False).count()
                         else url_for("gastos.lista"))
     pendientes = s.query(Gasto).filter_by(revisado=False).order_by(Gasto.fecha.desc()).limit(200).all()
-    return render_template("gastos/revisar.html", gastos=pendientes, **_contexto_form(s))
+    return render_template("gastos/revisar.html", gastos=pendientes, **_contexto_form(s, pendientes))
 
 
 @bp.route("/gastos/<int:id>", methods=["GET", "POST"])
@@ -293,7 +329,15 @@ def detalle(id):
             categoria_anterior, fecha_anterior = g.categoria.cuenta, g.fecha
             # Datos con efecto tributario (exógena, IVA) aunque no cambien el asiento: respetan el periodo bloqueado
             antes = (g.subtotal, g.iva, g.otros_impuestos, g.iva_descontable, g.categoria_id, g.tipo_soporte, g.fecha)
+            if g.tipo_soporte != "NC" and request.form.get("tipo_soporte") == "NC" and (g.pagos or g.notas_credito):
+                # Sus pagos y notas crédito quedarían colgados de una NC y su efecto en 2205 no saldría en ningún informe
+                raise ValueError("La factura tiene pagos o notas crédito asociadas; elimínelos antes de cambiarla a "
+                                 "nota crédito.")
+            conciliado_antes = (g.total, g.forma_pago, g.cuenta_pago, g.fecha, g.tipo_soporte == "NC")
             _llenar_gasto(s, g)
+            bancos.exigir_sin_conciliar(s, "gasto", g.id, conciliado_antes,
+                                        (g.total, g.forma_pago, g.cuenta_pago, g.fecha, g.tipo_soporte == "NC"),
+                                        fecha_antes=fecha_anterior)
             if (g.subtotal, g.iva, g.otros_impuestos, g.iva_descontable, g.categoria_id, g.tipo_soporte, g.fecha) != antes:
                 contab.verificar_periodo(s, fecha_anterior)
                 if g.fecha != fecha_anterior:
@@ -306,6 +350,7 @@ def detalle(id):
                 raise ValueError("El gasto tiene pagos registrados; elimínelos antes de marcarlo de contado.")
             if g.forma_pago == "credito" and g.pagos and g.total < sum((p.valor for p in g.pagos), CERO):
                 raise ValueError("El total no puede ser menor que lo ya pagado; ajuste primero los pagos.")
+            _validar_factura_con_nc(g)
             s.flush()
             s.refresh(g)
             contab.contabilizar_gasto(s, g)
@@ -318,4 +363,4 @@ def detalle(id):
             g = s.get(Gasto, id)
     asientos = s.query(Asiento).filter(Asiento.origen.in_(
         [f"gasto:{g.id}"] + [f"pagogasto:{p.id}" for p in g.pagos])).order_by(Asiento.fecha).all()
-    return render_template("gastos/form.html", g=g, form={}, asientos=asientos, **_contexto_form(s))
+    return render_template("gastos/form.html", g=g, form={}, asientos=asientos, **_contexto_form(s, [g]))

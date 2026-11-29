@@ -178,9 +178,12 @@ def paquete():
                          [[a.fecha, f"{a.tipo}-{a.numero}", a.descripcion, m.cuenta, m.cuenta_rel.nombre,
                            m.tercero.nit if m.tercero else "", m.tercero.nombre if m.tercero else "", m.debito, m.credito]
                           for a in asientos for m in a.lineas]),
-        "Ventas": (["Tipo", "Número", "Fecha", "Cliente", "NIT", "Base", "IVA", "Total", "ReteIVA", "CUFE"],
-                   [[d.tipo, d.numero, d.fecha, d.cliente.nombre, d.cliente.nit, d.signo * d.ingreso, d.signo * d.iva,
-                     d.signo * d.total, d.reteiva_valor if d.reteiva_aplica else 0, d.cufe or ""] for d in ventas]),
+        # Las anuladas se listan (consecutivo completo) pero en cero, como en los estados del mismo libro
+        "Ventas": (["Tipo", "Número", "Fecha", "Cliente", "NIT", "Base", "IVA", "Total", "ReteIVA", "CUFE", "Estado"],
+                   [[d.tipo, d.numero, d.fecha, d.cliente.nombre, d.cliente.nit]
+                    + ([0, 0, 0, 0] if d.anulada else [d.signo * d.ingreso, d.signo * d.iva, d.signo * d.total,
+                                                       d.reteiva_valor if d.reteiva_aplica else 0])
+                    + [d.cufe or "", "Anulada" if d.anulada else "Vigente"] for d in ventas]),
         "Gastos": (["Fecha", "Número", "Proveedor", "NIT", "Categoría", "Cuenta", "Base", "IVA", "IVA descontable",
                     "Total", "CUFE"],
                    [[g.fecha, g.numero or "", g.proveedor.nombre if g.proveedor else "",
@@ -198,9 +201,11 @@ def paquete():
             ["Fecha", "Contrato", "Socio gestor", "NIT", "Periodo desde", "Periodo hasta", "Ingreso reconocido",
              "Cobrado", "Por cobrar", "Referencia"],
             [[c.fecha, c.contrato.nombre, c.contrato.gestor.nombre, c.contrato.gestor.nit, c.periodo_desde or "",
-              c.periodo_hasta or "", c.valor, c.cobrado, c.saldo, c.referencia or ""] for c in certs]),
+              c.periodo_hasta or "", c.valor, cob, c.valor - cob, c.referencia or ""]
+             for c in certs for cob in [sum((p.valor for p in c.pagos if p.fecha <= hasta), CERO)]]),  # al corte
         "IVA": (["Concepto", "Valor"],
-                [["Ingresos gravados", iva.ingresos_gravados], ["IVA generado", iva.iva_generado_neto],
+                [["Ingresos gravados", iva.ingresos_gravados], ["Ingresos sin IVA", iva.ingresos_no_gravados],
+                 ["IVA generado", iva.iva_generado_neto],
                  ["IVA descontable", iva.iva_descontable], ["ReteIVA", iva.reteiva], ["Neto", iva.neto]]),
         "Cartera": (["Cliente", "NIT", "Total por cobrar"], [[f["cliente"].nombre, f["cliente"].nit, f["total"]] for f in cart]),
     }
@@ -291,11 +296,20 @@ def asiento(id=None):
             for cta, *_ in lineas:
                 if cta not in validas:
                     raise contab.ErrorContable(f"La cuenta {cta} no existe o no recibe movimientos.")
+            huella_antes = None
+            if a is not None:
+                from .. import bancos
+                huella_antes = bancos.huella_asiento(a.fecha, [(l.cuenta, l.debito, l.credito) for l in a.lineas])
             nuevo = contab.guardar_asiento(s, origen=None, tipo="AJ", fecha=fecha_arg("fecha", date.today()),
                                            descripcion=request.form.get("descripcion") or "Asiento manual",
                                            tercero_id=None, lineas=lineas, asiento=a)
             if nuevo is None:
                 raise contab.ErrorContable("El asiento no tiene movimientos.")
+            if huella_antes is not None:
+                # Ya guardado (sin confirmar): debe seguir coincidiendo con la línea del extracto conciliada
+                bancos.exigir_sin_conciliar(s, "asiento", a.id, huella_antes,
+                                            bancos.huella_asiento(fecha_arg("fecha", date.today()), lineas),
+                                            fecha_antes=huella_antes[0])
             s.commit()
             flash("Asiento guardado.", "ok")
             return redirect(url_for("contabilidad.asiento", id=nuevo.id))
@@ -305,6 +319,25 @@ def asiento(id=None):
             a = s.get(Asiento, id) if id else None
     return render_template("contabilidad/asiento.html", a=a, cuentas=_cuentas_movimiento(s),
                            terceros=s.query(Tercero).order_by(Tercero.nombre).all())
+
+
+def _uso_automatico(s, codigo):
+    """Por qué los asientos automáticos registran en esta cuenta (o None). Si se le crearan subcuentas dejaría de
+    ser de movimiento, pero bancos, categorías y causaciones seguirían apuntando a ella."""
+    from .. import planeacion
+    from ..models import Banco, CategoriaGasto, OtroIngreso
+    banco = s.query(Banco).filter_by(cuenta=codigo).first()
+    if banco is not None:
+        return f"es la cuenta del banco «{banco.nombre}»"
+    cat = s.query(CategoriaGasto).filter_by(cuenta=codigo).first()
+    if cat is not None:
+        return f"la usa la categoría de gasto «{cat.nombre}»"
+    fijas = {v for k, v in vars(contab).items() if k.startswith("CTA_") and isinstance(v, str)}
+    fijas |= {reportes.CTA_RESULTADOS_ANTERIORES, "371005", "421005"}
+    fijas |= set(planeacion.CTA_DEPRECIACION_GASTO.values()) | set(planeacion.CTA_DEPRECIACION_ACUM.values())
+    if codigo in fijas or s.query(OtroIngreso.id).filter_by(cuenta=codigo).first() is not None:
+        return "la usa el programa en sus asientos automáticos"
+    return None
 
 
 @bp.route("/puc", methods=["GET", "POST"])
@@ -332,6 +365,12 @@ def puc():
                     if s.query(Movimiento).filter_by(cuenta=padre.codigo).first():
                         flash(f"La cuenta {padre.codigo} ya tiene movimientos; no se le pueden crear subcuentas.",
                               "error")
+                        return redirect(url_for("contabilidad.puc"))
+                    uso = _uso_automatico(s, padre.codigo)
+                    if uso:
+                        flash(f"La cuenta {padre.codigo} {uso}: si se le crean subcuentas deja de recibir "
+                              "movimientos y los asientos automáticos quedarían en una cuenta que no se puede usar. "
+                              "Cree la cuenta al mismo nivel (otra subcuenta de la cuenta mayor).", "error")
                         return redirect(url_for("contabilidad.puc"))
                     padre.movimiento = False
                 s.add(Cuenta(codigo=codigo, nombre=nombre, naturaleza=padre.naturaleza, movimiento=True))

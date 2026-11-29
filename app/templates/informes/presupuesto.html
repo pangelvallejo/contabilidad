@@ -22,13 +22,17 @@
   <table>
     <tr><th>Concepto</th><th class="n">Presupuesto anual</th><th class="n">Esperado a la fecha{% if pr.meses %} ({{ pr.meses }} mes{{ 'es' if pr.meses != 1 }}){% endif %}</th><th class="n">Real</th><th class="n">Diferencia</th><th class="n">Ejecución</th><th class="n">Ejec. anual</th></tr>
     {% for f in pr.filas %}
-    <tr class="{{ 'grupo' if f.clave == 'ingresos' }}"><td>{{ f.concepto }}</td><td class="n">{{ f.anual|pesos }}</td><td class="n">{{ f.esperado|pesos }}</td><td class="n">{{ f.real|pesos }}</td>
+    <tr class="{{ 'grupo' if f.clave == 'ingresos' }}"><td>{{ f.concepto }}{% if f.inversion %} <span class="etiqueta">inversión</span>{% endif %}</td><td class="n">{{ f.anual|pesos }}</td><td class="n">{{ f.esperado|pesos }}</td><td class="n">{{ f.real|pesos }}</td>
       <td class="n" style="color:{{ 'var(--ok)' if (f.diferencia >= 0) == (f.clave == 'ingresos') else 'var(--crit)' }}">{{ f.diferencia|pesos }}</td>
       <td class="n">{{ f.ejecucion|pct1 }}</td><td class="n">{{ f.ejecucion_anual|pct1 }}</td></tr>
     {% endfor %}
-    <tr class="total"><td>Total gastos</td><td class="n">{{ pr.total_gastos_anual|pesos }}</td><td class="n">{{ pr.total_gastos_esperado|pesos }}</td><td class="n">{{ pr.total_gastos_real|pesos }}</td><td class="n">{{ (pr.total_gastos_real - pr.total_gastos_esperado)|pesos }}</td><td colspan="2"></td></tr>
+    <tr class="total"><td>Total gastos{% if pr.total_inversion_anual or pr.total_inversion_real %} (sin activos fijos){% endif %}</td><td class="n">{{ pr.total_gastos_anual|pesos }}</td><td class="n">{{ pr.total_gastos_esperado|pesos }}</td><td class="n">{{ pr.total_gastos_real|pesos }}</td><td class="n">{{ (pr.total_gastos_real - pr.total_gastos_esperado)|pesos }}</td><td colspan="2"></td></tr>
     <tr class="total"><td>Utilidad (ingresos − gastos)</td><td class="n">{{ pr.utilidad_presupuestada|pesos }}</td><td></td><td class="n">{{ pr.utilidad_real|pesos }}</td><td colspan="3"></td></tr>
+    {% if pr.total_inversion_anual or pr.total_inversion_real %}
+    <tr><td>Inversión en activos fijos (va al balance; su gasto es la depreciación)</td><td class="n">{{ pr.total_inversion_anual|pesos }}</td><td class="n">{{ pr.total_inversion_esperado|pesos }}</td><td class="n">{{ pr.total_inversion_real|pesos }}</td><td class="n">{{ (pr.total_inversion_real - pr.total_inversion_esperado)|pesos }}</td><td colspan="2"></td></tr>
+    {% endif %}
   </table>
+  <p class="nota">Lo real sale de la contabilidad causada, igual que el estado de resultados: la utilidad real coincide con la utilidad antes de impuestos.</p>
   {% else %}<p class="vacio">Aún no hay presupuesto ni gastos para {{ anio }}. Pulse "Definir presupuesto".</p>{% endif %}
 </div>
 {% endblock %}

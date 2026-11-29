@@ -14,6 +14,7 @@ from email.message import EmailMessage
 from email.utils import formataddr
 
 from . import contab
+from .db import soltar_bloqueo
 from .importacion import importar_archivo
 from .models import CorreoProcesado
 
@@ -69,6 +70,7 @@ def _servidor(nombre):
 
 def conectar(session):
     c = configuracion(session)
+    soltar_bloqueo(session)  # la conexión al buzón puede tardar: sin retener la base mientras tanto
     host, puerto = _servidor(c["correo_servidor"])
     imap = imaplib.IMAP4_SSL(host, puerto, timeout=15)
     imap.login(c["correo_usuario"], c["correo_clave"])
@@ -121,6 +123,7 @@ def enviar(session, para, asunto, cuerpo, adjuntos=()):
         tipo, _, subtipo = (mime or "application/octet-stream").partition("/")
         msg.add_attachment(datos, maintype=tipo, subtype=subtipo, filename=nombre)
     host, puerto, ssl = _smtp(c)
+    soltar_bloqueo(session)  # el envío puede tardar: sin retener la base mientras tanto
     try:
         if ssl:
             with smtplib.SMTP_SSL(host, puerto, timeout=20) as smtp:
@@ -229,7 +232,10 @@ def _adjuntos(msg):
 def revisar(session, limite=50) -> ResultadoCorreo:
     """Busca mensajes recientes con adjuntos XML/ZIP y los importa como gastos."""
     res = ResultadoCorreo()
+    # Lo que se necesita de la base se lee antes de conectar (que suelta el bloqueo); después solo hay escrituras
+    # cortas, una por mensaje.
     try:
+        procesados = {m.mensaje_id for m in session.query(CorreoProcesado.mensaje_id)}
         imap, c = conectar(session)
     except Exception as e:  # noqa: BLE001
         res.error = f"No se pudo conectar al correo: {explicar_error(e)}"
@@ -253,7 +259,6 @@ def revisar(session, limite=50) -> ResultadoCorreo:
             res.error = "La búsqueda en el buzón falló."
             return res
         ids = datos[0].split()
-        procesados = {m.mensaje_id for m in session.query(CorreoProcesado.mensaje_id)}
         cabeceras = _cabeceras(imap, ids)  # un FETCH por cada 300 mensajes, no uno por mensaje
         nuevos = 0
         for uid in ids:  # del más antiguo al más reciente; se procesan hasta `limite` mensajes nuevos por revisión

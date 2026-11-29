@@ -514,8 +514,13 @@ def test_editar_recaudo_aplica_anticipo(cliente_web, s):
     rec = s.query(Recaudo).one()
     assert rec.sin_aplicar == D("1190000") and reportes.saldo_cuenta(s, "280505") == D("-1190000")
     assert cliente_web.get(f"/recaudos/{rec.id}").status_code == 200
+    # El anticipo de agosto no se aplica editando el recaudo (la factura es de septiembre): se cruza desde la
+    # factura, con fecha propia (auditoría 1.6.0)
     r = cliente_web.post(f"/recaudos/{rec.id}", data={"guardar": "1", "fecha": "2026-08-20", "banco_id": "1",
                                                       "valor": "1190000", f"aplicar_{doc.id}": "1190000"})
+    assert r.status_code == 200 and "posterior al recaudo" in r.get_data(as_text=True)
+    r = cliente_web.post(f"/ventas/{doc.id}/anticipo", data={"recaudo_id": rec.id, "valor": "1190000",
+                                                              "fecha": "2026-09-01"})
     assert r.status_code == 302
     s.expire_all()
     doc = s.get(DocumentoVenta, doc.id)
@@ -999,7 +1004,8 @@ def test_tercera_auditoria_nc_proveedor_reteiva_y_validaciones(cliente_web, s):
     s.expire_all()
     assert s.get(Gasto, g.id).saldo == 0 and reportes.saldo_cuenta(s, "220505") == 0
     assert "INM-06" not in cliente_web.get("/gastos?por_pagar=1&anio=2026").data.decode()
-    # ReteIVA se cruza contra el IVA generado al pagar el 2593; anticipo de enero va al pasivo
+    # ReteIVA se cruza contra el IVA generado al pagar el 2593; el anticipo de enero, sin el año causado todavía,
+    # queda como anticipo (135595) y no deja la 240405 con saldo débito
     importar(s, "v.xml", factura_venta("ALC-9", "2026-11-03", GRAN_CONTRIBUYENTE, 5_000_000, reteiva=142500))
     cliente_web.post("/impuestos/pago", data={"formulario": "2593", "anio": "2026", "bimestre": "6", "fecha": "2027-01-21",
                                               "valor_simple": "295000", "valor_iva": "808000", "banco_id": "1"})
@@ -1007,7 +1013,7 @@ def test_tercera_auditoria_nc_proveedor_reteiva_y_validaciones(cliente_web, s):
     # 2408: −950.000 generado + 142.500 reteIVA cruzada + 808.000 pagado (redondeo a miles) + 285.000 descontable
     # del bimestre 3 aún sin declarar = 285.500 débito
     assert reportes.saldo_cuenta(s, "2408") == D("285500")
-    assert reportes.saldo_cuenta(s, "240405") == D("295000") and reportes.saldo_cuenta(s, "135595") == 0
+    assert reportes.saldo_cuenta(s, "240405") == 0 and reportes.saldo_cuenta(s, "135595") == D("295000")
     # 'Otro ingreso' desde el banco solo a cuentas de movimiento de ingreso/pasivo/patrimonio
     from app import bancos
     bancos.importar_extracto(s, s.get(Banco, 1), "e.csv", b"Fecha;Descripcion;Valor\n05/01/2027;ABONO;1000\n")

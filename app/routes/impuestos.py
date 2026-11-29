@@ -38,7 +38,9 @@ def iva_detalle(anio, bim):
                                   g.signo * g.iva, g.signo * g.iva_desc_valor] for g in r.gastos]),
             "ReteIVA": (["Factura", "Fecha retención", "Cliente", "NIT", "Valor", "Certificado"],
                         [[v.numero, v.reteiva_fecha or v.fecha, v.cliente.nombre, v.cliente.nit, v.reteiva_valor,
-                          "Sí" if v.cert_recibido else "No"] for v in r.retenciones]),
+                          "Sí" if v.cert_recibido else "No"] if v.tipo != "NC" else
+                         [v.numero, v.fecha_reversion, v.cliente.nombre, v.cliente.nit, -v.reteiva_reversada,
+                          "Reversión por nota crédito"] for v in r.retenciones]),
         }
         return descargar(exportar.excel(hojas), f"iva_{anio}_bimestre{bim}.xlsx", XLSX)
     return render_template("impuestos/iva_detalle.html", r=r, anio=anio, bim=bim,
@@ -70,11 +72,23 @@ def registrar_pago():
             raise ValueError("Los valores pagados deben ser positivos.")
         if p.formulario not in ("2593", "260", "300") or (p.formulario == "2593" and p.bimestre not in BIMESTRES):
             raise ValueError("Formulario o bimestre no válido.")
+        if p.formulario == "2593":
+            # Los aportes a pensión descontados en el recibo (art. 903 par. 4 E.T.) reducen el impuesto del F260;
+            # el ICA consolidado y los ingresos declarados son informativos (el ICA ya va en el anticipo pagado).
+            for campo in ("aportes_pension", "componente_ica", "ingresos_declarados"):
+                if request.form.get(campo, "").strip():
+                    valor = dinero(campo)
+                    if valor < 0:
+                        raise ValueError("Los aportes a pensión, el ICA y los ingresos declarados no pueden ser negativos.")
+                    setattr(p, campo, valor)
         p.archivo = archivos.guardar_upload("impuestos", request.files.get("archivo"))
         s.add(p)
         s.flush()
         s.refresh(p)
         contab.contabilizar_pago_impuesto(s, p)
+        if p.formulario == "2593" and p.fecha.year > p.anio:
+            # Un 2593 de enero con fecha anterior a otro ya registrado: todos se reparten de nuevo en orden de fecha
+            contab.recontabilizar_2593_despues_del_anio(s, p.anio)
         if p.formulario == "2593":
             v = (s.query(Vencimiento).filter(Vencimiento.obligacion.like("Recibo 2593%"),
                                              Vencimiento.periodo.like(f"Bimestre {p.bimestre} %{p.anio}")).first())
@@ -102,12 +116,15 @@ def eliminar_pago(id):
         llevaba_reteiva = p.formulario == "2593" and bool(p.bimestre) and contab.pago_lleva_reteiva(s, p)
         bancos.liberar(s, "impuesto", p.id)
         contab.borrar_asientos(s, f"impuesto:{p.id}")
-        anio, bimestre, formulario = p.anio, p.bimestre, p.formulario
+        anio, bimestre, formulario, despues = p.anio, p.bimestre, p.formulario, p.fecha.year > p.anio
         s.delete(p)
         s.flush()
         if formulario == "2593" and bimestre:
             if llevaba_reteiva:
                 contab.recontabilizar_pagos_bimestre(s, anio, bimestre)  # el siguiente pago asume la reteIVA
+            if despues:
+                # Los demás 2593 del año pagados en enero se reparten de nuevo entre el pasivo y el saldo a favor
+                contab.recontabilizar_2593_despues_del_anio(s, anio)
             if not s.query(PagoImpuesto).filter_by(formulario="2593", anio=anio, bimestre=bimestre).first():
                 v = (s.query(Vencimiento).filter(Vencimiento.obligacion.like("Recibo 2593%"),
                                                  Vencimiento.periodo.like(f"Bimestre {bimestre} %{anio}")).first())
@@ -140,7 +157,12 @@ def f260():
         return redirect(url_for("impuestos.f260", anio=anio))
     dec = impuestos.declaracion_simple(s, anio)
     pagos = s.query(PagoImpuesto).filter_by(formulario="260", anio=anio).all()
+    # Año cerrado: se muestran las cifras guardadas al causar. Si no las hay (causado con una versión anterior) o el
+    # año sigue abierto, se avisa cuando el recálculo no coincide con el impuesto que quedó en la contabilidad.
+    congelado = impuestos.f260_causado(s, anio) is not None
+    causado = None if congelado else impuestos.impuesto_causado(s, anio)
     return render_template("impuestos/f260.html", dec=dec, anio=anio, tabla=SIMPLE_TARIFA_ANUAL,
+                           congelado=congelado, causado=causado, cerrado=impuestos._anio_cerrado(s, anio),
                            uvt=impuestos.uvt(anio, s), pagos=pagos, bancos=s.query(Banco).filter_by(activo=True).all())
 
 
@@ -217,10 +239,52 @@ def _leer_guardado(relativa):
 
 
 def _ingreso_registrado(s, anio, bimestre):
-    """Ingresos del bimestre ya contabilizados, por causación aunque el SIMPLE se liquide por caja: incluye las
-    certificaciones de cuentas en participación aún no pagadas por el gestor."""
+    """Ingresos del bimestre ya registrados, en la misma base con la que se declara el 2593.
+
+    Por causación: lo facturado y certificado en el bimestre. Por caja: lo recaudado en el bimestre (como lo
+    declara el 2593, con las certificaciones reconocidas desde un 2593 en su fecha) más las demás certificaciones de
+    cuentas en participación del bimestre que el gestor aún no ha pagado, para no proponer de nuevo un ingreso ya
+    reconocido. Comparar por causación cuando se declara por caja
+    tomaba como faltante la cartera de bimestres anteriores recaudada en este."""
+    from ..models import CertificacionParticipacion
     inicio, fin = impuestos.rango_bimestre(anio, bimestre)
-    return impuestos.ingresos_brutos(s, inicio, fin, base="causacion")
+    if contab.config(s, "simple_base", "causacion") != "caja":
+        return impuestos.ingresos_brutos(s, inicio, fin, base="causacion")
+    total = impuestos.ingresos_brutos(s, inicio, fin, base="caja")
+    for c in s.query(CertificacionParticipacion).filter(CertificacionParticipacion.fecha.between(inicio, fin),
+                                                         CertificacionParticipacion.declarada_2593.isnot(True)):
+        total += c.valor - sum((p.valor for p in c.pagos if p.fecha <= fin), contab.CERO)
+    return total
+
+
+def _certificaciones_sin_pagar(s, anio, bimestre):
+    """Certificaciones de cuentas en participación del bimestre que _ingreso_registrado cuenta como ya registradas en
+    base caja: no reconocidas desde un 2593, con saldo por cobrar y sin pagos del gestor fuera del bimestre."""
+    from ..models import CertificacionParticipacion
+    inicio, fin = impuestos.rango_bimestre(anio, bimestre)
+    certs = (s.query(CertificacionParticipacion)
+             .filter(CertificacionParticipacion.fecha.between(inicio, fin),
+                     CertificacionParticipacion.declarada_2593.isnot(True))
+             .order_by(CertificacionParticipacion.fecha, CertificacionParticipacion.id).all())
+    return [(c, c.saldo) for c in certs if c.saldo > 0 and all(inicio <= p.fecha <= fin for p in c.pagos)]
+
+
+def _marcar_certificaciones_declaradas(s, r):
+    """En base caja, al registrar un 2593 las certificaciones del bimestre aún sin pagar que cubre lo declarado quedan
+    como declaradas en el bimestre (declarada_2593): al leer el formulario no se propuso reconocerlas porque ya
+    estaban registradas, y sin la marca solo contarían cuando pague el gestor, en otro bimestre o en otro año.
+    Lo declarado se aproxima a miles: se admite esa diferencia. Si el 2593 declaró solo lo recaudado, no se marcan."""
+    if contab.config(s, "simple_base", "causacion") != "caja":
+        return 0
+    inicio, fin = impuestos.rango_bimestre(r.anio, r.bimestre)
+    margen = r.ingresos - impuestos.ingresos_brutos(s, inicio, fin, base="caja") + impuestos.MIL / 2
+    marcadas = 0
+    for c, pendiente in _certificaciones_sin_pagar(s, r.anio, r.bimestre):
+        if pendiente <= margen:
+            c.declarada_2593 = True
+            margen -= pendiente
+            marcadas += 1
+    return marcadas
 
 
 def _propuesta(s, r, archivo):
@@ -246,8 +310,19 @@ def _propuesta(s, r, archivo):
         avisos.append(f"Ya hay {len(pagos)} pago(s) de este bimestre por otro valor; revise antes de registrar.")
     else:
         estado = "nuevo"
-    return {"r": r, "archivo": archivo, "estado": estado, "avisos": avisos, "registrado": registrado,
-            "por_reconocer": max(r.ingresos - registrado, contab.CERO) if not cert else contab.CERO,
+    por_reconocer = max(r.ingresos - registrado, contab.CERO) if not cert else contab.CERO
+    caja = contab.config(s, "simple_base", "causacion") == "caja"
+    if caja and estado != "registrado" and _certificaciones_sin_pagar(s, r.anio, r.bimestre):
+        avisos.append("Lo ya registrado incluye certificaciones de cuentas en participación del bimestre que el socio "
+                      "gestor aún no ha pagado. Si este 2593 las declaró, al registrarlo quedan como ingreso de este "
+                      "bimestre y su pago posterior no se vuelve a sumar a los ingresos del SIMPLE.")
+    if caja and por_reconocer > 0:
+        avisos.append("En base caja la diferencia también puede ser un recaudo de cartera aún no registrado: "
+                      "verifíquelo antes de reconocerla como ingreso de cuentas en participación. Si la reconoce, "
+                      "cuenta como ingreso de este bimestre (como se declaró) y el pago posterior del socio gestor "
+                      "no se vuelve a sumar a los ingresos del SIMPLE.")
+    return {"r": r, "archivo": archivo, "estado": estado, "avisos": avisos, "registrado": registrado, "caja": caja,
+            "por_reconocer": por_reconocer,
             "certificado": cert is not None, "nombre": impuestos.nombre_bimestre(r.bimestre),
             "fecha": r.fecha_pago or (fin if r.total == 0 else None)}
 
@@ -321,7 +396,7 @@ def recibos():
                         raise ValueError(f"El ingreso a reconocer del bimestre {r.bimestre} de {r.anio} supera lo declarado "
                                          f"que aún no está en la contabilidad ({pesos(max(pendiente, contab.CERO))}).")
                     c = CertificacionParticipacion(contrato=contrato, fecha=fin, periodo_desde=inicio, periodo_hasta=fin,
-                                                   valor=valor, referencia=referencia,
+                                                   valor=valor, referencia=referencia, declarada_2593=True,
                                                    notas=f"Ingresos declarados en el 2593: {r.ingresos:,.0f}".replace(",", "."))
                     s.add(c)
                     s.flush()
@@ -349,6 +424,9 @@ def recibos():
                 s.refresh(p)
                 if p.total > 0:
                     contab.contabilizar_pago_impuesto(s, p)
+                if p.fecha.year > p.anio:  # bimestre 6 pagado en enero: los del año se reparten en orden de fecha
+                    contab.recontabilizar_2593_despues_del_anio(s, p.anio)
+                _marcar_certificaciones_declaradas(s, r)
                 bloqueo = _marcar_bimestre_pagado(s, p) or bloqueo
                 hechos += 1
             actual = contab.periodo_bloqueado_hasta(s)

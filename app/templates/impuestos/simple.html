@@ -4,7 +4,12 @@
 <div class="encabezado">
   <div><h1>Recibo electrónico 2593 · {{ anio }}</h1>
     <p class="sub">Anticipo bimestral del impuesto unificado SIMPLE más el IVA del bimestre. Ingresos brutos por
-      {{ 'causación (fecha de factura)' if base == 'causacion' else 'caja (fecha de recaudo)' }}; se cambia en Configuración.</p></div>
+      {{ 'causación (fecha de factura)' if base == 'causacion' else 'caja (fecha de recaudo)' }}; se cambia en Configuración.
+      {% if base == 'caja' %}Los anticipos de clientes cuentan cuando se cruzan con la factura, no cuando se reciben
+      (criterio del art. 27 E.T. para lo recibido por anticipado; confírmelo con su contador), y las certificaciones
+      de cuentas en participación reconocidas desde un 2593, o que el 2593 registrado del bimestre ya incluyó sin
+      estar pagadas, cuentan en el bimestre declarado, no cuando paga el gestor (las que importó una versión anterior
+      en años ya cerrados siguen contando con el pago).{% endif %}</p></div>
   <div class="acciones"><a class="btn primario" href="/impuestos/recibos">Adjuntar formularios 2593 (PDF)</a><a class="btn" href="/impuestos/f260?anio={{ anio }}">Declaración anual SIMPLE</a></div>
 </div>
 <form class="filtros"><div><label>Año</label><input type="number" name="anio" value="{{ anio }}" style="width:90px"></div><button>Ver</button></form>
@@ -16,7 +21,7 @@
     {% for r in recibos %}
     <tr><td>{{ r.bimestre }}. {{ nombres(r.bimestre) }}</td><td>{{ r.vencimiento|fecha }}</td>
       <td class="n">{{ r.ingresos|pesos }}</td><td class="n">{{ r.tarifa|pct }}</td>
-      <td class="n">{{ r.anticipo_simple|pesos }}</td><td class="n">{{ r.iva_a_pagar|pesos }}</td>
+      <td class="n">{{ r.anticipo_simple|pesos }}{% if r.aportes_pension %}<div class="nota">− {{ r.aportes_pension|pesos }} de aportes a pensión</div>{% endif %}</td><td class="n">{{ r.iva_a_pagar|pesos }}</td>
       <td class="n"><b>{{ r.total|pesos }}</b></td>
       <td class="n">{% for p in r.pagos %}<span class="etiqueta ok" title="{{ p.fecha|fecha }} · {{ p.banco.nombre }}">{{ p.total|pesos }}</span>
         <form method="post" action="/impuestos/pago/{{ p.id }}/eliminar" style="display:inline"><input type="hidden" name="volver" value="/impuestos/simple?anio={{ anio }}">
@@ -41,10 +46,13 @@
       <div><label>Valor IVA</label><input class="n" name="valor_iva" id="vi"></div>
       <div><label>Pagado desde</label><select name="banco_id">{% for b in bancos %}<option value="{{ b.id }}">{{ b.nombre }}</option>{% endfor %}</select></div>
       <div><label>Número del formulario</label><input name="numero_formulario"></div>
+      <div><label>Aportes a pensión descontados</label><input class="n" name="aportes_pension" placeholder="0"></div>
+      <div><label>ICA consolidado incluido (informativo)</label><input class="n" name="componente_ica" placeholder="0"></div>
+      <div><label>Ingresos declarados (informativo)</label><input class="n" name="ingresos_declarados"></div>
       <div class="campo ancho"><label>Recibo (PDF)</label><input type="file" name="archivo" accept=".pdf"></div>
     </div>
     <button class="primario">Registrar pago</button>
-    <p class="nota">Ajuste los valores a lo que efectivamente pagó en el portal de la DIAN.</p>
+    <p class="nota">Ajuste los valores a lo que efectivamente pagó en el portal de la DIAN. Si el recibo descontó aportes a pensión (art. 903 par. 4 E.T.), el anticipo es lo pagado después del descuento y los aportes se indican aparte: el F260 los resta del impuesto del año.</p>
   </form>
   <div class="tarjeta">
     <h2>Tarifas bimestrales · actividades profesionales y de consultoría</h2>

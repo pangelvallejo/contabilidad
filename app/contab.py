@@ -6,7 +6,7 @@ Cada documento (factura, recaudo, gasto, pago) es dueño de sus asientos, identi
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 
-from sqlalchemy import func
+from sqlalchemy import func, or_
 
 from .models import CERO, Asiento, Config, Movimiento, PagoImpuesto
 
@@ -37,6 +37,7 @@ TIPOS_ASIENTO = {
     "ND": "Nota débito venta",
     "RI": "Retención de IVA",
     "RC": "Recibo de caja",
+    "CA": "Cruce de anticipo",
     "FC": "Gasto / compra",
     "CE": "Comprobante de egreso",
     "IM": "Pago de impuestos",
@@ -98,14 +99,19 @@ def periodo_bloqueado_hasta(session):
         return None
 
 
-def verificar_periodo(session, fecha, forzar=False):
-    if forzar or not fecha:
+def verificar_periodo(session, fecha, forzar=False, incluso_anio_cerrado=False):
+    """Rechaza movimientos en el periodo bloqueado por declaración (que `forzar` sí puede saltar: causaciones y
+    pagos de impuestos) y en un año ya cerrado, que solo saltan el cierre y la reapertura del año
+    (`incluso_anio_cerrado`): un asiento más en un año cerrado deja su cierre incompleto y descuadra el balance."""
+    if not fecha:
         return
     tope = periodo_bloqueado_hasta(session)
-    if tope and fecha <= tope:
+    if not forzar and tope and fecha <= tope:
         raise ErrorContable(
             f"El periodo hasta el {tope:%d/%m/%Y} está bloqueado porque ya se declaró. "
             "Para corregirlo cambie la fecha de bloqueo en Configuración.")
+    if incluso_anio_cerrado:
+        return
     if session.query(Asiento.id).filter_by(origen=f"cierre:{fecha.year}").first() is not None:
         raise ErrorContable(f"El año {fecha.year} ya está cerrado: su asiento de cierre quedaría incompleto. "
                             "Reábralo en Contabilidad → Cierre del ejercicio, registre el movimiento y vuelva a cerrarlo.")
@@ -115,11 +121,13 @@ def _siguiente_numero(session, tipo):
     return (session.query(func.max(Asiento.numero)).filter(Asiento.tipo == tipo).scalar() or 0) + 1
 
 
-def guardar_asiento(session, *, origen, tipo, fecha, descripcion, tercero_id, lineas, asiento=None, forzar=False):
+def guardar_asiento(session, *, origen, tipo, fecha, descripcion, tercero_id, lineas, asiento=None, forzar=False,
+                    incluso_anio_cerrado=False):
     """Crea o reemplaza el asiento (origen, tipo). `lineas`: (cuenta, débito, crédito, tercero_id, detalle).
 
     Las líneas con valor cero se omiten; si no queda ninguna, el asiento se elimina.
-    Rechaza fechas dentro de un periodo bloqueado, salvo `forzar` (cierres y causaciones).
+    Rechaza fechas dentro de un periodo bloqueado, salvo `forzar` (cierres y causaciones), y dentro de un año
+    cerrado, salvo `incluso_anio_cerrado` (el propio asiento de cierre). Ver verificar_periodo.
     """
     lineas = [(c, redondear(db), redondear(cr), t, det) for c, db, cr, t, det in lineas
               if redondear(db) != 0 or redondear(cr) != 0]
@@ -137,11 +145,11 @@ def guardar_asiento(session, *, origen, tipo, fecha, descripcion, tercero_id, li
                 l.descripcion = det or None
             return asiento
     if asiento is not None:
-        verificar_periodo(session, asiento.fecha, forzar)
+        verificar_periodo(session, asiento.fecha, forzar, incluso_anio_cerrado)
     if not lineas:
         session.delete(asiento)
         return None
-    verificar_periodo(session, fecha, forzar)
+    verificar_periodo(session, fecha, forzar, incluso_anio_cerrado)
     total_d = sum(l[1] for l in lineas)
     total_c = sum(l[2] for l in lineas)
     if total_d != total_c:
@@ -161,9 +169,9 @@ def guardar_asiento(session, *, origen, tipo, fecha, descripcion, tercero_id, li
     return asiento
 
 
-def borrar_asientos(session, origen, forzar=False):
+def borrar_asientos(session, origen, forzar=False, incluso_anio_cerrado=False):
     for a in session.query(Asiento).filter_by(origen=origen).all():
-        verificar_periodo(session, a.fecha, forzar)
+        verificar_periodo(session, a.fecha, forzar, incluso_anio_cerrado)
         session.delete(a)
     session.flush()
 
@@ -193,7 +201,15 @@ def contabilizar_venta(session, doc):
     guardar_asiento(session, origen=origen, tipo=doc.tipo, fecha=doc.fecha, descripcion=desc,
                     tercero_id=t, lineas=lineas)
 
-    rete = doc.reteiva_valor if (doc.reteiva_aplica and doc.tipo != "NC") else CERO
+    if doc.tipo == "NC":
+        # La NC reversa la parte de la reteIVA de la factura que excede la del IVA que sigue vigente, en su fecha
+        # (o en la de la retención, si el cliente la practicó después de la NC).
+        rev = doc.reteiva_reversada or CERO
+        guardar_asiento(session, origen=origen, tipo="RI", fecha=doc.fecha_reversion,
+                        descripcion=f"Reversión reteIVA {doc.numero}", tercero_id=t,
+                        lineas=[(CTA_CLIENTES, rev, 0, t, None), (CTA_RETEIVA, 0, rev, t, None)])
+        return
+    rete = doc.reteiva_valor if doc.reteiva_aplica else CERO
     guardar_asiento(session, origen=origen, tipo="RI", fecha=doc.reteiva_fecha or doc.fecha,
                     descripcion=f"ReteIVA {doc.numero}", tercero_id=t,
                     lineas=[(CTA_RETEIVA, rete, 0, t, None), (CTA_CLIENTES, 0, rete, t, None)])
@@ -205,10 +221,19 @@ def contabilizar_recaudo(session, rec):
     lineas = [(rec.banco.cuenta, rec.valor, 0, t, desc)]
     for ap in rec.aplicaciones:
         lineas.append((CTA_CLIENTES, 0, ap.valor, t, f"Abono {ap.documento.numero}"))
-    if rec.sin_aplicar > 0:
-        lineas.append((CTA_ANTICIPOS_CLIENTES, 0, rec.sin_aplicar, t, "Saldo sin aplicar"))
+    if rec.anticipo_inicial > 0:  # lo cruzado después con facturas tiene su propio asiento (cruce:<id>)
+        lineas.append((CTA_ANTICIPOS_CLIENTES, 0, rec.anticipo_inicial, t, "Saldo sin aplicar"))
     guardar_asiento(session, origen=f"recaudo:{rec.id}", tipo="RC", fecha=rec.fecha, descripcion=desc,
                     tercero_id=t, lineas=lineas)
+
+
+def contabilizar_cruce_anticipo(session, c):
+    """Aplicación de un anticipo de cliente a una factura, en la fecha del cruce: Dr 280505 / Cr 130505."""
+    t = c.recaudo.cliente_id
+    desc = f"Cruce anticipo {c.documento.numero} {c.recaudo.cliente.nombre if c.recaudo.cliente else ''}".strip()
+    guardar_asiento(session, origen=f"cruce:{c.id}", tipo="CA", fecha=c.fecha, descripcion=desc, tercero_id=t,
+                    lineas=[(CTA_ANTICIPOS_CLIENTES, c.valor, 0, t, f"Anticipo del recaudo del {c.recaudo.fecha:%d/%m/%Y}"),
+                            (CTA_CLIENTES, 0, c.valor, t, f"Abono {c.documento.numero}")])
 
 
 def contabilizar_otro_ingreso(session, oi):
@@ -243,6 +268,35 @@ def contabilizar_pago_participacion(session, p):
 
 # ------------------------------------------------------------------ gastos
 
+def socio_id(session):
+    """Tercero del socio que paga gastos de la firma de su bolsillo (Configuración), o None."""
+    from .models import Tercero
+    valor = config(session, "socio_tercero_id")
+    if not valor or not str(valor).isdigit():
+        return None
+    return int(valor) if session.get(Tercero, int(valor)) is not None else None
+
+
+def _tercero_cuenta_pago(session, origen, cuenta, proveedor_id):
+    """Tercero de la línea de la cuenta con que se pagó: si la pagó el socio (235505) y está configurado, el socio,
+    para que la deuda con él quede a su nombre en el auxiliar y en el 1009; si no, el proveedor. Un asiento ya
+    registrado en un periodo que no se puede modificar conserva el tercero con que se registró."""
+    if cuenta != CTA_SOCIOS:
+        return proveedor_id
+    socio = socio_id(session)
+    if socio is None:
+        return proveedor_id
+    previo = session.query(Asiento).filter_by(origen=origen).first()
+    if previo is not None:
+        anterior = next((l.tercero_id for l in previo.lineas if l.cuenta == CTA_SOCIOS), socio)
+        if anterior != socio:
+            try:
+                verificar_periodo(session, previo.fecha)
+            except ErrorContable:
+                return anterior
+    return socio
+
+
 def contabilizar_gasto(session, g):
     origen = f"gasto:{g.id}"
     t = g.proveedor_id
@@ -251,12 +305,13 @@ def contabilizar_gasto(session, g):
     iva_desc = g.iva_desc_valor
     costo = g.total - iva_desc
     contra = CTA_PROVEEDORES if g.forma_pago == "credito" else (g.cuenta_pago or CTA_CAJA)
+    tc = _tercero_cuenta_pago(session, origen, contra, t)
     if g.tipo_soporte == "NC":  # nota crédito de proveedor: reversa gasto e IVA descontable
-        lineas = [(contra, g.total, 0, t, desc), (g.categoria.cuenta, 0, costo, t, desc),
+        lineas = [(contra, g.total, 0, tc, desc), (g.categoria.cuenta, 0, costo, t, desc),
                   (CTA_IVA_DESCONTABLE, 0, iva_desc, t, desc)]
     else:
         lineas = [(g.categoria.cuenta, costo, 0, t, desc), (CTA_IVA_DESCONTABLE, iva_desc, 0, t, desc),
-                  (contra, 0, g.total, t, desc)]
+                  (contra, 0, g.total, tc, desc)]
     guardar_asiento(session, origen=origen, tipo="FC", fecha=g.fecha, descripcion=desc, tercero_id=t,
                     lineas=lineas)
 
@@ -264,10 +319,12 @@ def contabilizar_gasto(session, g):
 def contabilizar_pago_gasto(session, p):
     g = p.gasto
     desc = f"Pago {g.numero or ''} {g.proveedor.nombre if g.proveedor else ''}".strip()
-    guardar_asiento(session, origen=f"pagogasto:{p.id}", tipo="CE", fecha=p.fecha, descripcion=desc,
+    origen = f"pagogasto:{p.id}"
+    guardar_asiento(session, origen=origen, tipo="CE", fecha=p.fecha, descripcion=desc,
                     tercero_id=g.proveedor_id,
                     lineas=[(CTA_PROVEEDORES, p.valor, 0, g.proveedor_id, desc),
-                            (p.cuenta_pago, 0, p.valor, g.proveedor_id, desc)])
+                            (p.cuenta_pago, 0, p.valor,
+                             _tercero_cuenta_pago(session, origen, p.cuenta_pago, g.proveedor_id), desc)])
 
 
 # ------------------------------------------------------------------ impuestos
@@ -322,29 +379,81 @@ def reparar_reteiva_duplicada(session):
                     .filter(Asiento.origen == f"impuesto:{p.id}", Movimiento.cuenta == CTA_RETEIVA).first()]
         if len(con_rete) > 1:
             # Del último al primero: cada uno descuenta lo que los demás ya llevan, así queda todo en el primero.
+            # Solo se mueven cuentas de balance (reteIVA contra IVA generado), así que el cierre de un año ya
+            # cerrado sigue completo y la reparación puede aplicarse también allí.
             for p in sorted(lista, key=lambda x: -x.id):
-                contabilizar_pago_impuesto(session, p, forzar=True)
+                contabilizar_pago_impuesto(session, p, forzar=True, incluso_anio_cerrado=True)
             reparados.append(clave)
     return reparados
 
 
-def contabilizar_pago_impuesto(session, p, forzar=False):
+def _simple_pagado_despues_del_anio(session, p):
+    """Anticipo SIMPLE de un 2593 pagado después del 31 de diciembre de su año (el bimestre 6 se paga en enero).
+
+    Si el impuesto del año ya se causó (asiento simple:<año>), el pago cancela el pasivo que dejó esa causación
+    (240405) y lo que exceda es saldo a favor (135595). Si todavía no se ha causado, cancela el saldo crédito que
+    tenga la 240405 a la fecha del pago (el que deja un asiento de saldos iniciales en el primer año de uso) y el
+    resto queda como anticipo (135595): la causación anual lo vuelve a contabilizar contra el pasivo. Así la 240405
+    nunca queda con saldo débito."""
+    causacion = session.query(Asiento).filter_by(origen=f"simple:{p.anio}").first()
+    mismos = (session.query(PagoImpuesto)
+              .filter(PagoImpuesto.formulario == "2593", PagoImpuesto.anio == p.anio,
+                      PagoImpuesto.fecha > date(p.anio, 12, 31), PagoImpuesto.id != p.id).all())
+    if causacion is not None:
+        pasivo = sum((l.credito - l.debito for l in causacion.lineas if l.cuenta == CTA_SIMPLE_POR_PAGAR), CERO)
+    else:
+        # Saldo crédito de la 240405 a la fecha del pago, sin los 2593 del mismo año pagados después del 31 de
+        # diciembre (los anteriores a este se descuentan abajo, en orden de fecha)
+        excluir = [f"impuesto:{q.id}" for q in mismos] + ([f"impuesto:{p.id}"] if p.id is not None else [])
+        pasivo = redondear(session.query(func.coalesce(func.sum(Movimiento.credito - Movimiento.debito), 0))
+                           .join(Asiento).filter(Movimiento.cuenta == CTA_SIMPLE_POR_PAGAR, Asiento.fecha <= p.fecha,
+                                                 or_(Asiento.origen.is_(None), Asiento.origen.notin_(excluir)))
+                           .scalar() or 0)
+    # Lo que ya cancelaron los demás 2593 del mismo año pagados después del 31 de diciembre, en orden de fecha
+    anteriores = [f"impuesto:{q.id}" for q in mismos if (q.fecha, q.id) < (p.fecha, p.id or 0) or p.id is None]
+    if anteriores:
+        pasivo -= redondear(session.query(func.coalesce(func.sum(Movimiento.debito - Movimiento.credito), 0))
+                            .join(Asiento).filter(Asiento.origen.in_(anteriores),
+                                                  Movimiento.cuenta == CTA_SIMPLE_POR_PAGAR).scalar() or 0)
+    contra_pasivo = min(p.valor_simple, max(pasivo, CERO))
+    resto = ("Saldo a favor del SIMPLE" if causacion is not None
+             else "Anticipo SIMPLE pagado antes de causar el impuesto del año")
+    return [(CTA_SIMPLE_POR_PAGAR, contra_pasivo, 0, None, "Anticipo SIMPLE (incluye ICA consolidado)"),
+            (CTA_ANTICIPO_SIMPLE, p.valor_simple - contra_pasivo, 0, None, resto)]
+
+
+def recontabilizar_2593_despues_del_anio(session, anio):
+    """Vuelve a contabilizar, en orden de fecha, los 2593 del año pagados después del 31 de diciembre (bimestre 6):
+    cada uno cancela el pasivo SIMPLE que dejaron los anteriores y lleva el exceso a la 135595. Se usa al causar el
+    año y al registrar o eliminar uno de esos pagos (uno con fecha anterior a otro ya registrado cambia el reparto
+    de los posteriores), para que no quede a la vez pasivo por pagar y saldo a favor."""
+    for p in (session.query(PagoImpuesto).filter(PagoImpuesto.formulario == "2593", PagoImpuesto.anio == anio,
+                                                 PagoImpuesto.fecha > date(anio, 12, 31))
+              .order_by(PagoImpuesto.fecha, PagoImpuesto.id).all()):
+        if p.total > 0:
+            contabilizar_pago_impuesto(session, p, forzar=True)
+
+
+def contabilizar_pago_impuesto(session, p, forzar=False, incluso_anio_cerrado=False):
     periodo = f"bimestre {p.bimestre} de {p.anio}" if p.bimestre else str(p.anio)
     desc = f"Formulario {p.formulario} {periodo}"
     if p.formulario == "2593":
         # El anticipo bimestral (que incluye el ICA consolidado) se reconoce como gasto del impuesto SIMPLE del año
         # al pagarlo; al cierre, causar_simple_anual ajusta la diferencia con el impuesto anual. El del bimestre 6 se
-        # paga en enero: cancela el pasivo que dejó el cierre del año anterior.
-        cta_simple = CTA_SIMPLE_POR_PAGAR if p.fecha.year > p.anio else CTA_GASTO_SIMPLE
-        if cta_simple == CTA_GASTO_SIMPLE and p.id is not None:
-            # Los pagos contabilizados antes de la 1.6 quedaron como anticipo (135595) y el cierre del año ya los
-            # cruzó: al recontabilizarlos se conserva esa cuenta para no duplicar el gasto.
-            previo = session.query(Asiento).filter_by(origen=f"impuesto:{p.id}").first()
-            if previo is not None and any(l.cuenta == CTA_ANTICIPO_SIMPLE for l in previo.lineas):
-                cta_simple = CTA_ANTICIPO_SIMPLE
-        lineas = [(cta_simple, p.valor_simple, 0, None, "Anticipo SIMPLE (incluye ICA consolidado)"),
-                  (CTA_IVA_PAGADO_2593, p.valor_iva, 0, None, "IVA bimestral"),
-                  (p.banco.cuenta, 0, p.total, None, desc)]
+        # paga en enero: cancela el pasivo que dejó la causación del año anterior (o queda como anticipo hasta ella).
+        if p.fecha.year > p.anio:
+            lineas = _simple_pagado_despues_del_anio(session, p)
+        else:
+            cta_simple = CTA_GASTO_SIMPLE
+            if p.id is not None:
+                # Los pagos contabilizados antes de la 1.6 quedaron como anticipo (135595) y el cierre del año ya los
+                # cruzó: al recontabilizarlos se conserva esa cuenta para no duplicar el gasto.
+                previo = session.query(Asiento).filter_by(origen=f"impuesto:{p.id}").first()
+                if previo is not None and any(l.cuenta == CTA_ANTICIPO_SIMPLE for l in previo.lineas):
+                    cta_simple = CTA_ANTICIPO_SIMPLE
+            lineas = [(cta_simple, p.valor_simple, 0, None, "Anticipo SIMPLE (incluye ICA consolidado)")]
+        lineas += [(CTA_IVA_PAGADO_2593, p.valor_iva, 0, None, "IVA bimestral"),
+                   (p.banco.cuenta, 0, p.total, None, desc)]
         if p.bimestre:
             # La reteIVA que practicaron los clientes en el bimestre se aplica contra el IVA generado. Cada pago
             # reclasifica solo lo que los demás pagos del bimestre no hayan reclasificado: un pago complementario
@@ -354,8 +463,11 @@ def contabilizar_pago_impuesto(session, p, forzar=False):
             if rete > 0:
                 lineas += [(CTA_IVA_GENERADO, rete, 0, None, "ReteIVA aplicada"),
                            (CTA_RETEIVA, 0, rete, None, "ReteIVA aplicada")]
+            elif rete < 0:  # notas crédito del bimestre que reversaron reteIVA ya aplicada en un bimestre anterior
+                lineas += [(CTA_RETEIVA, -rete, 0, None, "ReteIVA reversada por notas crédito"),
+                           (CTA_IVA_GENERADO, 0, -rete, None, "ReteIVA reversada por notas crédito")]
     else:  # saldo de declaración anual: 260 cancela SIMPLE por pagar; 300 cancela IVA
         cta = CTA_SIMPLE_POR_PAGAR if p.formulario == "260" else CTA_IVA_PAGADO_2593
         lineas = [(cta, p.total, 0, None, desc), (p.banco.cuenta, 0, p.total, None, desc)]
     guardar_asiento(session, origen=f"impuesto:{p.id}", tipo="IM", fecha=p.fecha, descripcion=desc,
-                    tercero_id=None, lineas=lineas, forzar=forzar)
+                    tercero_id=None, lineas=lineas, forzar=forzar, incluso_anio_cerrado=incluso_anio_cerrado)

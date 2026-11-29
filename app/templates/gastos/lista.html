@@ -2,7 +2,7 @@
 {% block titulo %}Gastos{% endblock %}
 {% block contenido %}
 <div class="encabezado">
-  <div><h1>{{ 'Cuentas por pagar' if request.args.get('por_pagar') else 'Gastos' }} {{ anio }}</h1>
+  <div><h1>{{ 'Cuentas por pagar' if request.args.get('por_pagar') else 'Gastos' }} {{ 'de todos los años' if todos else anio }}</h1>
     <p class="sub">Compras y gastos con su IVA descontable.</p></div>
   <div class="acciones">
     <a class="btn primario" href="/gastos/importar">Importar XML</a>
@@ -11,7 +11,7 @@
   </div>
 </div>
 <form class="filtros">
-  <div><label>Año</label><input type="number" name="anio" value="{{ anio }}" style="width:90px"></div>
+  <div><label>Año</label><input type="{{ 'text' if todos else 'number' }}" name="anio" value="{{ 'todos' if todos else anio }}" style="width:90px"></div>
   <div><label>Categoría</label><select name="categoria"><option value="">Todas</option>
     {% for c in categorias %}<option value="{{ c.id }}" {{ 'selected' if c.id == categoria_id }}>{{ c.nombre }}</option>{% endfor %}</select></div>
   <label class="check"><input type="checkbox" name="revisar" value="1" {{ 'checked' if request.args.get('revisar') }}> Por revisar</label>

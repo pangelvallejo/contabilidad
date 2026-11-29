@@ -15,12 +15,14 @@ warnings.filterwarnings("ignore", message=".*Decimal objects natively.*")
 # Si Windows bloquea Pillow, fpdf2 avisa que no podrá insertar imágenes: el programa no las usa.
 warnings.filterwarnings("ignore", message="Pillow could not be imported.*")
 
-VERSION = "1.6.0"
+VERSION = "1.6.1"
 
 
 def _reparaciones_al_actualizar(session):
     """Correcciones de datos que una versión nueva aplica una sola vez sobre bases de versiones anteriores."""
     from . import contab
+    _reparar_reversion_reteiva(session)
+    _marcar_nc_proveedor_mal_a_credito(session)
     if contab.config(session, "reparacion_reteiva") == "si":
         return
     try:
@@ -33,6 +35,45 @@ def _reparaciones_al_actualizar(session):
     except Exception as e:  # noqa: BLE001 — nunca impide arrancar
         session.rollback()
         print(f"[actualización] no se pudo revisar la reteIVA de los pagos 2593: {e}")
+
+
+def _reparar_reversion_reteiva(session):
+    """Bases anteriores a la 1.6: sus notas crédito no reversaban la reteIVA de la factura. Se calcula una sola vez
+    en las que están fuera de periodos bloqueados o años cerrados; las demás las avisa el inicio."""
+    from . import cartera, contab
+    if contab.config(session, "reparacion_reversion_reteiva") == "si":
+        return
+    try:
+        reparadas, pendientes = cartera.reparar_reversion_reteiva(session)
+        contab.set_config(session, "reparacion_reversion_reteiva", "si")
+        session.commit()
+        if reparadas:
+            print(f"[actualización] reteIVA reversada por notas crédito en {len(reparadas)} factura(s): "
+                  + ", ".join(f.numero for f in reparadas))
+        if pendientes:
+            print(f"[actualización] {len(pendientes)} factura(s) con notas crédito en periodos bloqueados quedaron "
+                  "sin reversar la reteIVA: " + ", ".join(f.numero for f in pendientes))
+    except Exception as e:  # noqa: BLE001 — nunca impide arrancar
+        session.rollback()
+        print(f"[actualización] no se pudo revisar la reteIVA de las notas crédito: {e}")
+
+
+def _marcar_nc_proveedor_mal_a_credito(session):
+    """Bases de la 1.6.0: importaban toda NC de proveedor a crédito, aun sobre facturas de contado. Se marcan para
+    revisar (sin tocar asientos ni periodos), donde se indica el banco del reintegro; el inicio las avisa. Una NC
+    ya corregida no vuelve a marcarse."""
+    from . import informes
+    try:
+        marcadas = [nc for nc in informes.notas_credito_proveedor_mal_a_credito(session) if nc.revisado]
+        for nc in marcadas:
+            nc.revisado = False
+        session.commit()
+        if marcadas:
+            print(f"[actualización] {len(marcadas)} nota(s) crédito de proveedor por pagar sobre facturas de "
+                  "contado o ya pagadas quedaron en Gastos → Revisar: indique el banco del reintegro")
+    except Exception as e:  # noqa: BLE001 — nunca impide arrancar
+        session.rollback()
+        print(f"[actualización] no se pudieron revisar las notas crédito de proveedor: {e}")
 
 
 def create_app(datos_dir=None, respaldo_automatico=False):
@@ -77,10 +118,13 @@ def create_app(datos_dir=None, respaldo_automatico=False):
     def _contexto():
         from flask import request
         from .contab import config as cfg
-        from .sistema import es_local
+        from .sistema import ARCHIVO_RESTAURAR, es_local
         s = Session()
         return {"empresa_nombre": cfg(s, "empresa_nombre", ""), "hoy": date.today(), "version": VERSION,
-                "local": es_local(request.remote_addr or "")}
+                "local": es_local(request.remote_addr or ""),
+                # Aviso permanente: lo que se registre antes de reiniciar no quedará en la base restaurada
+                "restauracion_pendiente": (config.DATOS_DIR / ARCHIVO_RESTAURAR).exists(),
+                "restaurado": app.config.get("RESTAURADO")}
 
     @app.route("/salud")
     def salud():
@@ -103,7 +147,9 @@ def create_app(datos_dir=None, respaldo_automatico=False):
     def _control_acceso():
         """Desde el propio computador no pide clave; desde otro equipo de la red, sí (si está activado)."""
         from flask import flash, redirect, render_template, request, session as sesion, url_for
-        from .sistema import acceso_red_activo, es_local, misma_origen
+        from .sistema import acceso_red_activo, es_local, host_permitido, huella_clave, misma_origen
+        if not host_permitido(request):
+            abort(400)  # DNS rebinding: un sitio externo con el nombre de su dominio apuntando a este equipo
         if request.method == "POST" and not misma_origen(request):
             abort(403)
         if request.endpoint == "static" or es_local(request.remote_addr or ""):
@@ -112,7 +158,9 @@ def create_app(datos_dir=None, respaldo_automatico=False):
         if not acceso_red_activo(s):
             abort(403)
         if sesion.get("autenticado"):
-            return None
+            if sesion.get("huella_clave") == huella_clave(s, app.secret_key):
+                return None
+            sesion.clear()  # la clave cambió desde que este equipo inició sesión: debe volver a ingresarla
         if request.path == "/acceso":
             if request.method == "POST":
                 from .contab import config as cfg
@@ -125,6 +173,7 @@ def create_app(datos_dir=None, respaldo_automatico=False):
                                          cfg(s, "clave_acceso", "").encode("utf-8")):
                     intentos_acceso.limpiar(ip)
                     sesion["autenticado"] = True
+                    sesion["huella_clave"] = huella_clave(s, app.secret_key)
                     sesion.permanent = True
                     from .routes import destino_seguro
                     return redirect(destino_seguro(request.form.get("siguiente"), "/"))
