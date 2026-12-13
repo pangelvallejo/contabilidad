@@ -1,0 +1,5 @@
+{# Selector de año uniforme: ‹ 2025  2026  2027 ›. Conserva los demás parámetros de la URL (url_con) y vuelve a la
+   primera página. Requiere la variable `anio`. Uso:
+   - pantallas anuales: dentro de <div class="acciones"> del encabezado: {% include "_anio.html" %}
+   - listas: primer elemento de <form class="filtros">; el campo oculto conserva el año al filtrar. #}
+<div class="anios"><input type="hidden" name="anio" value="{{ anio }}"><a class="btn peq sutil" href="{{ url_con(anio=anio - 1, pagina=None) }}" title="Ver {{ anio - 1 }}">‹ {{ anio - 1 }}</a><b aria-current="true">{{ anio }}</b><a class="btn peq sutil" href="{{ url_con(anio=anio + 1, pagina=None) }}" title="Ver {{ anio + 1 }}">{{ anio + 1 }} ›</a></div>

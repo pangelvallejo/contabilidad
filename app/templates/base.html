@@ -14,43 +14,57 @@
     <div class="marca"><img src="{{ url_for('static', filename='icono.svg') }}" alt=""><div><b>{{ empresa_nombre }}</b><small>Régimen SIMPLE</small></div></div>
     <button type="button" class="menu-boton" onclick="document.querySelector('nav.lateral').classList.toggle('abierta')">☰ Menú</button>
     {% set ruta = request.path %}
+    {# Grupo del menú que corresponde a la pantalla actual: se dibuja abierto #}
+    {% set nav_g = 'ingresos' if ruta.startswith(('/ventas', '/participacion', '/recaudos', '/cartera', '/certificados', '/cotizaciones', '/informes/asuntos', '/terceros'))
+          else 'gastos' if ruta.startswith(('/gastos', '/informes/cuentas-por-pagar', '/informes/proveedor/'))
+          else 'impuestos' if ruta.startswith('/impuestos')
+          else 'bancos' if ruta.startswith(('/bancos', '/informes/conciliacion'))
+          else 'contabilidad' if ruta.startswith(('/contabilidad', '/informes/flujo-efectivo')) and ruta not in ('/contabilidad/ventas-clientes', '/contabilidad/paquete')
+          else 'informes' if ruta.startswith(('/informes', '/flujo-caja', '/contabilidad/ventas-clientes', '/contabilidad/paquete'))
+          else 'otros' if ruta.startswith(('/historial', '/configuracion'))
+          else '' %}
+    {% set nav_pend = pendientes_nav or {} %}
     <div class="menu">
-    <form action="/buscar" class="buscador"><input name="q" type="search" aria-label="Buscar en la contabilidad" placeholder="Buscar factura, NIT…" value="{{ request.args.get('q', '') if ruta == '/buscar' else '' }}"></form>
+    <form action="/buscar" class="buscador"><input name="q" type="search" aria-label="Buscar en la contabilidad" aria-keyshortcuts="/" placeholder="Buscar factura, NIT…  /" value="{{ request.args.get('q', '') if ruta == '/buscar' else '' }}"></form>
+    <div class="rapidas"><a href="/ventas/importar" title="Importar el XML de una factura de venta">+ Factura</a><a href="/gastos/nuevo" title="Registrar un gasto">+ Gasto</a><a href="/recaudos/nuevo" title="Registrar un pago recibido de un cliente">+ Recaudo</a></div>
     <a href="/" class="inicio {{ 'activo' if ruta == '/' }}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="8" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="15" width="7" height="6" rx="1.5"/></svg>Tablero</a>
-    <h4><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M4 19h16"/></svg>Ingresos</h4>
-    <a href="/ventas" class="{{ 'activo' if ruta.startswith('/ventas') and ruta != '/ventas/importar' }}">Facturas de venta</a>
-    <a href="/ventas/importar" class="{{ 'activo' if ruta == '/ventas/importar' }}">Importar XML de facturas</a>
+    <details class="grupo" data-g="ingresos" {{ 'open' if nav_g == 'ingresos' }}><summary><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v11"/><path d="m7 10 5 5 5-5"/><path d="M4 19h16"/></svg>Ingresos</summary>
+    <a href="/ventas" class="{{ 'activo' if ruta.startswith('/ventas') }}">Facturas de venta</a>
+    <a href="/terceros" class="{{ 'activo' if ruta.startswith('/terceros') }}">Clientes y proveedores</a>
     <a href="/participacion/" class="{{ 'activo' if ruta.startswith('/participacion') }}">Cuentas en participación</a>
     <a href="/recaudos" class="{{ 'activo' if ruta.startswith('/recaudos') }}">Recaudos</a>
     <a href="/cartera" class="{{ 'activo' if ruta.startswith('/cartera') }}">Cartera por cobrar</a>
     <a href="/certificados" class="{{ 'activo' if ruta.startswith('/certificados') }}">Certificados reteIVA</a>
     <a href="/cotizaciones/" class="{{ 'activo' if ruta.startswith('/cotizaciones') }}">Cotizaciones</a>
     <a href="/informes/asuntos" class="{{ 'activo' if ruta.startswith('/informes/asuntos') }}">Asuntos y casos</a>
-    <h4><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4"/><path d="m7 9 5-5 5 5"/><path d="M4 19h16"/></svg>Gastos</h4>
-    <a href="/gastos" class="{{ 'activo' if ruta == '/gastos' or ruta.startswith('/gastos/') and ruta not in ('/gastos/importar', '/gastos/nuevo', '/gastos/revisar') }}">Gastos</a>
-    <a href="/gastos/importar" class="{{ 'activo' if ruta == '/gastos/importar' }}">Importar XML de proveedores</a>
-    <a href="/gastos/nuevo" class="{{ 'activo' if ruta == '/gastos/nuevo' }}">Registrar gasto</a>
-    <a href="/gastos/revisar" class="{{ 'activo' if ruta == '/gastos/revisar' }}">Revisar importados</a>
-    <a href="/informes/cuentas-por-pagar" class="{{ 'activo' if ruta.startswith('/informes/cuentas-por-pagar') }}">Cuentas por pagar</a>
-    <h4><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/></svg>Impuestos</h4>
+    </details>
+    <details class="grupo" data-g="gastos" {{ 'open' if nav_g == 'gastos' }}><summary><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4"/><path d="m7 9 5-5 5 5"/><path d="M4 19h16"/></svg>Gastos</summary>
+    <a href="/gastos" class="{{ 'activo' if ruta == '/gastos' or ruta.startswith('/gastos/') and ruta != '/gastos/revisar' }}">Gastos</a>
+    <a href="/gastos/revisar" class="{{ 'activo' if ruta == '/gastos/revisar' }}">Revisar importados{% if nav_pend.revisar %}<span class="cuenta" title="Gastos importados por revisar">{{ nav_pend.revisar }}</span>{% endif %}</a>
+    <a href="/informes/cuentas-por-pagar" class="{{ 'activo' if ruta.startswith(('/informes/cuentas-por-pagar', '/informes/proveedor/')) }}">Cuentas por pagar</a>
+    </details>
+    <details class="grupo" data-g="impuestos" {{ 'open' if nav_g == 'impuestos' }}><summary><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 3h12v18l-3-2-3 2-3-2-3 2z"/><path d="M9 8h6M9 12h6"/></svg>Impuestos</summary>
     <a href="/impuestos/iva" class="{{ 'activo' if ruta.startswith('/impuestos/iva') }}">IVA por bimestre</a>
-    <a href="/impuestos/simple" class="{{ 'activo' if ruta == '/impuestos/simple' }}">Recibo 2593 (SIMPLE + IVA)</a>
-    <a href="/impuestos/recibos" class="{{ 'activo' if ruta.startswith('/impuestos/recibos') }}">Adjuntar formularios 2593</a>
+    <a href="/impuestos/simple" class="{{ 'activo' if ruta == '/impuestos/simple' or ruta.startswith(('/impuestos/recibos', '/impuestos/pago')) }}">Recibo 2593 (SIMPLE + IVA)</a>
     <a href="/impuestos/f260" class="{{ 'activo' if ruta.startswith('/impuestos/f260') }}">Declaración SIMPLE (F260)</a>
     <a href="/impuestos/f300" class="{{ 'activo' if ruta.startswith('/impuestos/f300') }}">Declaración IVA (F300)</a>
     <a href="/impuestos/exogena" class="{{ 'activo' if ruta.startswith('/impuestos/exogena') }}">Exógena</a>
     <a href="/impuestos/calendario" class="{{ 'activo' if ruta.startswith('/impuestos/calendario') }}">Calendario tributario</a>
-    <a href="/flujo-caja" class="{{ 'activo' if ruta == '/flujo-caja' }}">Flujo de caja y proyección</a>
-    <h4><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9 12 4l9 5"/><path d="M5 10v8M9.5 10v8M14.5 10v8M19 10v8"/><path d="M3 20h18"/></svg>Bancos</h4>
-    <a href="/bancos/" class="{{ 'activo' if ruta == '/bancos/' or ruta == '/bancos/movimientos' }}">Bancos y saldos</a>
+    </details>
+    <details class="grupo" data-g="bancos" {{ 'open' if nav_g == 'bancos' }}><summary><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9 12 4l9 5"/><path d="M5 10v8M9.5 10v8M14.5 10v8M19 10v8"/><path d="M3 20h18"/></svg>Bancos</summary>
+    <a href="/bancos/" class="{{ 'activo' if ruta in ('/bancos/', '/bancos/movimientos') or ruta.startswith('/bancos/movimiento/') }}">Bancos y saldos</a>
     <a href="/bancos/ingresos" class="{{ 'activo' if ruta.startswith('/bancos/ingresos') }}">Ingresos sin factura</a>
-    <a href="/bancos/conciliacion" class="{{ 'activo' if ruta.startswith('/bancos/conciliacion') }}">Conciliación bancaria</a>
-    <h4><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 20V11M12 20V5M19 20v-6"/></svg>Informes</h4>
-    <a href="/informes/" class="{{ 'activo' if ruta == '/informes/' }}">Todos los informes</a>
+    <a href="/bancos/conciliacion" class="{{ 'activo' if ruta.startswith(('/bancos/conciliacion', '/informes/conciliacion')) }}">Conciliación bancaria{% if nav_pend.conciliar %}<span class="cuenta" title="Movimientos del extracto por conciliar">{{ nav_pend.conciliar }}</span>{% endif %}</a>
+    </details>
+    <details class="grupo" data-g="informes" {{ 'open' if nav_g == 'informes' }}><summary><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 20V11M12 20V5M19 20v-6"/></svg>Informes</summary>
+    {% set nav_informe = nav_g == 'informes' and not ruta.startswith(('/informes/indicadores', '/informes/rentabilidad', '/informes/presupuesto', '/flujo-caja')) %}
+    <a href="/informes/" class="{{ 'activo' if nav_informe }}">Todos los informes</a>
     <a href="/informes/indicadores" class="{{ 'activo' if ruta.startswith('/informes/indicadores') }}">Indicadores</a>
     <a href="/informes/rentabilidad" class="{{ 'activo' if ruta.startswith('/informes/rentabilidad') }}">Rentabilidad por cliente</a>
     <a href="/informes/presupuesto" class="{{ 'activo' if ruta.startswith('/informes/presupuesto') }}">Presupuesto vs. real</a>
-    <h4><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11"/></svg>Contabilidad</h4>
+    <a href="/flujo-caja" class="{{ 'activo' if ruta == '/flujo-caja' }}">Flujo de caja y proyección</a>
+    </details>
+    <details class="grupo" data-g="contabilidad" {{ 'open' if nav_g == 'contabilidad' }}><summary><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3z"/><path d="M5 17a3 3 0 0 1 3-3h11"/></svg>Contabilidad</summary>
     <a href="/contabilidad/resultados" class="{{ 'activo' if ruta.startswith('/contabilidad/resultados') }}">Estado de resultados</a>
     <a href="/contabilidad/balance" class="{{ 'activo' if ruta == '/contabilidad/balance' }}">Balance general</a>
     <a href="/informes/flujo-efectivo" class="{{ 'activo' if ruta.startswith('/informes/flujo-efectivo') }}">Flujo de efectivo</a>
@@ -61,15 +75,16 @@
     <a href="/contabilidad/puc" class="{{ 'activo' if ruta.startswith('/contabilidad/puc') }}">Plan de cuentas</a>
     <a href="/contabilidad/depreciaciones" class="{{ 'activo' if ruta.startswith('/contabilidad/depreciaciones') }}">Activos y depreciación</a>
     <a href="/contabilidad/cierre" class="{{ 'activo' if ruta.startswith('/contabilidad/cierre') }}">Cierre del año</a>
-    <a href="/contabilidad/ventas-clientes" class="{{ 'activo' if ruta.startswith('/contabilidad/ventas-clientes') }}">Ventas por cliente</a>
-    <a href="/contabilidad/paquete" title="Un solo Excel con todos los libros del año">Paquete para el contador</a>
-    <h4><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></svg>Otros</h4>
-    <a href="/terceros" class="{{ 'activo' if ruta.startswith('/terceros') }}">Clientes y proveedores</a>
+    </details>
+    <details class="grupo" data-g="otros" {{ 'open' if nav_g == 'otros' }}><summary><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9 7 7M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1"/></svg>Otros</summary>
     <a href="/historial" class="{{ 'activo' if ruta.startswith('/historial') }}">Historial de cambios</a>
     <a href="/configuracion/" class="{{ 'activo' if ruta.startswith('/configuracion') }}">Configuración</a>
+    </details>
+    <div class="pie">
     {% if session.get('autenticado') %}<form method="post" action="/salir"><button type="submit" class="enlace">Cerrar sesión</button></form>{% endif %}
     {% if local %}<form method="post" action="/salir-programa"><button type="submit" class="enlace" data-confirmar="¿Cerrar el programa de contabilidad? Sus datos quedan guardados." data-espera="Cerrando…">Cerrar el programa</button></form>{% endif %}
     <p class="version">Versión {{ version }}</p>
+    </div>
     </div>
   </nav>
   <main>
@@ -81,6 +96,8 @@
     {% with mensajes = get_flashed_messages(with_categories=true) %}
       {% for cat, msg in mensajes %}<div class="mensaje {{ cat }}">{{ msg }}</div>{% endfor %}
     {% endwith %}
+    {# Migas de pan en las pantallas de detalle: {% block migas %}<a href="/ventas">Facturas de venta 2026</a> › Cliente{% endblock %} #}
+    {% if self.migas()|trim %}<nav class="migas" aria-label="Ubicación">{% block migas %}{% endblock %}</nav>{% endif %}
     {% block contenido %}{% endblock %}
   </main>
 </div>
@@ -101,6 +118,64 @@ document.addEventListener('submit', e => {
   if (msg && !confirm(msg)) { e.preventDefault(); return; }
   const b = e.submitter;
   if (b && b.dataset.espera) { setTimeout(() => { b.disabled = true; b.textContent = b.dataset.espera; }, 0); }
+});
+// Cifras escritas a la colombiana: '4.711.000', '1.234,50', '$ 4.711.000' o '4711000' -> número (0 si no lo es)
+window.num = v => {
+  v = String(v || '').replace(/[$\s]/g, '');
+  if (v.includes(',')) v = v.replace(/\./g, '').replace(',', '.');
+  else if ((v.match(/\./g) || []).length > 1 || /\.\d{3}$/.test(v)) v = v.replace(/\./g, '');
+  return parseFloat(v) || 0;
+};
+// Separador de miles al salir de un campo de dinero (input.n). No aplica a porcentajes ni tarifas (data-sin-miles).
+document.addEventListener('focusout', e => {
+  const i = e.target;
+  if (!i.matches || !i.matches('input.n:not([type=number]):not([data-sin-miles]):not([name*=pct]):not([name=porcentaje]):not([name=ica_por_mil])')) return;
+  if (i.readOnly || i.disabled || !/^-?[\d.,\s$]+$/.test(i.value.trim()) || !/\d/.test(i.value)) return;
+  const v = window.num(i.value);
+  const texto = v.toLocaleString('es-CO', {maximumFractionDigits: 2});
+  if (i.value !== texto) i.value = texto;  // mismo número: los totales calculados no cambian
+});
+// Filtros (formularios GET): cambiar un selector, una fecha o una casilla aplica el filtro sin pulsar el botón
+document.querySelectorAll('form.filtros').forEach(f => f.method === 'get' && !f.closest('td') && f.addEventListener('change', e => {
+  if (e.target.matches('select, input[type=date], input[type=checkbox]') && !e.target.closest('td')) f.requestSubmit();
+}));
+// Copiar con un clic: <td data-copiar="4711000"> (valores para trasladar al formulario de la DIAN)
+document.addEventListener('click', e => {
+  const c = e.target.closest && e.target.closest('[data-copiar]');
+  if (!c) return;
+  const marcar = () => { c.classList.add('copiado'); setTimeout(() => c.classList.remove('copiado'), 1200); };
+  if (navigator.clipboard && window.isSecureContext) { navigator.clipboard.writeText(c.dataset.copiar).then(marcar); return; }
+  const t = document.createElement('textarea'); t.value = c.dataset.copiar; t.style.position = 'fixed'; t.style.opacity = '0';
+  document.body.appendChild(t); t.select();
+  try { if (document.execCommand('copy')) marcar(); } catch (err) { /* sin portapapeles */ }
+  t.remove();
+});
+// Menú: los grupos que el usuario abre o cierra a mano se recuerdan en este navegador
+(() => {
+  const n = document.querySelector('nav.lateral');
+  if (!n) return;
+  let abiertos = [];
+  try { abiertos = JSON.parse(localStorage.getItem('menu-abiertos') || '[]'); } catch (err) { abiertos = []; }
+  if (!Array.isArray(abiertos)) abiertos = [];
+  n.querySelectorAll('details.grupo').forEach(d => { if (abiertos.includes(d.dataset.g)) d.open = true; });
+  n.addEventListener('click', e => {
+    const s = e.target.closest('summary');
+    if (!s) return;
+    const d = s.parentElement, g = d.dataset.g, abrir = !d.open;  // el clic llega antes de que cambie
+    abiertos = abiertos.filter(x => x !== g);
+    if (abrir) abiertos.push(g);
+    try { localStorage.setItem('menu-abiertos', JSON.stringify(abiertos)); } catch (err) { /* sin almacenamiento local */ }
+  });
+  // La opción activa siempre a la vista (sin scrollIntoView, que también movería la página)
+  const a = n.querySelector('a.activo');
+  if (a && a.offsetTop > n.clientHeight - 80) n.scrollTop = a.offsetTop - n.clientHeight / 3;
+})();
+// Atajo '/': ir al buscador
+document.addEventListener('keydown', e => {
+  if (e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.target.closest('input, textarea, select, [contenteditable]')) {
+    const b = document.querySelector('.buscador input');
+    if (b && b.offsetParent !== null) { e.preventDefault(); b.focus(); }
+  }
 });
 </script>
 {% block scripts %}{% endblock %}

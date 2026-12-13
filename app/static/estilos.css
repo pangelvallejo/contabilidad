@@ -20,7 +20,7 @@
   --borde: #d3dccf;
   --texto: #16263a;
   --texto-2: #4b5a69;
-  --texto-3: #5b6876;
+  --texto-3: #6a7684;        /* tercer nivel: notas, fechas secundarias, '—' (4,6:1 sobre blanco) */
   --acento: #16263a;
   --acento-2: #2456a6;       /* azul firma: acciones y enlaces */
   --acento-2-oscuro: #1b4486;
@@ -31,14 +31,23 @@
   --serie-2: #c8962e;
   --ok: #2f6b45;
   --ok-fondo: #e1efe5;
-  --adv: #7a5412;
-  --adv-fondo: #fbf1dc;
+  --adv: #9a4a12;            /* ocre terracota: advertencia, distinto del ámbar del sello */
+  --adv-fondo: #fbe8d8;
   --crit: #a8231c;
   --crit-fondo: #f8e2df;
   --info-fondo: #e4ecf8;
   --radio: 10px;
   --radio-peq: 7px;
   --sombra: 0 1px 0 rgba(22, 38, 58, .06), 0 2px 6px rgba(22, 38, 58, .05);
+  /* Escala tipográfica: siete tamaños para toda la aplicación */
+  --t-xs: 12px;     /* notas, etiquetas de campo, encabezados de tabla */
+  --t-s: 13px;      /* tablas, menú, botones */
+  --t-m: 14px;      /* cuerpo */
+  --t-l: 16px;      /* h2, totales de liquidación */
+  --t-xl: 22px;     /* cifra de indicador */
+  --t-2xl: 28px;    /* h1 */
+  --t-cifra: 34px;  /* total del talón 2593 */
+  --alto-control: 36px;  /* campos, selectores y botones a la misma altura */
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
@@ -50,7 +59,7 @@
     --borde: #2c3d4e;
     --texto: #eef2f5;
     --texto-2: #b9c5cf;
-    --texto-3: #a3b0bc;
+    --texto-3: #8f9cab;
     --acento: #0d1620;
     --acento-2: #7fa9ec;
     --acento-2-oscuro: #6d97da;
@@ -61,8 +70,8 @@
     --serie-2: #d9aa4a;
     --ok: #7cc99a;
     --ok-fondo: #183324;
-    --adv: #f0cd84;
-    --adv-fondo: #3a2e14;
+    --adv: #f2b483;
+    --adv-fondo: #3b2417;
     --crit: #f19a92;
     --crit-fondo: #3d1d1a;
     --info-fondo: #1b2c44;
@@ -74,7 +83,7 @@
 body {
   margin: 0;
   font-family: "Libre Franklin", "Segoe UI", system-ui, sans-serif;
-  font-size: 14px;
+  font-size: var(--t-m);
   line-height: 1.45;
   color: var(--texto);
   background: var(--fondo);
@@ -84,8 +93,12 @@ body {
 a { color: var(--acento-2); text-decoration: none; }
 a:hover { text-decoration: underline; text-underline-offset: 2px; }
 :focus-visible { outline: 2px solid var(--acento-2); outline-offset: 2px; border-radius: 4px; }
-.n, .val { font-variant-numeric: tabular-nums lining-nums; }
+.n, .val, table, input.n { font-variant-numeric: tabular-nums lining-nums; }
+/* Cifras (filtro |monto): el cero de detalle se atenúa, el negativo va entre paréntesis */
+.cero { color: var(--texto-3); }
 .neg { color: var(--crit); }
+td.n .neg, td.n .salida { margin-right: -.45ch; }  /* el paréntesis cuelga: los dígitos siguen alineados */
+.nowrap { white-space: nowrap; }
 
 /* ---------------------------------------------------------------- marco y menú lateral */
 .marco { display: flex; min-height: 100vh; }
@@ -96,46 +109,83 @@ nav.lateral {
 }
 nav.lateral .marca { display: flex; gap: 11px; align-items: center; padding: 0 20px 20px; }
 nav.lateral .marca img { width: 36px; height: 36px; border-radius: 8px; box-shadow: 0 0 0 1px rgba(255, 255, 255, .18); }
-nav.lateral .marca b { display: block; font-size: 13.5px; font-weight: 700; letter-spacing: .01em; line-height: 1.2; color: #fff; white-space: nowrap; }
-nav.lateral .marca small { display: block; font-size: 12px; color: #9fb0c2; margin-top: 3px; white-space: nowrap; }
+nav.lateral .marca b { display: block; font-size: var(--t-s); font-weight: 700; letter-spacing: .01em; line-height: 1.2; color: #fff; white-space: nowrap; }
+nav.lateral .marca small { display: block; font-size: var(--t-xs); color: #9fb0c2; margin-top: 3px; white-space: nowrap; }
 nav.lateral .buscador { padding: 0 16px 12px; }
 nav.lateral .buscador input {
-  background: rgba(255, 255, 255, .08); border: 1px solid rgba(255, 255, 255, .14); color: #fff; font-size: 13px;
+  background: rgba(255, 255, 255, .08); border: 1px solid rgba(255, 255, 255, .14); color: #fff; font-size: var(--t-s);
   padding: 7px 10px 7px 32px; border-radius: 8px;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%239fb0c2' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='7' cy='7' r='5'/%3E%3Cpath d='m14 14-3.5-3.5'/%3E%3C/svg%3E");
   background-repeat: no-repeat; background-position: 10px center;
 }
 nav.lateral .buscador input::placeholder { color: #9fb0c2; }
 nav.lateral .buscador input:focus { background-color: rgba(255, 255, 255, .14); outline: none; border-color: var(--sello); }
-nav.lateral h4 {
-  display: flex; align-items: center; gap: 9px; margin: 18px 20px 4px; font-size: 12.5px; font-weight: 600;
-  color: #c3d0dc; letter-spacing: .01em;
+/* Acciones rápidas bajo el buscador */
+nav.lateral .rapidas { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 0 16px 10px; }
+nav.lateral .rapidas a {
+  display: block; padding: 5px 0; text-align: center; border: 1px solid rgba(255, 255, 255, .14); border-radius: 7px;
+  font-size: var(--t-xs); color: #dbe3ec;
 }
-nav.lateral h4 svg { width: 16px; height: 16px; flex-shrink: 0; color: var(--sello); }
+nav.lateral .rapidas a:hover { border-color: var(--sello); background: rgba(255, 255, 255, .07); }
+/* Grupos plegables: abierto el de la pantalla actual y los que el usuario abra (se recuerdan en el navegador) */
+nav.lateral details > summary {
+  list-style: none; display: flex; align-items: center; gap: 9px; padding: 7px 20px; margin-top: 6px; font-size: var(--t-xs);
+  font-weight: 600; color: #c3d0dc; letter-spacing: .01em; cursor: pointer; user-select: none;
+}
+nav.lateral summary::-webkit-details-marker { display: none; }
+nav.lateral summary::after {
+  content: ""; margin-left: auto; width: 6px; height: 6px; border-right: 1.5px solid #7f92a6; border-bottom: 1.5px solid #7f92a6;
+  transform: rotate(-45deg); transition: transform .15s;
+}
+nav.lateral details[open] > summary::after { transform: rotate(45deg); }
+nav.lateral summary:hover { color: #fff; }
+nav.lateral details:has(a.activo) > summary { color: #fff; }
+nav.lateral summary svg { width: 16px; height: 16px; flex-shrink: 0; color: var(--sello); }
+nav.lateral details { padding-bottom: 2px; }
 nav.lateral a {
-  display: block; color: #dbe3ec; padding: 5px 20px 5px 45px; font-size: 13.5px; border-left: 3px solid transparent;
+  display: flex; justify-content: space-between; align-items: center; gap: 8px; color: #dbe3ec; padding: 5px 20px 5px 45px;
+  font-size: var(--t-s); border-left: 3px solid transparent;
 }
-nav.lateral a.inicio { display: flex; gap: 9px; align-items: center; padding-left: 17px; font-weight: 600; color: #fff; margin-bottom: 2px; }
+nav.lateral a.inicio { gap: 9px; justify-content: flex-start; padding-left: 17px; font-weight: 500; color: #dbe3ec; margin-bottom: 2px; }
+nav.lateral a.inicio.activo { font-weight: 600; color: #fff; }
 nav.lateral a.inicio svg { width: 16px; height: 16px; color: var(--sello); }
 nav.lateral a:hover { background: rgba(255, 255, 255, .07); color: #fff; text-decoration: none; }
 nav.lateral a.activo { background: rgba(255, 255, 255, .11); border-left-color: var(--sello); color: #fff; font-weight: 600; }
+/* Contador de trabajo pendiente junto a la opción (gastos por revisar, movimientos por conciliar) */
+nav.lateral a .cuenta {
+  background: var(--sello); color: #2a1d05; font-size: 11px; font-weight: 700; line-height: 18px; padding: 0 7px; border-radius: 999px;
+}
+/* Pie del menú: salir y versión */
+nav.lateral .pie { margin: 18px 0 0; padding-top: 12px; border-top: 1px solid rgba(255, 255, 255, .10); }
 nav.lateral .menu form { display: block; }
 nav.lateral .menu button.enlace {
-  display: block; width: 100%; text-align: left; background: none; border: 0; border-radius: 0; color: #dbe3ec;
-  font: inherit; font-size: 13.5px; padding: 5px 20px 5px 45px; cursor: pointer; border-left: 3px solid transparent;
+  display: block; width: 100%; text-align: left; background: none; border: 0; border-radius: 0; color: #b9c6d3;
+  font: inherit; font-size: var(--t-xs); padding: 4px 20px; cursor: pointer; border-left: 3px solid transparent;
 }
 nav.lateral .menu button.enlace:hover { background: rgba(255, 255, 255, .07); color: #fff; }
-nav.lateral .version { margin: 22px 20px 0; font-size: 11.5px; color: #7f92a6; }
+nav.lateral .version { margin: 8px 20px 0; font-size: var(--t-xs); color: #7f92a6; }
 
 main { flex: 1; padding: 30px 40px 72px; min-width: 0; max-width: 1480px; }
 
 /* ---------------------------------------------------------------- títulos */
-h1 { font-size: 27px; line-height: 1.15; font-weight: 750; letter-spacing: -.015em; margin: 0 0 6px; color: var(--texto); }
-h2 { font-size: 16px; font-weight: 650; letter-spacing: -.005em; margin: 0 0 14px; }
+h1 { font-size: var(--t-2xl); line-height: 1.15; font-weight: 750; letter-spacing: -.015em; margin: 0 0 6px; color: var(--texto); }
+h2 { font-size: var(--t-l); font-weight: 650; letter-spacing: -.005em; margin: 0 0 14px; }
 .sub { color: var(--texto-2); margin: 0 0 20px; }
-.encabezado { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 22px; }
-.encabezado .sub { margin-bottom: 0; }
-.encabezado .acciones { display: flex; gap: 8px; flex-wrap: wrap; }
+/* Encabezado único: título y subtítulo a la izquierda, acciones siempre arriba a la derecha */
+.encabezado { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; flex-wrap: nowrap; margin-bottom: 20px; }
+.encabezado > div:first-child { flex: 1 1 auto; min-width: 0; }
+.encabezado .sub { margin-bottom: 0; max-width: 78ch; }
+.encabezado .acciones { display: flex; gap: 8px; flex-wrap: nowrap; flex-shrink: 0; align-items: center; padding-top: 6px; }
+h1 .etiqueta { font-size: var(--t-xs); vertical-align: middle; margin-left: 8px; position: relative; top: -3px; }
+/* Migas de pan en las pantallas de detalle (bloque migas de base.html) */
+.migas { font-size: var(--t-xs); color: var(--texto-3); margin: 0 0 4px; }
+.migas a { color: var(--texto-2); }
+.migas a:hover { color: var(--acento-2); }
+/* Texto normativo plegado al pie de la tarjeta */
+details.como summary { cursor: pointer; color: var(--acento-2); }
+details.como[open] { margin-top: 8px; }
+/* Título de sección fuera de tarjeta (grupos de indicadores) */
+.titulo-seccion { font-size: var(--t-xs); font-weight: 650; text-transform: uppercase; letter-spacing: .05em; color: var(--texto-2); margin: 22px 0 8px; border: 0; padding: 0; }
 
 /* ---------------------------------------------------------------- hojas (tarjetas) */
 .tarjeta {
@@ -154,24 +204,36 @@ h2 { font-size: 16px; font-weight: 650; letter-spacing: -.005em; margin: 0 0 14p
   background: var(--superficie); border: 1px solid var(--borde); border-radius: var(--radio); padding: 15px 18px 14px;
   box-shadow: var(--sombra); position: relative; overflow: hidden;
 }
-.kpi::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--acento-2); opacity: .85; }
-.kpi .etq { color: var(--texto-2); font-size: 12.5px; font-weight: 500; }
-.kpi .val { font-size: 23px; font-weight: 700; letter-spacing: -.01em; margin-top: 3px; }
-.kpi .det { color: var(--texto-3); font-size: 12px; margin-top: 3px; }
+.kpi::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: var(--tono, var(--acento-2)); opacity: .85; }
+.kpi .etq { color: var(--texto-2); font-size: var(--t-xs); font-weight: 500; }
+.kpi .val { font-size: var(--t-xl); font-weight: 700; letter-spacing: -.01em; margin-top: 3px; }
+.kpi .det { color: var(--texto-3); font-size: var(--t-xs); margin-top: 3px; }
+.kpi .val.cero { color: var(--texto-3); }
+a.kpi { display: block; color: inherit; }
+a.kpi:hover { background: var(--superficie-2); text-decoration: none; }
+a.kpi.activo { box-shadow: inset 0 -3px 0 var(--tono, var(--acento-2)); }
 
 /* ---------------------------------------------------------------- tablas: el libro mayor */
 table { width: 100%; border-collapse: collapse; }
-table { font-size: 13.5px; }
-th, td { padding: 8px 9px; border-bottom: 1px solid var(--renglon); text-align: left; vertical-align: top; }
+table { font-size: var(--t-s); }
+th, td { padding: 6px 10px; border-bottom: 1px solid var(--renglon); text-align: left; vertical-align: top; }
+/* Encabezado fijo al desplazar: con border-collapse el borde inferior no se pinta, por eso la sombra */
 th {
-  font-size: 12px; color: var(--texto-2); font-weight: 600; background: var(--superficie-2); position: sticky; top: 0; white-space: nowrap;
-  border-bottom: 1px solid var(--borde);
+  font-size: var(--t-xs); color: var(--texto-2); font-weight: 600; background: var(--superficie-2); position: sticky; top: 0; white-space: nowrap;
+  border-bottom: 1px solid var(--borde); z-index: 1; box-shadow: 0 1px 0 var(--borde);
 }
 tbody tr:nth-child(even) td, table tr:nth-child(even) > td { background: color-mix(in srgb, var(--superficie-2) 55%, transparent); }
 table tr:hover > td { background: var(--info-fondo); }
 td.n, th.n { text-align: right; white-space: nowrap; }
 /* Números de documento (ALC-110, FE-2045) en una sola línea: el guion no debe partirlos */
-td a[href^="/ventas/"], td a[href^="/gastos/"] { white-space: nowrap; }
+td a[href^="/ventas/"], td a[href^="/gastos/"], td a[href^="/cotizaciones/"], td a[href^="/recaudos/"],
+td a[href^="/participacion/"], .doc { white-space: nowrap; }
+/* Una fila es una línea: nombres largos con elipsis (siempre con title="…"), fechas y botones sin cortes */
+td.nombre { max-width: 15rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+td.f { white-space: nowrap; }
+td.acc, th.acc { width: 1%; white-space: nowrap; text-align: right; }
+td.acc > * + * { margin-left: 4px; }
+td.acc form { display: inline; }
 td.n + td.n, th.n + th.n { border-left: 1px solid var(--renglon); }
 tr.total td { font-weight: 700; border-top: 1px solid var(--texto-3); border-bottom: 3px double var(--texto-3); background: var(--superficie); }
 tr.grupo td { font-weight: 650; background: var(--superficie-2); }
@@ -180,13 +242,21 @@ tr.nivel-2 td { font-weight: 600; }
 tr.nivel-4 td:first-child { padding-left: 18px; }
 tr.nivel-6 td:first-child { padding-left: 28px; }
 tr.nivel-8 td:first-child { padding-left: 38px; }
-.tabla-scroll { overflow-x: auto; }
+/* En escritorio la tabla no se desplaza dentro de la tarjeta (así el th fijo funciona); solo las marcadas .ancha */
+@media (min-width: 801px) {
+  .tabla-scroll { overflow: visible; }
+  .tabla-scroll.ancha { overflow-x: auto; }
+}
+/* Estado vacío: qué pasó, qué hacer y un botón de salida */
 .vacio { color: var(--texto-3); padding: 22px; text-align: center; }
+.vacio:not(td) { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 36px 22px; }
+.vacio b { color: var(--texto); font-weight: 600; }
+.vacio svg { width: 28px; height: 28px; }
 
 /* ---------------------------------------------------------------- botones y formularios */
 .btn, button {
   display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--borde); background: var(--superficie);
-  color: var(--texto); padding: 8px 15px; border-radius: var(--radio-peq); cursor: pointer; font-size: 13.5px;
+  color: var(--texto); padding: 8px 15px; border-radius: var(--radio-peq); cursor: pointer; font-size: var(--t-s);
   font-weight: 550; font-family: inherit; line-height: 1.2;
 }
 .btn:hover, button:hover { text-decoration: none; border-color: var(--acento-2); color: var(--acento-2); }
@@ -194,17 +264,44 @@ tr.nivel-8 td:first-child { padding-left: 38px; }
 .btn.primario:hover, button.primario:hover { background: var(--acento-2-oscuro); border-color: var(--acento-2-oscuro); color: #fff; }
 .btn.peligro, button.peligro { color: var(--crit); }
 .btn.peligro:hover, button.peligro:hover { border-color: var(--crit); background: var(--crit-fondo); }
-.btn.peq, button.peq { padding: 4px 10px; font-size: 12.5px; }
+.btn.peq, button.peq { padding: 4px 10px; font-size: var(--t-xs); }
 button:disabled { opacity: .6; cursor: progress; }
+/* Tercer nivel: acción discreta (Filtrar, Quitar filtros, años vecinos) */
+.btn.sutil, button.sutil { background: transparent; border-color: transparent; color: var(--acento-2); }
+.btn.sutil:hover, button.sutil:hover { background: var(--info-fondo); border-color: transparent; }
+.btn svg, button svg { width: 14px; height: 14px; flex-shrink: 0; }
+/* Borrar por fila: solo el icono de papelera, rojo al pasar el cursor */
+.btn-icono, .btn.btn-icono, button.btn-icono {
+  width: 28px; min-height: 28px; padding: 0; justify-content: center; border-color: transparent; background: none; color: var(--texto-3);
+}
+.btn-icono:hover, .btn.btn-icono:hover, button.btn-icono:hover { color: var(--crit); background: var(--crit-fondo); border-color: transparent; }
+/* Botonera al pie de un formulario: Guardar a la izquierda, Eliminar lejos, al extremo derecho */
+.botonera { display: flex; gap: 10px; align-items: center; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--renglon); }
+.botonera .peligro { margin-left: auto; }
+.botonera.fija {
+  position: sticky; bottom: 0; z-index: 2; background: var(--superficie); margin: 20px -22px -20px; padding: 12px 22px;
+  border-radius: 0 0 var(--radio) var(--radio);
+}
+/* Todos los controles a la misma altura */
+input:not([type=checkbox]):not([type=radio]):not([type=file]), select, .btn, button { min-height: var(--alto-control); }
+.btn.peq, button.peq, nav.lateral button, button.enlace { min-height: 0; }
+textarea { min-height: 72px; }
 
 form.filtros {
   display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; margin-bottom: 16px;
 }
+/* La barra de filtros es la primera franja de la tarjeta que filtra */
+.tarjeta > form.filtros:first-child { margin: -4px 0 14px; padding-bottom: 14px; border-bottom: 1px solid var(--renglon); }
+form.filtros > button { flex-shrink: 0; }
+form.filtros .check { min-height: var(--alto-control); display: flex; align-items: center; margin: 0; }
+/* Selector de año: ‹ 2025  2026  2027 › (parcial _anio.html) */
+.anios { display: inline-flex; gap: 4px; align-items: center; }
+.anios b { font-size: var(--t-l); min-width: 4ch; text-align: center; }
 /* Acciones dentro de una fila (conciliación): en línea, sin estirar los selectores a todo el ancho */
 td form.filtros { margin: 0; gap: 6px 8px; align-items: center; }
 td form.filtros select { width: auto; max-width: 240px; padding: 5px 8px; }
 .tarjeta.filtros { padding: 14px 18px; }
-label { display: block; font-size: 12.5px; font-weight: 500; color: var(--texto-2); margin-bottom: 4px; }
+label { display: block; font-size: var(--t-xs); font-weight: 500; color: var(--texto-2); margin-bottom: 4px; }
 input, select, textarea {
   font: inherit; color: var(--texto); background: var(--superficie); border: 1px solid var(--borde);
   border-radius: var(--radio-peq); padding: 7px 10px; width: 100%;
@@ -212,14 +309,23 @@ input, select, textarea {
 input:hover, select:hover, textarea:hover { border-color: var(--texto-3); }
 input:focus, select:focus, textarea:focus { outline: none; border-color: var(--acento-2); box-shadow: 0 0 0 3px color-mix(in srgb, var(--acento-2) 20%, transparent); }
 input[type=checkbox] { width: auto; accent-color: var(--acento-2); }
-input[type=file] { padding: 6px; background: var(--superficie-2); }
+input[type=file] { padding: 2px 4px; min-height: var(--alto-control); background: var(--superficie-2); }
+input[type=file]::file-selector-button {
+  font: inherit; font-size: var(--t-s); font-weight: 550; color: var(--texto); background: var(--superficie); border: 1px solid var(--borde);
+  border-radius: var(--radio-peq); padding: 4px 12px; margin-right: 10px; cursor: pointer;
+}
+input[type=file]::file-selector-button:hover { border-color: var(--acento-2); color: var(--acento-2); }
 .campos { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 14px 18px; margin-bottom: 16px; }
 .campo.ancho { grid-column: 1 / -1; }
-.check { display: flex; gap: 8px; align-items: center; color: var(--texto); font-size: 13.5px; }
+.check { display: flex; gap: 8px; align-items: center; color: var(--texto); font-size: var(--t-s); }
 input.n { text-align: right; }
+/* Campo en pesos: <div class="pesos"><input class="n" inputmode="decimal" …></div> */
+.pesos { position: relative; }
+.pesos::before { content: "$"; position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--texto-3); pointer-events: none; }
+.pesos input { padding-left: 22px; }
 
 /* ---------------------------------------------------------------- estados y mensajes */
-.etiqueta { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: 12px; font-weight: 600; white-space: nowrap; }
+.etiqueta { display: inline-block; padding: 2px 9px; border-radius: 999px; font-size: var(--t-xs); font-weight: 600; white-space: nowrap; }
 .etiqueta.Pagada, .etiqueta.ok { background: var(--ok-fondo); color: var(--ok); }
 .etiqueta.Pendiente, .etiqueta.Abonada, .etiqueta.adv { background: var(--adv-fondo); color: var(--adv); }
 .etiqueta.Vencida, .etiqueta.crit { background: var(--crit-fondo); color: var(--crit); }
@@ -234,19 +340,33 @@ input.n { text-align: right; }
 .alertas li { display: flex; gap: 11px; align-items: baseline; padding: 10px 0; border-bottom: 1px solid var(--renglon); }
 .alertas li:last-child { border: 0; }
 .punto { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; display: inline-block; }
-.punto.critico { background: var(--crit); } .punto.advertencia { background: var(--sello); } .punto.info { background: var(--acento-2); }
+.punto.critico { background: var(--crit); } .punto.advertencia { background: var(--adv); } .punto.info { background: var(--acento-2); }
 
 .liquidacion td { border-bottom-style: dotted; }
 .liquidacion td:first-child { color: var(--texto-2); white-space: normal; word-break: break-word; }
 .liquidacion td.n { white-space: nowrap; }
-.liquidacion tr.res td { font-weight: 700; font-size: 15.5px; color: var(--texto); border-top: 1px solid var(--texto-3); border-bottom: 3px double var(--texto-3); }
 .liquidacion tr:nth-child(even) > td, .liquidacion tr:hover > td { background: none; }
-.nota { color: var(--texto-3); font-size: 12.5px; }
+/* Subtotal (utilidad operacional) distinto del resultado final (utilidad neta, saldo a pagar) */
+.liquidacion tr.subtotal td { font-weight: 700; color: var(--texto); border-top: 1px solid var(--texto-3); border-bottom: 1px solid var(--renglon); }
+.liquidacion tr.final td, .liquidacion tr.res td {
+  font-weight: 750; font-size: var(--t-l); color: var(--texto); border-top: 1px solid var(--texto); border-bottom: 3px double var(--texto);
+}
+.liquidacion tr.final.saldo td { background: var(--sello-fondo); color: var(--sello-texto); }
+.liquidacion tr.seccion td {
+  padding-top: 16px; font-size: var(--t-xs); font-weight: 650; letter-spacing: .05em; text-transform: uppercase; color: var(--texto-2);
+  border-bottom: 1px solid var(--borde);
+}
+/* Estados financieros: detalle y total en columnas separadas */
+.estado td.n { width: 150px; }
+.estado td.det { color: var(--texto-2); }
+.estado tr.grupo td { background: none; padding-top: 14px; }
+.estado tr.cierra td.det { border-bottom: 1px solid var(--texto-3); }
+.nota { color: var(--texto-3); font-size: var(--t-xs); }
 .zona-carga {
   border: 2px dashed var(--borde); border-radius: var(--radio); padding: 32px; text-align: center; background: var(--superficie-2);
 }
 .zona-carga.sobre { border-color: var(--acento-2); background: var(--info-fondo); }
-code { font-size: 12.5px; background: var(--superficie-2); padding: 1px 5px; border-radius: 4px; }
+code { font-size: var(--t-xs); background: var(--superficie-2); padding: 1px 5px; border-radius: 4px; }
 
 /* ---------------------------------------------------------------- tablero */
 .portada { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 20px; margin-bottom: 20px; }
@@ -261,31 +381,34 @@ code { font-size: 12.5px; background: var(--superficie-2); padding: 1px 5px; bor
   content: ""; position: absolute; right: -7px; top: 10px; bottom: 10px; width: 14px;
   background: radial-gradient(circle at 7px 7px, var(--superficie) 4.5px, transparent 5px) 0 0 / 14px 16px repeat-y;
 }
-.talon .cabo .titulo { font-size: 13px; color: #b9c6d3; }
-.talon .cabo .bimestre { font-size: 14.5px; font-weight: 650; }
-.talon .cabo .total { font-size: 34px; font-weight: 750; letter-spacing: -.02em; margin: 10px 0 4px; line-height: 1; }
-.talon .cabo .total small { display: block; font-size: 12px; font-weight: 500; color: #b9c6d3; letter-spacing: 0; margin-bottom: 6px; }
+.talon .cabo .titulo { font-size: var(--t-s); color: #b9c6d3; }
+.talon .cabo .bimestre { font-size: var(--t-l); font-weight: 650; }
+.talon .cabo .total { font-size: var(--t-cifra); font-weight: 750; letter-spacing: -.02em; margin: 10px 0 4px; line-height: 1; }
+.talon .cabo .total small { display: block; font-size: var(--t-xs); font-weight: 500; color: #b9c6d3; letter-spacing: 0; margin-bottom: 6px; }
 .sello {
   display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; margin-top: auto;
-  background: var(--sello); color: #2a1d05; font-weight: 650; font-size: 12.5px; padding: 5px 11px; border-radius: 999px;
+  background: var(--sello); color: #2a1d05; font-weight: 650; font-size: var(--t-xs); padding: 5px 11px; border-radius: 999px;
 }
-.talon .cabo a { color: #cfe0ff; font-size: 12.5px; }
+.talon .cabo a { color: #cfe0ff; font-size: var(--t-xs); }
 .talon .detalle { padding: 18px 22px 16px 26px; }
-.talon .detalle table { font-size: 13.5px; }
+.talon .detalle table { font-size: var(--t-s); }
 .talon .detalle .nota { margin: 10px 0 0; }
 .tarjeta.alertas-hoja h2 { display: flex; justify-content: space-between; align-items: baseline; }
-.tarjeta.alertas-hoja h2 .cuenta { font-size: 12px; font-weight: 600; color: var(--sello-texto); background: var(--sello-fondo); padding: 2px 9px; border-radius: 999px; }
+.tarjeta.alertas-hoja h2 .cuenta { font-size: var(--t-xs); font-weight: 600; color: var(--sello-texto); background: var(--sello-fondo); padding: 2px 9px; border-radius: 999px; }
 
 /* Indicadores del tablero en una sola franja con columnas rayadas */
+/* Franja de indicadores: el único patrón de KPI. Columnas con style="--cols:3"; color de cada celda con --tono.
+   Cada celda lleva filete derecho e inferior y se corre 1 px: el borde de la tarjeta (overflow:hidden) tapa los sobrantes. */
 .franja {
-  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); background: var(--superficie);
+  display: grid; grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr)); background: var(--superficie);
   border: 1px solid var(--borde); border-radius: var(--radio); box-shadow: var(--sombra); margin-bottom: 20px; overflow: hidden;
 }
-.franja .kpi { border: 0; border-radius: 0; box-shadow: none; border-right: 1px solid var(--renglon); padding: 16px 20px; }
+.franja .kpi {
+  border: 0; border-radius: 0; box-shadow: none; background: none; padding: 16px 20px; margin: 0 -1px -1px 0;
+  border-right: 1px solid var(--renglon); border-bottom: 1px solid var(--renglon);
+}
 .franja .kpi::before { display: none; }
-.franja .kpi:nth-child(4n) { border-right: 0; }
-.franja .kpi:nth-child(-n+4) { border-bottom: 1px solid var(--renglon); }
-.franja .kpi:nth-child(4n+3):last-child { grid-column: span 2; border-right: 0; }
+.franja .kpi .det { min-height: 2.9em; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .franja .kpi .etq { display: flex; gap: 7px; align-items: center; }
 .franja .kpi .etq::before { content: ""; width: 8px; height: 8px; border-radius: 2px; background: var(--tono, var(--acento-2)); }
 
@@ -296,10 +419,10 @@ code { font-size: 12.5px; background: var(--superficie-2); padding: 1px 5px; bor
 .grafico .s1 { fill: var(--serie-1); }
 .grafico .s2 { fill: var(--serie-2); }
 .grafico rect.barra:hover { opacity: .8; }
-.leyenda { display: flex; gap: 16px; font-size: 12.5px; color: var(--texto-2); margin-bottom: 8px; }
+.leyenda { display: flex; gap: 16px; font-size: var(--t-xs); color: var(--texto-2); margin-bottom: 8px; }
 .leyenda span::before { content: ""; display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
 .leyenda .l1::before { background: var(--serie-1); } .leyenda .l2::before { background: var(--serie-2); }
-.hbar { display: grid; grid-template-columns: minmax(120px, 38%) 1fr auto; gap: 9px 12px; align-items: center; font-size: 13px; }
+.hbar { display: grid; grid-template-columns: minmax(120px, 38%) 1fr auto; gap: 9px 12px; align-items: center; font-size: var(--t-s); }
 .hbar .pista { height: 10px; background: var(--superficie-2); border-radius: 999px; overflow: hidden; }
 .hbar .relleno { height: 10px; background: var(--serie-1); border-radius: 999px; min-width: 3px; }
 .hbar .v { text-align: right; color: var(--texto-2); }
@@ -311,13 +434,13 @@ code { font-size: 12.5px; background: var(--superficie-2); padding: 1px 5px; bor
   nav.lateral .marca { padding: 4px 18px 8px; }
   nav.lateral .menu-boton {
     display: block; margin: 0 18px 6px; width: calc(100% - 36px); background: rgba(255,255,255,.14);
-    color: #fff; border: 1px solid rgba(255,255,255,.25); padding: 8px; border-radius: 6px; font-size: 14px;
+    color: #fff; border: 1px solid rgba(255,255,255,.25); padding: 8px; border-radius: 6px; font-size: var(--t-m);
   }
   nav.lateral .menu { display: none; }
   nav.lateral.abierta .menu { display: block; }
   main { padding: 16px; }
   .tarjeta { padding: 14px; }
-  .kpi .val { font-size: 19px; }
+  .kpi .val { font-size: var(--t-l); }
 }
 @media print {
   nav.lateral, .encabezado .acciones, form.filtros, .no-imprimir { display: none !important; }
@@ -330,9 +453,30 @@ code { font-size: 12.5px; background: var(--superficie-2); padding: 1px 5px; bor
   :root:not([data-theme="light"]) .btn.primario, :root:not([data-theme="light"]) button.primario { background: #2f63b8; border-color: #2f63b8; color: #fff; }
 }
 #banco table, #categoria table { min-width: 720px; }
+/* Pestañas (ciclo tributario, libros, bancos en conciliación): la activa con el filete del sello */
+.pestanas { display: flex; gap: 2px; border-bottom: 1px solid var(--borde); margin: -8px 0 18px; }
+.pestanas a { padding: 8px 14px; color: var(--texto-2); font-weight: 550; border-bottom: 3px solid transparent; margin-bottom: -1px; }
+.pestanas a:hover { color: var(--texto); text-decoration: none; }
+.pestanas a.activo { color: var(--texto); font-weight: 650; border-bottom-color: var(--sello); }
+/* Copiar con un clic (F260/F300): <td class="n" data-copiar="4711000"> */
+[data-copiar] { cursor: copy; }
+[data-copiar]:hover { background: var(--info-fondo); }
+[data-copiar].copiado::after { content: " ✓"; color: var(--ok); }
+/* Índice de anclas fijo arriba (Configuración) */
+.indice-local {
+  position: sticky; top: 0; z-index: 3; display: flex; flex-wrap: wrap; gap: 4px; padding: 10px 0; margin: 0 0 14px;
+  background: var(--fondo); border-bottom: 1px solid var(--borde);
+}
+.indice-local a { padding: 4px 11px; border-radius: 999px; font-size: var(--t-xs); color: var(--texto-2); }
+.indice-local a:hover { background: var(--superficie); text-decoration: none; }
+.tarjeta[id] { scroll-margin-top: 60px; }
 #banco table input[name="nombre"], #categoria table input[name="nombre"] { min-width: 160px; }
 .sub code { word-break: break-all; }
 @media (max-width: 800px) {
+  .tabla-scroll { overflow-x: auto; }
+  .encabezado { flex-wrap: wrap; }
+  .encabezado .acciones { flex-wrap: wrap; }
+  .botonera.fija { position: static; }
   .tabla-scroll { background: linear-gradient(to left, rgba(0, 0, 0, .10), transparent 18px) right / 18px 100% no-repeat; }
   /* Conciliación: cada movimiento como tarjeta, con sus acciones debajo */
   table.concil, table.concil tbody, table.concil tr, table.concil td { display: block; width: 100%; }
@@ -348,3 +492,37 @@ code { font-size: 12.5px; background: var(--superficie-2); padding: 1px 5px; bor
   input, select, textarea { border: 0; background: none; }
   body { background: #fff; }
 }
+
+/* ================================================================================================
+   Estilos propios de cada grupo de pantallas. Cada grupo agrega CSS solo entre sus dos marcadores.
+   ================================================================================================ */
+
+/* === Pantallas: ingresos === */
+
+
+
+/* (fin ingresos) */
+
+/* === Pantallas: gastos y bancos === */
+
+
+
+/* (fin gastos y bancos) */
+
+/* === Pantallas: impuestos === */
+
+
+
+/* (fin impuestos) */
+
+/* === Pantallas: contabilidad e informes === */
+
+
+
+/* (fin contabilidad e informes) */
+
+/* === Pantallas: configuración e historial === */
+
+
+
+/* (fin configuración e historial) */

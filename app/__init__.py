@@ -76,6 +76,17 @@ def _marcar_nc_proveedor_mal_a_credito(session):
         print(f"[actualización] no se pudieron revisar las notas crédito de proveedor: {e}")
 
 
+def _pendientes_nav(s):
+    """Contadores del menú lateral: trabajo pendiente que no debe esperar a que el usuario lo busque."""
+    from .models import Gasto, MovimientoBanco
+    try:
+        with s.no_autoflush:  # no envía a la base lo que la ruta tenga a medio guardar
+            return {"revisar": s.query(Gasto).filter(Gasto.revisado.is_(False)).count(),
+                    "conciliar": s.query(MovimientoBanco).filter_by(estado="pendiente").count()}
+    except Exception:  # noqa: BLE001 — un contador nunca impide mostrar la pantalla
+        return {}
+
+
 def create_app(datos_dir=None, respaldo_automatico=False):
     if datos_dir is not None:
         from pathlib import Path
@@ -103,6 +114,9 @@ def create_app(datos_dir=None, respaldo_automatico=False):
 
     app.jinja_env.globals["SIMPLE_LIMITE_UVT"] = config.SIMPLE_LIMITE_UVT
     app.jinja_env.filters["pesos"] = formato.pesos
+    app.jinja_env.filters["monto"] = formato.monto  # celdas de detalle: 0 -> '—', negativos entre paréntesis
+    app.jinja_env.filters["mil"] = formato.mil  # formularios DIAN: redondeo a miles (art. 577 E.T.)
+    app.jinja_env.filters["plural"] = formato.plural
     app.jinja_env.filters["numero"] = formato.numero
     app.jinja_env.filters["fecha"] = formato.fecha
     app.jinja_env.filters["fecha_larga"] = formato.fecha_larga
@@ -122,6 +136,9 @@ def create_app(datos_dir=None, respaldo_automatico=False):
         s = Session()
         return {"empresa_nombre": cfg(s, "empresa_nombre", ""), "hoy": date.today(), "version": VERSION,
                 "local": es_local(request.remote_addr or ""),
+                # ?anio=2025&cliente=3 -> url_con(anio=2026) conserva el cliente
+                "url_con": lambda **cambios: formato.url_con(request.args, **cambios),
+                "pendientes_nav": _pendientes_nav(s),
                 # Aviso permanente: lo que se registre antes de reiniciar no quedará en la base restaurada
                 "restauracion_pendiente": (config.DATOS_DIR / ARCHIVO_RESTAURAR).exists(),
                 "restaurado": app.config.get("RESTAURADO")}

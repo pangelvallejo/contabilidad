@@ -652,8 +652,8 @@ def test_carpeta_vigilada_duplicar_y_lote(cliente_web, s, tmp_path):
     assert [ok for _, ok, _ in res] == [True, False]
     assert (carpeta / "importados" / "a.xml").exists() and (carpeta / "errores" / "malo.xml.txt").exists()
     g = s.query(Gasto).one()
-    # duplicar prellena el formulario; revisión en lote marca como revisado
-    assert 'value="100000"' in cliente_web.get(f"/gastos/nuevo?copiar={g.id}").data.decode()
+    # duplicar prellena el formulario; revisión en lote marca como revisado (con separador de miles)
+    assert 'value="100.000"' in cliente_web.get(f"/gastos/nuevo?copiar={g.id}").data.decode()
     assert not g.revisado
     r = cliente_web.post("/gastos/revisar", data={"id": [str(g.id)], f"ok_{g.id}": "on", f"categoria_{g.id}": "1",
                                                   f"iva_{g.id}": "on", f"forma_{g.id}": "contado",
