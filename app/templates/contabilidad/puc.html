@@ -1,20 +1,54 @@
 {% extends "base.html" %}
 {% block titulo %}Plan de cuentas{% endblock %}
 {% block contenido %}
-<h1>Plan único de cuentas</h1>
-<p class="sub">PUC base para una firma de servicios jurídicos. Puede crear subcuentas (6 dígitos) o auxiliares (8 o 10 dígitos).</p>
-<form class="tarjeta filtros" method="post">
-  <div><label>Código</label><input name="codigo" required style="width:130px"></div>
-  <div style="flex:1"><label>Nombre</label><input name="nombre" required></div>
+<div class="encabezado">
+  <div><h1>Plan único de cuentas</h1><p class="sub">PUC base para una firma de servicios jurídicos. Puede crear subcuentas (6 dígitos) o auxiliares (8 o 10 dígitos).</p></div>
+</div>
+<form class="tarjeta nueva-cuenta" method="post">
+  <div><label for="codigo">Código</label><input id="codigo" name="codigo" required inputmode="numeric" placeholder="51359501"></div>
+  <div><label for="nombre">Nombre</label><input id="nombre" name="nombre" required placeholder="Si el código existe, se renombra"></div>
   <button class="primario">Crear o renombrar cuenta</button>
 </form>
+{# Naturaleza de cada clase: solo se muestra la de las cuentas que se apartan de su clase #}
+{% set nat_clase = {} %}{% for c in cuentas if c.codigo|length == 1 %}{% set _ = nat_clase.update({c.codigo: c.naturaleza}) %}{% endfor %}
 <div class="tarjeta tabla-scroll">
-  <table>
-    <tr><th>Código</th><th>Nombre</th><th>Naturaleza</th><th>Recibe movimientos</th></tr>
+  <form class="filtros" role="search" onsubmit="return false"><div class="buscar-puc"><label for="buscar-puc">Buscar</label><input type="search" id="buscar-puc" placeholder="Buscar código o nombre" autocomplete="off"></div>
+    <p class="nota" id="puc-cuenta">{{ cuentas|length|numero }} cuentas</p></form>
+  <table class="arbol" id="puc">
+    <thead><tr><th>Código</th><th>Nombre</th><th>Naturaleza</th><th class="mov"><span class="punto info"></span> Movimiento</th></tr></thead>
+    <tbody>
     {% for c in cuentas %}
-    <tr class="nivel-{{ c.codigo|length }}"><td>{{ c.codigo }}</td><td>{{ c.nombre }}</td><td>{{ 'Débito' if c.naturaleza == 'D' else 'Crédito' }}</td>
-      <td>{{ 'Sí' if c.movimiento else '' }}</td></tr>
+    {% set nat = 'Débito' if c.naturaleza == 'D' else 'Crédito' %}
+    {% set distinta = c.codigo|length > 2 and nat_clase.get(c.codigo[0]) and nat_clase.get(c.codigo[0]) != c.naturaleza %}
+    <tr class="nivel-{{ c.codigo|length }}" data-c="{{ c.codigo }}"><td>{{ c.codigo }}</td><td>{{ c.nombre }}</td>
+      <td>{% if c.codigo|length <= 2 %}{{ nat }}{% elif distinta %}<span class="etiqueta adv" title="Distinta de la naturaleza de su clase">{{ nat }}</span>{% endif %}</td>
+      <td class="mov">{% if c.movimiento %}<span class="punto info" title="Recibe movimientos" role="img" aria-label="Recibe movimientos"></span>{% endif %}</td></tr>
     {% endfor %}
+    </tbody>
   </table>
+  <p class="vacio" id="puc-vacio" hidden>Ninguna cuenta coincide con la búsqueda.</p>
 </div>
+{% endblock %}
+{% block scripts %}
+<script>
+// Filtra el PUC en el navegador y conserva los ancestros de cada coincidencia (clase, grupo, cuenta…)
+(() => {
+  const q = document.getElementById('buscar-puc'), filas = Array.from(document.querySelectorAll('#puc tbody tr'));
+  const quitar = t => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const textos = filas.map(f => quitar(f.textContent));
+  const cuenta = document.getElementById('puc-cuenta'), vacio = document.getElementById('puc-vacio'), total = cuenta.textContent;
+  q.addEventListener('input', () => {
+    const t = quitar(q.value.trim());
+    if (!t) { filas.forEach(f => f.hidden = false); cuenta.textContent = total; vacio.hidden = true; return; }
+    const coinciden = filas.filter((f, i) => textos[i].includes(t)).map(f => f.dataset.c);
+    let n = 0;
+    filas.forEach(f => {
+      const c = f.dataset.c, ver = coinciden.some(m => m.startsWith(c));
+      f.hidden = !ver; if (ver && coinciden.includes(c)) n++;
+    });
+    cuenta.textContent = n + (n === 1 ? ' coincidencia' : ' coincidencias');
+    vacio.hidden = n > 0;
+  });
+})();
+</script>
 {% endblock %}

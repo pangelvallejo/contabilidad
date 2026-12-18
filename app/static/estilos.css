@@ -517,7 +517,71 @@ code { font-size: var(--t-xs); background: var(--superficie-2); padding: 1px 5px
 
 /* === Pantallas: contabilidad e informes === */
 
+/* Estados financieros (resultados, balance, flujo de efectivo): una hoja de ancho de lectura */
+.hoja-estado { max-width: 880px; }
+.estado td.sangria { padding-left: 24px; }
+.estado td.sangria a { margin-right: 2px; }
+/* Balance: una hoja en dos columnas; los totales quedan al pie, a la misma altura */
+.hoja-balance .columnas { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.hoja-balance .columna { display: flex; flex-direction: column; min-width: 0; }
+.hoja-balance .columna:first-child { padding-right: 18px; }
+.hoja-balance .columna + .columna { padding-left: 18px; border-left: 1px solid var(--renglon); }
+.hoja-balance .estado td.n { width: 1%; padding-left: 14px; }
+.hoja-balance .estado td.sangria { max-width: 0; width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; word-break: normal; }
+.hoja-balance table.pie { margin-top: auto; padding-top: 14px; border-collapse: separate; border-spacing: 0; }
+.hoja-balance table.pie tr.final td { border-top: 1px solid var(--texto); border-bottom: 3px double var(--texto); }
+.hoja-balance .ecuacion { margin: 14px 0 0; display: flex; gap: 10px; align-items: center; justify-content: flex-end; }
+@media (max-width: 800px) {
+  .hoja-balance .columnas { grid-template-columns: 1fr; }
+  .hoja-balance .columna:first-child { padding-right: 0; margin-bottom: 18px; }
+  .hoja-balance .columna + .columna { padding-left: 0; border-left: 0; }
+}
 
+/* Libros: balance de prueba y PUC con la sangría en el nombre, la clase como renglón de título */
+.arbol tr[class^="nivel-"] > td:first-child { padding-left: 10px; white-space: nowrap; }
+.arbol tr.nivel-2 > td:nth-child(2) { padding-left: 14px; }
+.arbol tr.nivel-4 > td:nth-child(2) { padding-left: 28px; }
+.arbol tr.nivel-6 > td:nth-child(2) { padding-left: 42px; }
+.arbol tr.nivel-8 > td:nth-child(2) { padding-left: 56px; }
+.arbol tr.nivel-10 > td:nth-child(2) { padding-left: 70px; }
+.arbol tr.nivel-1 > td { background: var(--superficie-2); border-top: 2px solid var(--borde); }
+.arbol tr.nivel-4 > td, .arbol tr.nivel-6 > td, .arbol tr.nivel-8 > td, .arbol tr.nivel-10 > td { font-weight: 400; }
+/* Libro diario: cada asiento es un bloque; las líneas crédito van sangradas, como en el libro manual */
+table.diario tr:nth-child(even) > td { background: none; }
+table.diario tr.grupo > td { background: var(--superficie-2); border-top: 2px solid var(--borde); padding-top: 10px; }
+table.diario tr.grupo:first-child > td { border-top: 0; }
+table.diario td.cr { padding-left: 34px; }
+table.diario td.nombre { max-width: 260px; }
+form.filtros .rango { margin: 0 0 0 auto; align-self: center; }
+.paginas-arriba .nota { margin: 0 0 8px !important; }
+/* Libro mayor: descripción y tercero en una línea; el saldo como columna de lectura */
+.cuenta-mayor { flex: 1 1 320px; max-width: 420px; }
+table.mayor td.desc { max-width: 320px; }
+table.mayor td.ter { max-width: 230px; }
+table.mayor td.saldo { font-weight: 600; background: var(--superficie-2); }
+table.mayor tr:hover > td.saldo { background: var(--info-fondo); }
+/* Plan de cuentas */
+.nueva-cuenta { display: grid; grid-template-columns: 180px minmax(0, 1fr) auto; gap: 14px 18px; align-items: end; }
+.buscar-puc { flex: 0 1 360px; }
+form.filtros #puc-cuenta { margin: 0 0 0 auto; align-self: center; }
+#puc th.mov, #puc td.mov { width: 1%; white-space: nowrap; text-align: center; }
+#puc th.mov .punto { vertical-align: 0; margin-right: 2px; }
+@media (max-width: 800px) { .nueva-cuenta { grid-template-columns: 1fr; } }
+
+/* Asiento: fecha y descripción en una fila; cuenta y tercero con lista (código o nombre) */
+.cabeza-asiento { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 14px 18px; margin-bottom: 16px; }
+#lineas th.c-cuenta { width: 32%; }
+#lineas th.c-valor { width: 150px; }
+#lineas tbody td { vertical-align: top; }
+#lineas tr:nth-child(even) > td, #lineas tr:hover > td { background: none; }
+#lineas .nombre-cta { display: block; margin-top: 2px; min-height: 1.2em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+#lineas input:invalid { border-color: var(--crit); }
+#lineas td.mas-linea { border-bottom: 0; padding: 8px 0 4px; }
+#lineas .diferencia { font-weight: 650; margin-left: 8px; }
+#lineas #dif.etiqueta { margin-left: 8px; }
+.dato-asiento { margin: -2px 0 12px; color: var(--texto-2); }
+td.cr { padding-left: 34px; }
+@media (max-width: 800px) { .cabeza-asiento { grid-template-columns: 1fr; } }
 
 /* (fin contabilidad e informes) */
 

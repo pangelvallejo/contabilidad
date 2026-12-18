@@ -1,27 +1,39 @@
 {% extends "base.html" %}
+{% from "_iconos.html" import descargar %}
 {% block titulo %}Libro diario{% endblock %}
 {% block contenido %}
 <div class="encabezado">
   <div><h1>Libro diario</h1><p class="sub">Todos los comprobantes del periodo. Los automáticos se modifican desde su documento de origen.</p></div>
-  <div class="acciones"><a class="btn" href="/contabilidad/asiento/nuevo">Asiento manual</a><a class="btn" href="?{{ request.query_string.decode() }}&xlsx=1">Exportar a Excel</a></div>
+  <div class="acciones"><a class="btn" href="/contabilidad/asiento/nuevo">Asiento manual</a><a class="btn" href="{{ url_con(xlsx=1) }}">{{ descargar() }}Excel</a></div>
 </div>
-<form class="filtros">{% include "contabilidad/_periodo.html" %}
-  <div><label>Tipo</label><select name="tipo"><option value="">Todos</option>
-    {% for k, n in tipos.items() %}<option value="{{ k }}" {{ 'selected' if tipo == k }}>{{ k }} · {{ n }}</option>{% endfor %}</select></div>
-  <button>Ver</button></form>
+{% include "contabilidad/_libros.html" %}
 <div class="tarjeta tabla-scroll">
+  <form class="filtros">{% include "contabilidad/_periodo.html" %}
+    <div><label>Tipo</label><select name="tipo"><option value="">Todos</option>
+      {% for k, n in tipos.items() %}<option value="{{ k }}" {{ 'selected' if tipo == k }}>{{ k }} · {{ n }}</option>{% endfor %}</select></div>
+    <button class="sutil">Filtrar</button>
+    {% if total_asientos %}<p class="nota rango">Asientos {{ primero|numero }}–{{ (primero + asientos|length - 1)|numero }} de {{ total_asientos|numero }}</p>{% endif %}
+  </form>
   {% if asientos %}
-  <table>
-    <tr><th>Fecha</th><th>Comprobante</th><th>Cuenta</th><th>Tercero</th><th class="n">Débito</th><th class="n">Crédito</th></tr>
+  {% if paginas > 1 %}<div class="paginas-arriba">{% include "_paginacion.html" %}</div>{% endif %}
+  <table class="diario">
+    <thead><tr><th>Fecha</th><th>Comprobante</th><th>Cuenta</th><th>Tercero</th><th class="n">Débito</th><th class="n">Crédito</th></tr></thead>
+    <tbody>
     {% for a in asientos %}
-    <tr class="grupo"><td>{{ a.fecha|fecha }}</td><td><a href="/contabilidad/asiento/{{ a.id }}">{{ a.tipo }}-{{ a.numero }}</a></td><td colspan="4">{{ a.descripcion }}</td></tr>
+    <tr class="grupo"><td class="f">{{ a.fecha|fecha }}</td><td><a href="/contabilidad/asiento/{{ a.id }}">{{ a.tipo }}-{{ a.numero }}</a></td><td colspan="4">{{ a.descripcion }}</td></tr>
+    {# El tercero solo se repite cuando cambia dentro del mismo asiento #}
+    {% set ns = namespace(tercero=none) %}
     {% for m in a.lineas %}
-    <tr><td></td><td></td><td>{{ m.cuenta }} {{ m.cuenta_rel.nombre }}</td><td>{{ m.tercero.nombre if m.tercero else '' }}</td>
+    {% set nombre = m.tercero.nombre if m.tercero else '' %}
+    <tr><td></td><td></td><td class="{{ 'cr' if m.credito and not m.debito }}">{{ m.cuenta }} {{ m.cuenta_rel.nombre }}</td>
+      <td class="nombre" title="{{ nombre }}">{{ nombre if nombre != ns.tercero else '' }}</td>
       <td class="n">{{ m.debito|pesos if m.debito else '' }}</td><td class="n">{{ m.credito|pesos if m.credito else '' }}</td></tr>
+    {% set ns.tercero = nombre %}
     {% endfor %}
     {% endfor %}
+    </tbody>
   </table>
   {% include "_paginacion.html" %}
-  {% else %}<p class="vacio">No hay asientos en el periodo.</p>{% endif %}
+  {% else %}<div class="vacio"><b>No hay asientos en el periodo</b><span>Pruebe con otras fechas o con otro tipo de comprobante.</span></div>{% endif %}
 </div>
 {% endblock %}
