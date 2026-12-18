@@ -10,7 +10,6 @@
     <a class="btn primario" href="/ventas/importar">Importar factura emitida</a>
     <a class="btn" href="/gastos/importar">Importar gasto</a>
     <a class="btn" href="/recaudos/nuevo">Registrar recaudo</a>
-    <a class="btn" href="/informes/">Informes</a>
   </div>
 </div>
 
@@ -19,7 +18,8 @@
     <div class="cabo">
       <span class="titulo">Próximo recibo 2593, estimado a hoy</span>
       <span class="bimestre">Bimestre {{ nombre_bimestre }}</span>
-      <div class="total"><small>Total a pagar (SIMPLE + IVA)</small>{{ recibo.total|pesos }}</div>
+      <div class="total"><small>Total a pagar (SIMPLE + IVA)</small>{{ recibo.total|pesos }}
+        <small class="desglose">IVA {{ recibo.iva_a_pagar|pesos }} + SIMPLE {{ recibo.anticipo_simple|pesos }}</small></div>
       {% if recibo.vencimiento %}<span class="sello">Vence el {{ recibo.vencimiento|fecha_larga }}</span>{% endif %}
       <a href="/impuestos/simple">Ver todos los bimestres</a>
     </div>
@@ -29,7 +29,7 @@
         <tr><td>(−) IVA descontable</td><td class="n">{{ recibo.iva.iva_descontable|pesos }}</td></tr>
         <tr><td>(−) ReteIVA que le practicaron</td><td class="n">{{ recibo.iva.reteiva|pesos }}</td></tr>
         <tr><td>IVA a pagar</td><td class="n">{{ recibo.iva_a_pagar|pesos }}</td></tr>
-        <tr><td>Anticipo SIMPLE ({{ recibo.ingresos|pesos }} × {{ recibo.tarifa|pct }})</td><td class="n">{{ recibo.anticipo_simple|pesos }}</td></tr>
+        <tr><td>Anticipo SIMPLE <span class="nota nowrap">({{ recibo.ingresos|pesos }} × {{ recibo.tarifa|pct }})</span></td><td class="n">{{ recibo.anticipo_simple|pesos }}</td></tr>
         <tr class="res"><td>Total recibo 2593</td><td class="n">{{ recibo.total|pesos }}</td></tr>
       </table>
       {% if recibo.iva.neto < 0 %}<p class="nota">Saldo de IVA a favor en el bimestre: {{ (-recibo.iva.neto)|pesos }}.</p>{% endif %}
@@ -51,20 +51,24 @@
 </div>
 
 <div class="franja">
-  <div class="kpi" style="--tono: var(--serie-1)"><div class="etq">Ingresos del mes, sin IVA</div><div class="val">{{ (ventas_mes.ingresos + part_mes + otros_mes)|pesos }}</div>
-    <div class="det">{% if part_mes or otros_mes %}Facturado {{ ventas_mes.ingresos|pesos }}{% if part_mes %}, cuentas en participación {{ part_mes|pesos }}{% endif %}{% if otros_mes %}, otros ingresos {{ otros_mes|pesos }}{% endif %}{% else %}IVA generado {{ ventas_mes.iva_generado_neto|pesos }}{% endif %}</div></div>
-  <div class="kpi" style="--tono: var(--serie-1)"><div class="etq">Ingresos del año, sin IVA</div><div class="val">{{ (ventas_anio.ingresos + part_anio + otros_anio)|pesos }}</div>
-    <div class="det">{% if part_anio or otros_anio %}Facturado {{ ventas_anio.ingresos|pesos }}{% if part_anio %}, cuentas en participación {{ part_anio|pesos }}{% endif %}{% if otros_anio %}, otros ingresos {{ otros_anio|pesos }}{% endif %}{% else %}{{ ventas_anio.ventas|length }} documentos emitidos{% endif %}</div></div>
+  {# El title repite el detalle completo: si el texto es largo, se lee al pasar el puntero #}
+  {% set det_mes %}{% if part_mes or otros_mes %}Facturado {{ ventas_mes.ingresos|pesos }}{% if part_mes %}, cuentas en participación {{ part_mes|pesos }}{% endif %}{% if otros_mes %}, otros ingresos {{ otros_mes|pesos }}{% endif %}{% else %}IVA generado {{ ventas_mes.iva_generado_neto|pesos }}{% endif %}{% endset %}
+  {% set det_anio %}{% if part_anio or otros_anio %}Facturado {{ ventas_anio.ingresos|pesos }}{% if part_anio %}, cuentas en participación {{ part_anio|pesos }}{% endif %}{% if otros_anio %}, otros ingresos {{ otros_anio|pesos }}{% endif %}{% else %}{{ ventas_anio.ventas|length }} documentos emitidos{% endif %}{% endset %}
+  {% set det_bancos %}{% for f in saldos_bancos %}{{ f.banco.nombre }} {{ f.saldo|pesos }}{{ ' · ' if not loop.last }}{% endfor %}{% endset %}
+  <div class="kpi" style="--tono: var(--serie-1)" title="{{ det_mes }}"><div class="etq">Ingresos del mes, sin IVA</div><div class="val">{{ (ventas_mes.ingresos + part_mes + otros_mes)|pesos }}</div>
+    <div class="det">{{ det_mes }}</div></div>
+  <div class="kpi" style="--tono: var(--serie-1)" title="{{ det_anio }}"><div class="etq">Ingresos del año, sin IVA</div><div class="val">{{ (ventas_anio.ingresos + part_anio + otros_anio)|pesos }}</div>
+    <div class="det">{{ det_anio }}</div></div>
   <div class="kpi" style="--tono: var(--ok)"><div class="etq">Recaudado este mes</div><div class="val{{ ' cero' if not recaudado_mes }}">{{ recaudado_mes|pesos }}</div>
     <div class="det">Año {{ recaudado_anio|pesos }}</div></div>
-  <div class="kpi" style="--tono: var(--sello)"><div class="etq">Cartera por cobrar</div><div class="val">{{ tot_cartera.total|pesos }}</div>
+  <div class="kpi" style="--tono: var(--adv)"><div class="etq">Cartera por cobrar</div><div class="val">{{ tot_cartera.total|pesos }}</div>
     <div class="det">Vencida {{ (tot_cartera.total - tot_cartera['Por vencer'])|pesos }}</div></div>
-  <div class="kpi" style="--tono: var(--ok)"><div class="etq">Saldo en bancos</div><div class="val{{ ' neg' if total_bancos < 0 }}">{{ total_bancos|pesos }}</div>
-    <div class="det">{% for f in saldos_bancos %}{{ f.banco.nombre }} {{ f.saldo|pesos }}{{ ', ' if not loop.last }}{% endfor %}. <a href="/bancos/">Ver bancos</a></div></div>
-  <div class="kpi" style="--tono: var(--crit)"><div class="etq">Gastos del mes</div><div class="val{{ ' cero' if not gastos_mes }}">{{ gastos_mes|pesos }}</div>
+  <div class="kpi" style="--tono: var(--ok)" title="{{ det_bancos }}"><div class="etq">Saldo en bancos</div><div class="val{{ ' neg' if total_bancos < 0 }}">{{ total_bancos|pesos }}</div>
+    <div class="det">{{ det_bancos }} <a class="nowrap" href="/bancos/">Ver bancos</a></div></div>
+  <div class="kpi" style="--tono: var(--serie-2)"><div class="etq">Gastos del mes</div><div class="val{{ ' cero' if not gastos_mes }}">{{ gastos_mes|pesos }}</div>
     <div class="det">Año {{ gastos_anio|pesos }}</div></div>
   <div class="kpi" style="--tono: var(--texto-3)"><div class="etq">Impuestos del año, estimado</div><div class="val">{{ proyeccion.carga_total|pesos }}</div>
-    <div class="det">SIMPLE {{ proyeccion.simple_proyectado|pesos }}. <a href="/flujo-caja">Ver proyección</a></div></div>
+    <div class="det">SIMPLE {{ proyeccion.simple_proyectado|pesos }} <a class="nowrap" href="/flujo-caja">Ver proyección</a></div></div>
 </div>
 
 <div class="rejilla k2">
@@ -111,7 +115,7 @@
 <div class="tarjeta">
   <div class="encabezado" style="margin:0 0 8px"><h2 style="margin:0">Cartera por edades</h2><a href="/cartera">Ver cartera</a></div>
   {% if filas_cartera %}
-  <div class="tabla-scroll"><table>
+  <div class="tabla-scroll"><table class="cartera">
     <thead><tr><th>Cliente</th>{% for e in edades %}<th class="n">{{ e[0] }}</th>{% endfor %}<th class="n">Total</th></tr></thead>
     {% for f in filas_cartera %}
     <tr><td class="nombre" title="Estado de cuenta de {{ f.cliente.nombre }}"><a href="/cartera/{{ f.cliente.id }}">{{ f.cliente.nombre }}</a></td>

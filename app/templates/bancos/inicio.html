@@ -14,8 +14,8 @@
 <div class="franja" style="--cols:{{ [activos|length + 1 + (1 if caja else 0), 4]|min }}">
   <div class="kpi"><div class="etq">Total en bancos</div><div class="val {{ 'cero' if not total }}">{{ total|pesos }}</div><div class="det">{{ activos|length|plural('cuenta activa', 'cuentas activas') }}</div></div>
   {% for f in activos %}
-  <a class="kpi" href="/bancos/movimientos?banco={{ f.banco.id }}" style="--tono:{{ 'var(--sello)' if f.pendientes else 'var(--ok)' }}"><div class="etq">{{ f.banco.nombre }}</div><div class="val {{ 'cero' if not f.saldo }}">{{ f.saldo|pesos }}</div>
-    <div class="det">{% if f.pendientes %}{{ f.pendientes|plural('línea') }} por conciliar{% else %}extracto conciliado{% endif %}</div></a>
+  <a class="kpi" href="/bancos/movimientos?banco={{ f.banco.id }}" style="--tono:{{ 'var(--adv)' if f.pendientes else ('var(--ok)' if f.ultimo_extracto else 'var(--texto-3)') }}"><div class="etq">{{ f.banco.nombre }}</div><div class="val {{ 'cero' if not f.saldo }}">{{ f.saldo|pesos }}</div>
+    <div class="det">{% if f.pendientes %}{{ f.pendientes|plural('línea') }} por conciliar{% elif f.ultimo_extracto %}extracto conciliado al {{ f.ultimo_extracto|fecha }}{% else %}sin extracto importado{% endif %}</div></a>
   {% endfor %}
   {% if caja %}<div class="kpi" style="--tono:var(--texto-3)"><div class="etq">Caja</div><div class="val">{{ caja|pesos }}</div><div class="det">efectivo según libros</div></div>{% endif %}
 </div>

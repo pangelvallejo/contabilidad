@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_iconos.html" import descargar %}
 {% block titulo %}{{ 'Editar recaudo' if rec else 'Registrar recaudo' }}{% endblock %}
-{% block migas %}{% if rec %}<a href="/recaudos?anio={{ rec.fecha.year }}">Recaudos {{ rec.fecha.year }}</a>{% endif %}{% endblock %}
+{% block migas %}{% set a_m = rec.fecha.year if rec else hoy.year %}<a href="/recaudos?anio={{ a_m }}">Recaudos {{ a_m }}</a>{% endblock %}
 {% block contenido %}
 <div class="encabezado">
   <div><h1>{{ 'Editar recaudo' if rec else 'Registrar recaudo' }}</h1>

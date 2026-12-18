@@ -23,9 +23,9 @@
   <a class="kpi {{ 'activo' if request.args.get('por_pagar') }}" style="--tono:var(--adv)" href="{{ url_con(por_pagar=1, revisar=None, sin_soporte=None, categoria=None, pagina=None) }}">
     <div class="etq">Por pagar</div><div class="val {{ 'cero' if not resumen.por_pagar }}">{{ resumen.por_pagar|pesos }}</div>
     <div class="det">{{ resumen.n_por_pagar|plural('factura') }} a crédito con saldo</div></a>
-  <div class="kpi" style="--tono:var(--texto-3)"><div class="etq">Sin soporte · Por revisar</div>
-    <div class="val conteos"><a href="{{ url_con(sin_soporte=1, revisar=None, por_pagar=None, categoria=None, pagina=None) }}" title="Ver los gastos sin soporte adjunto" class="{{ 'cero' if not resumen.sin_soporte }}">{{ resumen.sin_soporte }}</a><span class="sep">·</span><a href="{{ url_con(revisar=1, sin_soporte=None, por_pagar=None, categoria=None, pagina=None) }}" title="Ver los gastos por revisar" class="{{ 'cero' if not resumen.por_revisar }}">{{ resumen.por_revisar }}</a></div>
-    <div class="det">sin PDF ni XML adjunto · importados sin revisar</div></div>
+  <div class="kpi" style="--tono:var(--texto-3)"><div class="etq">Sin soporte</div>
+    <div class="val conteos"><a href="{{ url_con(sin_soporte=1, revisar=None, por_pagar=None, categoria=None, pagina=None) }}" title="Ver los gastos sin soporte adjunto" class="{{ 'cero' if not resumen.sin_soporte }}">{{ resumen.sin_soporte|numero }}</a></div>
+    <div class="det">sin PDF ni XML adjunto · <a href="{{ url_con(revisar=1, sin_soporte=None, por_pagar=None, categoria=None, pagina=None) }}" title="Ver los gastos por revisar">{{ resumen.por_revisar|plural('importado', 'importados') }} por revisar</a></div></div>
 </div>
 {% endif %}
 
@@ -57,8 +57,8 @@
       <td class="n">{{ (g.signo * g.subtotal)|monto }}</td>
       <td class="n">{% if g.iva and g.iva_desc_valor < g.iva %}<span class="nota" title="IVA no descontable">{{ (g.signo * g.iva)|monto }}</span>{% else %}{{ (g.signo * g.iva)|monto }}{% endif %}</td>
       <td class="n">{{ (g.signo * g.total)|monto }}</td>
-      <td class="f">{% if g.iva and g.iva_desc_valor < g.iva %}<span class="etiqueta Nota" title="IVA no descontable: no se cruza contra el IVA generado">no desc.</span> {% endif %}{% if g.tipo_soporte == 'NC' %}<span class="etiqueta Nota">NC</span> {% endif %}{% if g.forma_pago == 'credito' and g.tipo_soporte != 'NC' and g.saldo > 0 %}<span class="etiqueta adv" title="Saldo por pagar {{ g.saldo|pesos }}">{{ 'por pagar' if g.saldo == g.total else 'debe ' ~ g.saldo|pesos }}</span> {% endif %}{% if not g.revisado %}<a class="etiqueta revisar" href="/gastos/revisar">revisar</a>{% endif %}</td>
-      <td class="acc">{% if g.xml_archivo or g.soporte_archivo %}<a href="/archivo/{{ g.soporte_archivo or g.xml_archivo }}" target="_blank" title="Ver soporte">{{ clip('Ver soporte') }}</a>{% endif %}</td></tr>
+      <td class="f">{% if g.iva and g.iva_desc_valor < g.iva %}<span class="etiqueta Nota" title="IVA no descontable: no se cruza contra el IVA generado">No desc.</span> {% endif %}{% if g.tipo_soporte == 'NC' %}<span class="etiqueta Nota">NC</span> {% endif %}{% if g.forma_pago == 'credito' and g.tipo_soporte != 'NC' and g.saldo > 0 %}<span class="etiqueta adv" title="Saldo por pagar {{ g.saldo|pesos }}">{{ 'Por pagar' if g.saldo == g.total else 'Debe ' ~ g.saldo|pesos }}</span> {% endif %}{% if not g.revisado %}<a class="etiqueta revisar" href="/gastos/revisar">Revisar</a>{% endif %}</td>
+      <td class="acc">{% if g.xml_archivo or g.soporte_archivo %}<a href="/archivo/{{ g.soporte_archivo or g.xml_archivo }}" target="_blank" title="Ver soporte">{{ clip('Ver soporte') }}</a>{% else %}<a class="etiqueta Nota sin-soporte" href="/gastos/{{ g.id }}" title="Adjunte el PDF o el XML en el detalle del gasto">Sin soporte</a>{% endif %}</td></tr>
     {% endfor %}
     {% endfor %}
     <tr class="total"><td colspan="4">Total{% if paginas > 1 %} de todas las páginas{% endif %}</td><td class="n">{{ totales.subtotal|pesos }}</td>

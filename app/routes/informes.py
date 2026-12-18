@@ -79,7 +79,7 @@ def _pdf(s, titulo, subtitulo, columnas, filas, nombre, orientacion="P", notas=N
 @bp.route("/flujo-efectivo")
 def flujo_efectivo():
     s = Session()
-    desde, hasta = periodo()
+    desde, hasta = periodo(hasta_hoy=True)
     fe = informes.flujo_de_efectivo(s, desde, hasta)
     if request.args.get("pdf"):
         filas = [["Saldo inicial de caja y bancos", fe["saldo_inicial"]]]

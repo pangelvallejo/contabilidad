@@ -151,13 +151,20 @@ def _valor_legible(valor, campo, con_pesos=True):
     return v
 
 
+# Posición del valor en la descripción que escribe bitacora.VIGILADOS para cada entidad (-1 = último token).
+# Solo esa cifra se lee como pesos: números de factura, referencias bancarias o códigos PUC quedan como están.
+POSICION_VALOR = {"Recaudo": -1, "Cruce de anticipo": -1, "Gasto": -1, "Pago a proveedor": -1,
+                  "Ingreso sin factura": -1, "Certificación de cuentas en participación": -1,
+                  "Pago de cuentas en participación": -1, "Movimiento bancario": 1}
+
+
 def legible(texto, entidad=None):
     """Texto del historial de cambios en lenguaje del libro: fechas ISO -> dd/mm/aaaa, True/False -> Sí/No,
     nombres de campo según CAMPOS_LEGIBLES y cifras en pesos.
     - Detalle 'campo: antes → después; …': cada valor se lee según su campo (solo los de dinero llevan '$'; en la
       configuración el campo es siempre 'valor' y no es dinero: entidad='Configuración').
-    - Descripción libre ('FE-0037 2026-12-20 1428000'): las cifras sueltas de 5 o más dígitos son pesos; las que
-      van pegadas a letras, guiones o paréntesis (FE-12345, NIT entre paréntesis) no se tocan."""
+    - Descripción del registro ('FE-0037 2026-12-20 1428000'): solo la cifra en la posición que define
+      POSICION_VALOR para la entidad sale en pesos; cualquier otro número se deja tal cual."""
     import re
     if texto is None or texto == "":
         return ""
@@ -179,7 +186,11 @@ def legible(texto, entidad=None):
             partes.append(f"{rotulo}{_valor_legible(antes, campo, con_pesos)} \u2192 "
                           f"{_valor_legible(despues, campo, con_pesos)}")
         return "; ".join(partes)
+    pos = POSICION_VALOR.get(entidad)
+    if pos is not None:
+        tokens = texto.split(" ")
+        if len(tokens) > (pos if pos >= 0 else -pos - 1) and re.fullmatch(r"-?\d+(\.\d+)?", tokens[pos]):
+            tokens[pos] = pesos(Decimal(tokens[pos]))
+            texto = " ".join(tokens)
     texto = _fechas_legibles(texto)
-    texto = re.sub(r"\b(True|False)\b", lambda m: "Sí" if m[1] == "True" else "No", texto)
-    return re.sub(r"(?<![\w(.,/\u2212-])(-?)(\d{5,})(\.\d+)?(?![\w.,/)%-])",
-                  lambda m: pesos(Decimal(m[1] + m[2] + (m[3] or ""))), texto)
+    return re.sub(r"\b(True|False)\b", lambda m: "Sí" if m[1] == "True" else "No", texto)

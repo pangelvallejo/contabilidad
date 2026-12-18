@@ -12,7 +12,7 @@
   <form class="filtros">{% include "contabilidad/_periodo.html" %}
     <div><label>Nivel</label><select name="nivel">{% for n, t in [(1,'Clase'),(2,'Grupo'),(4,'Cuenta'),(6,'Subcuenta'),(8,'Auxiliar'),(10,'Auxiliar de 10 dígitos')] %}<option value="{{ n }}" {{ 'selected' if n == nivel }}>{{ t }}</option>{% endfor %}</select></div>
     <button class="sutil">Filtrar</button></form>
-  <table class="arbol">
+  <table class="arbol balance-prueba">
     <thead><tr><th>Cuenta</th><th>Nombre</th><th class="n">Saldo inicial</th><th class="n">Débitos</th><th class="n">Créditos</th><th class="n">Saldo final</th></tr></thead>
     <tbody>
     {% for f in filas %}

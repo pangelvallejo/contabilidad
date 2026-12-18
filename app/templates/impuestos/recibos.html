@@ -1,11 +1,10 @@
 {% extends "base.html" %}
 {% block titulo %}Adjuntar formularios 2593{% endblock %}
 {% from "_iconos.html" import subir %}
-{% block migas %}<a href="/impuestos/simple?anio={{ hoy.year }}">Recibos 2593 {{ hoy.year }}</a>{% endblock %}
 {% block contenido %}
 <div class="encabezado">
   <div><h1>Adjuntar formularios 2593</h1>
-    <p class="sub">El programa lee del PDF el bimestre, los ingresos declarados, el anticipo, el ICA y la fecha de pago, y registra el pago con su gasto por impuesto.</p></div>
+    <p class="sub">Lee del PDF el bimestre, los ingresos, el anticipo, el ICA y la fecha de pago.</p></div>
 </div>
 {% include "impuestos/_ciclo.html" %}
 

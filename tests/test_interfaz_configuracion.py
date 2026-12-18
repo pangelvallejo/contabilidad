@@ -6,9 +6,16 @@ from app.models import Bitacora, Tercero
 
 
 def test_legible_fechas_pesos_si_no_y_campos():
-    assert legible("FE-0037 2026-12-20 1428000") == "FE-0037 20/12/2026 $ 1.428.000"
-    assert legible("2026-12-09 -214200 PAGO PSE") == "09/12/2026 \u2212$ 214.200 PAGO PSE"
-    assert legible("2026-03-05 4760000.00") == "05/03/2026 $ 4.760.000"
+    assert legible("FE-0037 2026-12-20 1428000", "Gasto") == "FE-0037 20/12/2026 $ 1.428.000"
+    assert legible("2026-12-09 -214200 PAGO PSE", "Movimiento bancario") == "09/12/2026 \u2212$ 214.200 PAGO PSE"
+    assert legible("2026-03-05 4760000.00", "Recaudo") == "05/03/2026 $ 4.760.000"
+    # Solo la cifra en la posición del valor es dinero: el número del gasto, la referencia bancaria y los
+    # códigos PUC sueltos se dejan como están
+    assert legible("10234 2026-12-20 1428000", "Gasto") == "10234 20/12/2026 $ 1.428.000"
+    assert legible("2026-12-09 300000 TRANSFERENCIA REF 4455667788", "Movimiento bancario") == \
+        "09/12/2026 $ 300.000 TRANSFERENCIA REF 4455667788"
+    assert legible("FV 12345", "Factura de venta") == "FV 12345"
+    assert legible("2026-12-20 Ajuste 51359501") == "20/12/2026 Ajuste 51359501"
     # Los NIT entre paréntesis, los números de documento y los años no son pesos
     assert legible("Andinas S.A.S. (900123456)") == "Andinas S.A.S. (900123456)"
     assert legible("FE-12345 2593 2026") == "FE-12345 2593 2026"

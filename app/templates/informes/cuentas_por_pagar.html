@@ -30,7 +30,7 @@
       {% for e in edades %}<td class="n edad-{{ loop.index0 }}">{{ f[e[0]]|monto }}</td>{% endfor %}
       <td class="n">{{ f.total|monto }}</td></tr>
     {% endfor %}
-    <tr class="total"><td>Total</td>{% for e in edades %}<td class="n">{{ totales[e[0]]|monto }}</td>{% endfor %}<td class="n">{{ totales.total|pesos }}</td></tr>
+    <tr class="total"><td>Total</td>{% for e in edades %}<td class="n">{{ totales[e[0]]|pesos }}</td>{% endfor %}<td class="n">{{ totales.total|pesos }}</td></tr>
     </tbody>
   </table>
   {% else %}<div class="vacio"><b>No hay facturas de proveedores pendientes a esta fecha</b><span>Las facturas registradas como «Por pagar (crédito)» aparecen aquí hasta que se pagan.</span><a class="btn sutil" href="/gastos?anio=todos&por_pagar=1">Ver gastos por pagar</a></div>{% endif %}

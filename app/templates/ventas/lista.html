@@ -22,16 +22,16 @@
     <button class="sutil">Filtrar</button>
   </form>
   {% if filas %}
-  <table>
+  <table class="ventas">
     <thead><tr><th>Número</th><th>Fecha</th><th>Cliente</th><th class="n">Base</th><th class="n">IVA</th>
-      <th class="n">Total</th><th class="n">ReteIVA</th><th class="n">Saldo</th><th>Estado</th></tr></thead>
+      <th class="n col-total">Total</th><th class="n">ReteIVA</th><th class="n">Saldo</th><th>Estado</th></tr></thead>
     {% for d, saldo, estado in filas %}
     <tr>
       <td><a href="/ventas/{{ d.id }}">{{ d.tipo if d.tipo != 'FV' }} {{ d.numero }}</a></td>
       <td class="f">{{ d.fecha|fecha }}</td>
       <td class="nombre" title="{{ d.cliente.nombre }}">{{ d.cliente.nombre }}</td>
       <td class="n">{{ (d.signo * d.ingreso)|monto }}</td><td class="n">{{ (d.signo * d.iva)|monto }}</td>
-      <td class="n">{{ (d.signo * d.total)|monto }}</td>
+      <td class="n col-total">{{ (d.signo * d.total)|monto }}</td>
       {% if d.reteiva_aplica %}
       <td class="n">{% if not d.cert_recibido %}<span class="punto advertencia" title="Certificado pendiente"></span> {% endif %}{{ d.reteiva_valor|monto }}</td>
       {% else %}
@@ -40,14 +40,15 @@
       <td class="n">{{ saldo|monto }}</td>
       <td class="estado nowrap"><span class="etiqueta {{ estado.split()[0] }}">{{ estado }}</span>
         {%- if d.vencimiento and saldo > 0 %}
-          {%- if estado == 'Vencida' %}<div class="nota" title="Venció el {{ d.vencimiento|fecha }}">hace {{ (hoy - d.vencimiento).days }} d</div>
-          {%- elif estado in ('Pendiente', 'Abonada') %}<div class="nota" title="Vence el {{ d.vencimiento|fecha }}">{{ 'vence hoy' if d.vencimiento == hoy else 'vence en %d d'|format((d.vencimiento - hoy).days) }}</div>{% endif %}
+          {%- if estado == 'Vencida' %}<span class="nota" title="Venció el {{ d.vencimiento|fecha }}">hace {{ (hoy - d.vencimiento).days }} d</span>
+          {%- elif estado in ('Pendiente', 'Abonada') %}<span class="nota" title="Vence el {{ d.vencimiento|fecha }}">{{ 'hoy' if d.vencimiento == hoy else 'en %d d'|format((d.vencimiento - hoy).days) }}</span>{% endif %}
         {%- endif %}</td>
     </tr>
     {% endfor %}
     <tr class="total"><td colspan="3">Total</td><td class="n">{{ totales.base|pesos }}</td><td class="n">{{ totales.iva|pesos }}</td>
-      <td class="n">{{ totales.total|pesos }}</td><td class="n">{{ totales.reteiva|pesos }}</td><td class="n">{{ totales.saldo|pesos }}</td><td></td></tr>
+      <td class="n col-total">{{ totales.total|pesos }}</td><td class="n">{{ totales.reteiva|pesos }}</td><td class="n">{{ totales.saldo|pesos }}</td><td></td></tr>
   </table>
+  {% if filas|selectattr('0.reteiva_aplica')|rejectattr('0.cert_recibido')|list %}<p class="nota leyenda"><span class="punto advertencia" aria-hidden="true"></span> Certificado de reteIVA pendiente</p>{% endif %}
   {% include "_paginacion.html" %}
   {% elif cliente_id or estado or request.args.get("asunto") %}
   <div class="vacio"><b>No hay facturas con estos filtros</b><span>Pruebe con otro año, cliente o estado.</span>

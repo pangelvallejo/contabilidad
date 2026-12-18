@@ -63,7 +63,7 @@
     {% endfor %}
     <tr><td><input form="fb-nuevo" name="nombre" placeholder="Nueva cuenta" required></td><td><input form="fb-nuevo" name="numero"></td>
       <td><input form="fb-nuevo" name="tipo" placeholder="Ahorros"></td><td class="nota">se crea</td><td></td>
-      <td class="acc"><button form="fb-nuevo" class="peq primario">Agregar</button></td></tr>
+      <td class="acc"><button form="fb-nuevo" class="peq agregar">Agregar</button></td></tr>
     </tbody>
   </table>
 </div>
@@ -89,7 +89,7 @@
       <td><select form="fc-nuevo" name="cuenta">{% for cta in cuentas_gasto %}<option value="{{ cta.codigo }}">{{ cta.codigo }} {{ cta.nombre }}</option>{% endfor %}</select></td>
       <td><input form="fc-nuevo" class="concepto" name="concepto_exogena" value="5016" inputmode="numeric"></td><td><input form="fc-nuevo" name="palabras_clave" placeholder="palabra, otra palabra"></td>
       <td class="c"><input form="fc-nuevo" type="checkbox" name="iva_descontable_def" aria-label="IVA descontable" checked></td><td></td>
-      <td class="acc"><button form="fc-nuevo" class="peq primario">Agregar</button></td></tr>
+      <td class="acc"><button form="fc-nuevo" class="peq agregar">Agregar</button></td></tr>
     </tbody>
   </table>
 </div>

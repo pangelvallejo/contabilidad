@@ -18,7 +18,7 @@
     <div class="det">contabilidad de la cuenta {{ banco.cuenta }}</div></div>
   <div class="kpi" style="--tono:var(--texto-3)"><div class="etq">Suma de los movimientos importados</div><div class="val {{ 'cero' if not saldo_extracto }}">{{ saldo_extracto|pesos }}</div>
     <div class="det" title="No incluye el saldo inicial del extracto; el informe de conciliación calcula el saldo esperado.">sin saldo inicial</div></div>
-  <div class="kpi" style="--tono:{{ 'var(--sello)' if pendientes else 'var(--ok)' }}"><div class="etq">Líneas pendientes</div><div class="val {{ 'cero' if not pendientes }}">{{ pendientes }}</div>
+  <div class="kpi" style="--tono:{{ 'var(--adv)' if pendientes else 'var(--ok)' }}"><div class="etq">Líneas pendientes</div><div class="val {{ 'cero' if not pendientes }}">{{ pendientes }}</div>
     <div class="det">{{ 'por vincular, registrar o ignorar' if pendientes else 'todo el extracto está conciliado' }}</div></div>
 </div>
 
@@ -46,7 +46,7 @@
     <tr><th>Fecha</th><th>Descripción</th><th class="n">Entrada</th><th class="n">Salida</th><th>{{ 'Acción' if estado == 'pendiente' else 'Estado y acción' }}</th></tr>
     {% for m in movs %}
     <tr><td class="f">{{ m.fecha|fecha }}</td>
-      <td class="descripcion">{{ m.descripcion }}{% if m.referencia %} <span class="nota">{{ m.referencia }}</span>{% endif %}</td>
+      <td class="descripcion" title="{{ m.descripcion }}{{ (" · " ~ m.referencia) if m.referencia }}">{{ m.descripcion }}{% if m.referencia %} <span class="nota">{{ m.referencia }}</span>{% endif %}</td>
       <td class="n">{{ m.valor|monto if m.valor > 0 else '' }}</td>
       <td class="n">{{ (-m.valor)|monto if m.valor < 0 else '' }}</td>
       <td class="accion">
@@ -57,14 +57,14 @@
           {# Una sola acción sugerida a la vista; las demás en «Otras opciones» #}
           {% if sug %}
           <select name="origen" aria-label="Movimiento registrado que corresponde">{% for tipo, oid, texto, valor in sug %}<option value="{{ tipo }}:{{ oid }}">{{ texto }} · {{ valor|pesos }}</option>{% endfor %}</select>
-          <button class="peq primario" name="accion" value="vincular">Vincular</button>
+          <button class="peq" name="accion" value="vincular">Vincular</button>
           {% elif m.valor < 0 %}
           <select name="categoria_id" class="sel-cat" data-sug="{{ categorias_sug.get(m.id) or '' }}" aria-label="Categoría del gasto"></select>
-          <button class="peq primario" name="accion" value="gasto" title="Registra un gasto pagado desde este banco">Crear gasto</button>
+          <button class="peq" name="accion" value="gasto" title="Registra un gasto pagado desde este banco">Crear gasto</button>
           {% else %}
           <select name="cliente_id" class="sel-cli" aria-label="Cliente que pagó"><option value="">Cliente…</option></select>
-          <label class="check" title="Tarjeta o pasarela"><input type="checkbox" name="medio_electronico"> electrónico</label>
-          <button class="peq primario" name="accion" value="recaudo" title="Crea el recaudo y lo aplica a las facturas más antiguas">Crear recaudo</button>
+          <label class="check" title="Pago con tarjeta o pasarela electrónica (cuenta para el descuento del SIMPLE)"><input type="checkbox" name="medio_electronico"> electrónico</label>
+          <button class="peq" name="accion" value="recaudo" title="Crea el recaudo y lo aplica a las facturas más antiguas">Crear recaudo</button>
           {% endif %}
           <details class="mas-acciones"><summary>Otras opciones</summary>
             {% if m.valor < 0 %}
@@ -75,7 +75,7 @@
               <button class="peq" name="accion" value="pago_proveedor">Aplicar pago</button></div>
             {% else %}
             {% if sug %}<div class="opcion"><select name="cliente_id" class="sel-cli" aria-label="Cliente que pagó"><option value="">Cliente…</option></select>
-              <label class="check" title="Tarjeta o pasarela"><input type="checkbox" name="medio_electronico"> electrónico</label>
+              <label class="check" title="Pago con tarjeta o pasarela electrónica (cuenta para el descuento del SIMPLE)"><input type="checkbox" name="medio_electronico"> electrónico</label>
               <button class="peq" name="accion" value="recaudo" title="Crea el recaudo y lo aplica a las facturas más antiguas">Crear recaudo</button></div>{% endif %}
             <div class="opcion"><select name="cuenta" aria-label="Cuenta del ingreso"><option value="421005">Intereses / rendimientos</option><option value="425050">Reintegro de gastos</option><option value="429595">Otros ingresos diversos</option><option value="235505">Dinero prestado por el socio (por pagar)</option></select>
               <button class="peq" name="accion" value="ingreso" title="Registra un ingreso sin factura (intereses, reintegros) o un préstamo del socio">Otro ingreso</button></div>

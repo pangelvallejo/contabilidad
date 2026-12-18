@@ -2,10 +2,10 @@
 {% from "impuestos/_macros.html" import copiable %}
 {% block titulo %}Declaración IVA {{ anio }}{% endblock %}
 {% block contenido %}
-{% set r = dec.resumen %}
+{% set r = dec.resumen %}{% set fm = dec.formulario %}
 <div class="encabezado">
   <div><h1>Declaración anual consolidada de IVA (F300) · {{ anio }}</h1>
-    <p class="sub">Contribuyentes del SIMPLE responsables de IVA: declaración anual que descuenta lo pagado cada bimestre en los recibos 2593. Borrador por conceptos.</p></div>
+    <p class="sub">Declaración anual de IVA que descuenta lo pagado en los recibos 2593.</p></div>
   <div class="acciones">{% include "_anio.html" %}</div>
 </div>
 {% include "impuestos/_ciclo.html" %}
@@ -23,15 +23,15 @@
       <tr class="seccion"><td colspan="2">Impuesto generado</td></tr>
       <tr><td>IVA generado a la tarifa del 19%</td>{{ copiable(r.iva_generado) }}</tr>
       <tr><td>(−) IVA recuperado en devoluciones / notas crédito</td>{{ copiable(r.iva_devoluciones) }}</tr>
-      <tr class="subtotal"><td>Total impuesto generado</td>{{ copiable(r.iva_generado_neto) }}</tr>
+      <tr class="subtotal"><td>Total impuesto generado</td>{{ copiable(r.iva_generado_neto, redondeado=fm.iva_generado_neto) }}</tr>
       <tr class="seccion"><td colspan="2">Impuesto descontable</td></tr>
       <tr><td>(−) IVA descontable por compras y servicios</td>{{ copiable(r.iva_descontable) }}</tr>
       <tr><td>(−) Retenciones de IVA que le practicaron</td>{{ copiable(r.reteiva) }}</tr>
       <tr class="seccion"><td colspan="2">Saldo</td></tr>
-      <tr class="subtotal"><td>Saldo del año</td>{{ copiable(r.neto) }}</tr>
+      <tr class="subtotal"><td>Saldo del año</td>{{ copiable(r.neto, redondeado=fm.neto) }}</tr>
       <tr><td>(−) Pagos bimestrales de IVA (recibos 2593)</td>{{ copiable(dec.pagos_bimestrales) }}</tr>
       {% if dec.saldo_favor_anterior %}<tr><td>(−) Saldo a favor del periodo anterior</td>{{ copiable(dec.saldo_favor_anterior) }}</tr>{% endif %}
-      <tr class="final saldo"><td>{{ 'Saldo a pagar' if dec.saldo >= 0 else 'Saldo a favor' }}</td>{{ copiable(dec.saldo, abs=True) }}</tr>
+      <tr class="final saldo"><td>{{ 'Saldo a pagar' if fm.saldo >= 0 else 'Saldo a favor' }}</td>{{ copiable(dec.saldo, abs=True, redondeado=fm.saldo) }}</tr>
     </table>
     <p class="nota">Valores redondeados a miles (art. 577 E.T.); el valor exacto aparece al pasar el cursor. Clic en un valor para copiarlo sin puntos.</p>
   </div>

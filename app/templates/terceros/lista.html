@@ -15,14 +15,16 @@
     <button class="sutil">Filtrar</button>
   </form>
   {% if terceros %}
+  {# La columna ReteIVA solo aparece si algún tercero de la lista practica la retención #}
+  {% set con_rete = terceros|selectattr('aplica_reteiva')|list|length > 0 %}
   <table class="terceros">
-    <thead><tr><th>Nombre</th><th>NIT / CC</th><th>Tipo</th><th>Email</th><th>Ciudad</th><th>ReteIVA</th><th>Exógena</th></tr></thead>
+    <thead><tr><th>Nombre</th><th>NIT / CC</th><th>Tipo</th><th>Email</th><th>Ciudad</th>{% if con_rete %}<th>ReteIVA</th>{% endif %}<th>Exógena</th></tr></thead>
     {% for t in terceros %}
     {% set falta = faltantes(t) %}
     <tr><td class="nombre" title="{{ t.nombre }}"><a href="/terceros/{{ t.id }}">{{ t.nombre }}</a></td><td class="nowrap">{{ t.nit_completo }}</td>
       <td class="nowrap">{{ 'Cliente' if t.es_cliente }}{{ ' · ' if t.es_cliente and t.es_proveedor }}{{ 'Proveedor' if t.es_proveedor }}</td>
       <td class="nombre" title="{{ t.email or '' }}">{{ t.email or '' }}</td><td>{{ t.ciudad or '' }}</td>
-      <td>{{ 'Practica' if t.aplica_reteiva else '' }}</td>
+      {% if con_rete %}<td>{{ 'Practica' if t.aplica_reteiva else '' }}</td>{% endif %}
       <td>{% if falta %}<span class="nota">Falta {{ falta|join(', ') }}</span>{% else %}<span class="completo" title="Datos completos para la exógena">{{ check('Completo') }}</span>{% endif %}</td></tr>
     {% endfor %}
   </table>

@@ -15,14 +15,17 @@
     {% for v in (todos|rejectattr('cumplido')|list) + (todos|selectattr('cumplido')|list) %}
     {% set dias = (v.fecha - hoy).days %}
     <tr{% if v.cumplido %} class="cumplido"{% endif %}>
-      <td class="nowrap">{% if v.cumplido %}<span class="etiqueta ok">Cumplido</span>
+      {% set tp = (pagos_2593 or {}).get(v.id) %}
+      <td class="nowrap">{% if tp and tp[1] > 0 and tp[1] < tp[0] %}<span class="etiqueta adv" title="Pagado {{ tp[1]|pesos }} de {{ tp[0]|pesos }}">Parcial · falta {{ (tp[0] - tp[1])|pesos }}</span>
+        {% elif v.cumplido and tp and tp[0] > 0 and tp[1] <= 0 %}<span class="etiqueta Nota" title="Marcado a mano: no hay un pago de este recibo registrado en el programa">Marcado cumplido</span>
+        {% elif v.cumplido %}<span class="etiqueta ok">Cumplido</span>
         {% elif dias < 0 %}<span class="etiqueta crit">Vencido</span>
         {% elif dias == 0 %}<span class="etiqueta adv">Hoy</span>
         {% else %}<span class="etiqueta {{ 'adv' if dias <= 30 else 'Nota' }}">En {{ dias|plural('día') }}</span>{% endif %}</td>
       <td class="nowrap">{{ v.obligacion }}{% if v.periodo %} · {{ v.periodo[:1]|lower }}{{ v.periodo[1:] }}{% endif %}</td>
       <td><input type="date" name="fecha_{{ v.id }}" value="{{ v.fecha.isoformat() }}" style="width:150px"></td>
       <td class="centro"><input type="checkbox" name="cumplido_{{ v.id }}" {{ 'checked' if v.cumplido }} aria-label="Cumplido" title="Marcar como cumplido"></td>
-      <td class="nota">{{ v.notas or '' }}</td>
+      <td class="nota nombre" style="max-width:10rem" title="{{ v.notas or '' }}">{{ v.notas or '' }}</td>
       <td class="acc"><button class="btn-icono" name="eliminar" value="{{ v.id }}" aria-label="Eliminar" title="Eliminar este vencimiento" data-confirmar="¿Eliminar este vencimiento?">{{ papelera() }}</button></td></tr>
     {% endfor %}
   </table>

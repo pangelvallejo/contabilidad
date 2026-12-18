@@ -6,6 +6,7 @@
   <div><h1>Cuentas en participación {{ anio }}</h1>
     <p class="sub">Ingresos que el socio gestor factura a su nombre y le certifica a usted. No generan IVA y sí pagan SIMPLE.</p></div>
   <div class="acciones">
+    {% include "_anio.html" %}
     <a class="btn primario" href="/participacion/certificacion/nueva">Reconocer ingreso certificado</a>
     <a class="btn" href="/participacion/contrato/nuevo">Nuevo contrato</a>
     <a class="btn" href="{{ url_con(xlsx=1) }}">{{ descargar() }}Excel</a>
@@ -15,7 +16,7 @@
 <div class="franja de-ingresos" style="--cols:3">
   <div class="kpi" style="--tono: var(--serie-1)"><div class="etq">Ingreso reconocido en {{ anio }}</div><div class="val{{ ' cero' if not tot.reconocido }}">{{ tot.reconocido|pesos }}</div><div class="det">Hace parte de los ingresos brutos del SIMPLE</div></div>
   <div class="kpi" style="--tono: var(--ok)"><div class="etq">Transferido por el gestor en {{ anio }}</div><div class="val{{ ' cero' if not tot.cobrado }}">{{ tot.cobrado|pesos }}</div><div class="det">Pagos recibidos del socio gestor</div></div>
-  <div class="kpi" style="--tono: var(--sello)"><div class="etq">Por cobrar al gestor (31/12/{{ anio }})</div><div class="val{{ ' cero' if not tot.por_cobrar }}">{{ tot.por_cobrar|pesos }}</div><div class="det">Cuenta 138010</div></div>
+  <div class="kpi" style="--tono: var(--adv)"><div class="etq">Por cobrar al gestor (31/12/{{ anio }})</div><div class="val{{ ' cero' if not tot.por_cobrar }}">{{ tot.por_cobrar|pesos }}</div><div class="det">Cuenta 138010</div></div>
 </div>
 
 <div class="tarjeta tabla-scroll">
@@ -41,11 +42,11 @@
 {% set varios = contratos|length > 1 %}
 <div class="tarjeta tabla-scroll">
   <h2>Certificaciones del socio gestor</h2>
-  <form class="filtros">
-    {% include "_anio.html" %}
-    {% if varios %}<div><label>Contrato</label><select name="contrato"><option value="">Todos</option>{% for k in contratos %}<option value="{{ k.id }}" {{ 'selected' if k.id == contrato_id }}>{{ k.nombre }}</option>{% endfor %}</select></div>
-    <button class="sutil">Filtrar</button>{% endif %}
-  </form>
+  {% if varios %}<form class="filtros">
+    <input type="hidden" name="anio" value="{{ anio }}">
+    <div><label>Contrato</label><select name="contrato"><option value="">Todos</option>{% for k in contratos %}<option value="{{ k.id }}" {{ 'selected' if k.id == contrato_id }}>{{ k.nombre }}</option>{% endfor %}</select></div>
+    <button class="sutil">Filtrar</button>
+  </form>{% endif %}
   {% if certs %}
   <table class="certificaciones">
     <thead><tr><th>Fecha</th><th>Certificación</th>{% if varios %}<th>Contrato</th>{% endif %}<th>Periodo certificado</th><th class="n">Ingresos del contrato</th><th class="n">%</th><th class="n">Ingreso reconocido</th><th class="n">Cobrado al 31/12</th><th class="n">Por cobrar al 31/12</th><th class="acc"></th></tr></thead>

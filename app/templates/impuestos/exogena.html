@@ -8,14 +8,18 @@
   <div class="acciones">{% include "_anio.html" %}<a class="btn" href="{{ url_con(anio=anio, xlsx=1) }}">{{ descargar() }}Excel</a></div>
 </div>
 {% include "impuestos/_ciclo.html" %}
-<details class="nota como exogena-como"><summary>Antes de presentar</summary>
-  <p>Confirme si la firma está obligada a reportar, la versión vigente de cada formato y las cuantías menores de la resolución del año. Luego descargue el Excel y súbalo al prevalidador de la DIAN.</p>
-</details>
 {% if incompletos %}
 <div class="tarjeta">
   <h2>Datos incompletos y avisos ({{ incompletos|length }})</h2>
   <ul class="exogena-avisos">{% for t, falta in incompletos %}<li>{% if t.id %}<a href="/terceros/{{ t.id }}?volver=/impuestos/exogena?anio={{ anio }}">{{ t.nombre }}</a>{% elif t.enlace %}<a href="{{ t.enlace }}">{{ t.nombre }}</a>{% else %}{{ t.nombre }}{% endif %}{% if falta %} <span class="nota">— falta {{ falta|join(', ') }}</span>{% endif %}</li>{% endfor %}</ul>
+  <details class="nota como"><summary>Antes de presentar</summary>
+    <p>Confirme si la firma está obligada a reportar, la versión vigente de cada formato y las cuantías menores de la resolución del año. Luego descargue el Excel y súbalo al prevalidador de la DIAN.</p>
+  </details>
 </div>
+{% else %}
+<details class="nota como exogena-como"><summary>Antes de presentar</summary>
+  <p>Confirme si la firma está obligada a reportar, la versión vigente de cada formato y las cuantías menores de la resolución del año. Luego descargue el Excel y súbalo al prevalidador de la DIAN.</p>
+</details>
 {% endif %}
 {% for nombre, (enc, filas) in hojas.items() %}
 <div class="tarjeta">

@@ -6,7 +6,7 @@
   <div><h1>Rentabilidad por cliente y asunto</h1><p class="sub">{{ desde|fecha }} a {{ hasta|fecha }}. Ingresos sin IVA (netos de notas crédito) menos los gastos imputados a cada asunto.</p></div>
   <div class="acciones"><a class="btn" href="/informes/asuntos">Administrar asuntos</a><a class="btn" href="?desde={{ desde }}&hasta={{ hasta }}&xlsx=1">{{ descargar() }}Excel</a></div>
 </div>
-{# Si ningún gasto está imputado, el margen es igual al ingreso: no se repite la cifra #}
+{# Si ningún gasto está imputado, el margen es igual al ingreso: el % no informa nada y se marca «n. a.» #}
 {% set sin_gastos = not totales.gastos %}
 <div class="tarjeta tabla-scroll">
   <form class="filtros">{% include "contabilidad/_periodo.html" %}<button class="sutil">Filtrar</button></form>
@@ -17,9 +17,9 @@
     <tbody>
     {% for f in filas %}
     <tr class="grupo"><td>{{ f.cliente.nombre if f.cliente else '—' }}</td><td class="n">{{ f.ingresos|monto }}</td><td class="n">{{ f.gastos|monto }}</td>
-      <td class="n">{% if sin_gastos %}<span class="cero">—</span>{% else %}{{ f.margen|monto }}{% endif %}</td><td class="n">{% if sin_gastos %}<span class="cero">—</span>{% else %}{{ f.margen_pct|pct1 }}{% endif %}</td><td class="n">{{ f.reembolsables|monto }}</td></tr>
+      <td class="n">{{ f.margen|monto }}</td><td class="n">{% if sin_gastos %}<span class="nota">n. a.</span>{% else %}{{ f.margen_pct|pct1 }}{% endif %}</td><td class="n">{{ f.reembolsables|monto }}</td></tr>
     {% for a in f.asuntos %}<tr><td class="sangria">{{ a.asunto.nombre }}{% if a.asunto.referencia %} <span class="nota">{{ a.asunto.referencia }}</span>{% endif %}</td><td class="n">{{ a.ingresos|monto }}</td><td class="n">{{ a.gastos|monto }}</td>
-      <td class="n">{% if sin_gastos %}<span class="cero">—</span>{% else %}{{ a.margen|monto }}{% endif %}</td><td class="n">{% if sin_gastos %}<span class="cero">—</span>{% else %}{{ a.margen_pct|pct1 }}{% endif %}</td><td></td></tr>{% endfor %}
+      <td class="n">{{ a.margen|monto }}</td><td class="n">{% if sin_gastos %}<span class="nota">n. a.</span>{% else %}{{ a.margen_pct|pct1 }}{% endif %}</td><td></td></tr>{% endfor %}
     {% endfor %}
     <tr class="total"><td>Total</td><td class="n">{{ totales.ingresos|pesos }}</td><td class="n">{{ totales.gastos|pesos }}</td><td class="n">{{ totales.margen|pesos }}</td><td></td><td class="n">{{ totales.reembolsables|pesos }}</td></tr>
     </tbody>

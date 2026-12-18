@@ -12,6 +12,7 @@
 {% elif causado is not none and causado != dec.impuesto_neto %}<div class="mensaje advertencia">El impuesto neto recalculado ({{ dec.impuesto_neto|pesos }}) difiere del causado en la contabilidad ({{ causado|pesos }}).
   {% if cerrado %}El año está cerrado: el saldo a favor que pasa al año siguiente se calcula con lo causado. Revise con el contador si la declaración presentada debe corregirse.{% else %}Vuelva a causar el impuesto para actualizar el asiento.{% endif %}</div>{% endif %}
 {% if dec.supera_limite %}<div class="mensaje critico">Los ingresos alcanzan {{ SIMPLE_LIMITE_UVT|numero }} UVT ({{ (SIMPLE_LIMITE_UVT * uvt)|pesos }}): el art. 905 E.T. exige ingresos inferiores a ese tope para pertenecer al SIMPLE. Confírmelo con el contador.</div>{% endif %}
+{% set fm = dec.formulario %}
 <div class="rejilla k2">
   <div class="tarjeta">
     <table class="liquidacion formulario">
@@ -24,11 +25,11 @@
       <tr class="seccion"><td colspan="2">Descuentos y anticipos</td></tr>
       <tr><td>(−) Descuento por ventas con tarjetas y medios electrónicos (0,5% de {{ dec.ingresos_medios_electronicos|pesos }})</td>{{ copiable(dec.descuento_medios_electronicos) }}</tr>
       {% if dec.descuento_pension %}<tr><td>(−) Aportes a pensión descontados en los recibos 2593</td>{{ copiable(dec.descuento_pension) }}</tr>{% endif %}
-      <tr class="subtotal"><td>Impuesto neto</td>{{ copiable(dec.impuesto_neto) }}</tr>
+      <tr class="subtotal"><td>Impuesto neto</td>{{ copiable(dec.impuesto_neto, redondeado=fm.impuesto_neto) }}</tr>
       <tr><td>(−) Anticipos pagados en recibos 2593</td>{{ copiable(dec.anticipos) }}</tr>
       {% if dec.saldo_favor_anterior %}<tr><td>(−) Saldo a favor del año anterior</td>{{ copiable(dec.saldo_favor_anterior) }}</tr>{% endif %}
       <tr class="seccion"><td colspan="2">Saldo</td></tr>
-      <tr class="final saldo"><td>{{ 'Saldo a pagar' if dec.saldo >= 0 else 'Saldo a favor' }}</td>{{ copiable(dec.saldo, abs=True) }}</tr>
+      <tr class="final saldo"><td>{{ 'Saldo a pagar' if fm.saldo >= 0 else 'Saldo a favor' }}</td>{{ copiable(dec.saldo, abs=True, redondeado=fm.saldo) }}</tr>
     </table>
     <p class="nota">Valores redondeados a miles (art. 577 E.T.); el valor exacto aparece al pasar el cursor. Clic en un valor para copiarlo sin puntos.</p>
   </div>

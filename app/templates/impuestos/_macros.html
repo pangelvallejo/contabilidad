@@ -9,13 +9,16 @@
 {%- elif pagado > 0 -%}<span class="etiqueta adv">Parcial · falta {{ (total - pagado)|pesos }}</span>
 {%- elif vence and vence < hoy -%}<span class="etiqueta crit">Vencido</span>
 {%- elif vence and (vence - hoy).days <= 30 -%}{% set n = (vence - hoy).days %}<span class="etiqueta adv">{{ 'Vence hoy' if n == 0 else ('Vence mañana' if n == 1 else 'Vence en %d días' % n) }}</span>
-{%- else -%}<span class="nota">Pendiente</span>
+{%- else -%}<span class="etiqueta Nota">Por pagar</span>
 {%- endif -%}
 {%- endmacro %}
 
 {# Cifra de un formulario DIAN (F260, F300): redondeada a miles (art. 577 E.T.), con el valor exacto en el title y
-   copiable sin puntos con un clic. abs=True muestra el valor absoluto (saldo a pagar o a favor). #}
-{% macro copiable(v, abs=False) -%}
+   copiable sin puntos con un clic. abs=True muestra el valor absoluto (saldo a pagar o a favor).
+   redondeado: valor ya en miles para los renglones derivados (neto, saldo), que se calculan con los renglones
+   redondeados (dec.formulario) y no con el valor exacto. #}
+{% macro copiable(v, abs=False, redondeado=none) -%}
 {%- set x = (v if not abs or v >= 0 else -v) -%}
-<td class="n" data-copiar="{{ x|mil|int }}" title="Valor exacto {{ x|pesos }}">{{ x|mil|numero }}</td>
+{%- set m = x|mil if redondeado is none else (redondeado if not abs or redondeado >= 0 else -redondeado) -%}
+<td class="n" data-copiar="{{ m|int }}" title="Valor exacto {{ x|pesos }}">{{ m|numero }}</td>
 {%- endmacro %}

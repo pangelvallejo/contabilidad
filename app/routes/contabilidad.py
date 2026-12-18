@@ -16,6 +16,20 @@ def _cuentas_movimiento(s):
     return s.query(Cuenta).filter_by(movimiento=True, activa=True).order_by(Cuenta.codigo).all()
 
 
+def _cuenta_escrita(s, texto):
+    """Cuenta de una línea del asiento manual: el campo con lista admite «11200501», «11200501 Bancolombia» o el
+    nombre de la cuenta. Un nombre se acepta solo si corresponde a una única cuenta de movimiento."""
+    texto = (texto or "").strip()
+    if not texto:
+        return ""
+    primera = texto.split()[0]
+    if primera.isdecimal():
+        return primera
+    halladas = (s.query(Cuenta).filter_by(movimiento=True, activa=True).filter(Cuenta.nombre.ilike(f"%{texto}%"))
+                .limit(2).all())
+    return halladas[0].codigo if len(halladas) == 1 else texto
+
+
 @bp.route("/diario")
 def diario():
     s = Session()
@@ -86,7 +100,7 @@ def balance_prueba():
 @bp.route("/resultados")
 def resultados():
     s = Session()
-    desde, hasta = periodo()
+    desde, hasta = periodo(hasta_hoy=True)
     er = reportes.estado_resultados(s, desde, hasta)
     if request.args.get("pdf"):
         filas = _filas_resultados(er)
@@ -283,6 +297,7 @@ def asiento(id=None):
             terceros = request.form.getlist("tercero")
             debitos, creditos, detalles = (request.form.getlist(k) for k in ("debito", "credito", "detalle"))
             for i, cta in enumerate(cuentas):
+                cta = _cuenta_escrita(s, cta)
                 if not cta:
                     continue
                 tercero = terceros[i] if i < len(terceros) else ""

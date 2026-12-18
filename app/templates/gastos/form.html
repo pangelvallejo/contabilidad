@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% from "_iconos.html" import clip, descargar, papelera %}
 {% block titulo %}{{ 'Gasto ' ~ (g.numero or '') if g else 'Registrar gasto' }}{% endblock %}
-{% block migas %}{% if g %}<a href="/gastos?anio={{ g.fecha.year }}">Gastos {{ g.fecha.year }}</a>{% endif %}{% endblock %}
+{% block migas %}{% set a_m = g.fecha.year if g else hoy.year %}<a href="/gastos?anio={{ a_m }}">Gastos {{ a_m }}</a>{% endblock %}
 {% block contenido %}
 <div class="encabezado">
   <div><h1>{{ 'Gasto ' ~ (g.numero or tipos[g.tipo_soporte]) if g else 'Registrar gasto' }}</h1>
@@ -90,7 +90,7 @@
   <div class="botonera fija">
     <button class="primario" name="accion" value="guardar">{{ 'Guardar cambios' if g else 'Guardar' }}</button>
     {% if not g %}<button name="otro" value="1">Guardar y registrar otro</button>{% endif %}
-    <a class="btn sutil" href="/gastos{{ '?anio=' ~ g.fecha.year if g }}">Cancelar</a>
+    <a class="btn" href="/gastos{{ '?anio=' ~ g.fecha.year if g }}">Cancelar</a>
     {% if g %}<button class="peligro" name="accion" value="eliminar" data-confirmar="¿Eliminar este gasto y su contabilidad?">Eliminar</button>{% endif %}
   </div>
 </form>

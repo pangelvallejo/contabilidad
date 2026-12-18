@@ -377,6 +377,17 @@ class DeclaracionSimple:
         return self.impuesto_neto - self.anticipos - self.saldo_favor_anterior
 
     @property
+    def formulario(self):
+        """Renglones del formulario redondeados a miles (art. 577 E.T.), solo para presentar. Los derivados (impuesto
+        neto, saldo) se calculan con los renglones ya redondeados, como lo hace el formulario de la DIAN: el saldo
+        que se copia es la resta de lo que se copió arriba."""
+        r = {k: redondeo_dian(getattr(self, k)) for k in
+             ("impuesto", "descuento_medios_electronicos", "descuento_pension", "anticipos", "saldo_favor_anterior")}
+        r["impuesto_neto"] = max(r["impuesto"] - r["descuento_medios_electronicos"] - r["descuento_pension"], CERO)
+        r["saldo"] = r["impuesto_neto"] - r["anticipos"] - r["saldo_favor_anterior"]
+        return r
+
+    @property
     def saldo_favor_imputado(self):
         """Parte del saldo a favor del año anterior que se usa en esta declaración (el resto sigue a favor)."""
         return min(self.saldo_favor_anterior, max(self.impuesto_neto - self.anticipos, CERO))
@@ -523,6 +534,19 @@ class DeclaracionIVA:
     def saldo(self):
         """Positivo: saldo a pagar con la declaración anual. Negativo: saldo a favor."""
         return redondeo_dian(self.resumen.neto) - self.pagos_bimestrales - self.saldo_favor_anterior
+
+    @property
+    def formulario(self):
+        """Renglones del F300 redondeados a miles, solo para presentar; los totales y saldos se calculan con los
+        renglones ya redondeados (ver DeclaracionSimple.formulario)."""
+        res = self.resumen
+        r = {k: redondeo_dian(getattr(res, k)) for k in ("iva_generado", "iva_devoluciones", "iva_descontable", "reteiva")}
+        r["pagos_bimestrales"] = redondeo_dian(self.pagos_bimestrales)
+        r["saldo_favor_anterior"] = redondeo_dian(self.saldo_favor_anterior)
+        r["iva_generado_neto"] = r["iva_generado"] - r["iva_devoluciones"]
+        r["neto"] = r["iva_generado_neto"] - r["iva_descontable"] - r["reteiva"]
+        r["saldo"] = r["neto"] - r["pagos_bimestrales"] - r["saldo_favor_anterior"]
+        return r
 
 
 def declaracion_iva(session, anio) -> DeclaracionIVA:

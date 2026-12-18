@@ -27,7 +27,7 @@
   <details class="nota como"><summary>Cómo se contabiliza</summary>Débito al banco por el neto, débito a gastos bancarios (530505) por lo descontado, y crédito a la cuenta de ingreso por el valor bruto. Los intereses hacen parte de los ingresos brutos del SIMPLE.</details>
   <div class="botonera">
     <button class="primario">{{ 'Guardar cambios' if oi else 'Registrar ingreso' }}</button>
-    <a class="btn sutil" href="/bancos/ingresos{{ '?anio=' ~ oi.fecha.year if oi }}">Cancelar</a>
+    <a class="btn" href="/bancos/ingresos{{ '?anio=' ~ oi.fecha.year if oi }}">Cancelar</a>
     {% if oi %}<button class="peligro" name="accion" value="borrar" data-confirmar="¿Eliminar este ingreso y su asiento contable?">Eliminar</button>{% endif %}
   </div>
 </form>

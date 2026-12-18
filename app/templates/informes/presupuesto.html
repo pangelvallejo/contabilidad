@@ -34,6 +34,7 @@
     <tbody>
     {% for f in pr.filas %}<tr class="{{ 'grupo' if f.clave == 'ingresos' }}"><td>{{ f.concepto }}{% if f.inversion %} <span class="etiqueta Nota">inversión</span>{% endif %}</td><td class="n">{{ f.real|monto }}</td></tr>{% endfor %}
     <tr class="total"><td>Total gastos{% if pr.total_inversion_real %} (sin activos fijos){% endif %}</td><td class="n">{{ pr.total_gastos_real|pesos }}</td></tr>
+    <tr class="total"><td>Utilidad (ingresos − gastos)</td><td class="n">{{ pr.utilidad_real|pesos }}</td></tr>
     {% if pr.total_inversion_real %}<tr><td>Inversión en activos fijos (va al balance; su gasto es la depreciación)</td><td class="n">{{ pr.total_inversion_real|pesos }}</td></tr>{% endif %}
     </tbody>
   </table>

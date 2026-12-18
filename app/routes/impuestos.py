@@ -6,6 +6,7 @@ from flask import Blueprint, abort, flash, redirect, render_template, request, u
 from .. import archivos, bancos, contab, exogena, exportar, impuestos
 from ..config import BIMESTRES, SIMPLE_TARIFA_ANUAL, SIMPLE_TARIFA_BIMESTRAL
 from ..db import Session
+from ..formato import plural
 from ..models import Asiento, Banco, PagoImpuesto, Vencimiento
 from . import XLSX, anio_arg, check, descargar, destino_seguro, dinero, entero_requerido, explicar, fecha_arg
 
@@ -224,7 +225,27 @@ def calendario():
         s.commit()
         flash("Calendario actualizado.", "ok")
         return redirect(url_for("impuestos.calendario"))
-    return render_template("impuestos/calendario.html", vencimientos=s.query(Vencimiento).order_by(Vencimiento.fecha))
+    vencimientos = s.query(Vencimiento).order_by(Vencimiento.fecha).all()
+    return render_template("impuestos/calendario.html", vencimientos=vencimientos,
+                           pagos_2593=_pagos_2593_calendario(s, vencimientos))
+
+
+def _pagos_2593_calendario(s, vencimientos):
+    """{id del vencimiento: (total, pagado)} de los recibos 2593 del calendario, con la misma liquidación de la
+    pantalla Recibos 2593: así la casilla «cumplido» no muestra como pagado un recibo con un pago parcial."""
+    import re
+    salida, cache = {}, {}
+    for v in vencimientos:
+        m = re.match(r"Bimestre (\d)\b.*?(\d{4})\s*$", v.periodo or "")
+        if not (v.obligacion or "").startswith("Recibo 2593") or not m:
+            continue
+        clave = (int(m[2]), int(m[1]))
+        if clave not in cache and 1 <= clave[1] <= 6:
+            r = impuestos.recibo_2593(s, *clave)
+            cache[clave] = (r.total, r.pagado)
+        if clave in cache:
+            salida[v.id] = cache[clave]
+    return salida
 
 
 @bp.route("/exogena")
@@ -462,8 +483,9 @@ def recibos():
             s.commit()
             partes = []
             if reconocer:
-                partes.append(f"{len(reconocer)} ingreso(s) de cuentas en participación reconocido(s)")
-            partes.append(f"{hechos} pago(s) del 2593 registrado(s) con su gasto por impuesto")
+                partes.append(f"{plural(len(reconocer), 'ingreso')} de cuentas en participación "
+                              f"{'reconocido' if len(reconocer) == 1 else 'reconocidos'}")
+            partes.append(f"{plural(hechos, 'pago')} del 2593 {'registrado' if hechos == 1 else 'registrados'} con su gasto por impuesto")
             flash(". ".join(partes) + ".", "ok")
             if bloqueo:
                 flash(f"Contabilidad bloqueada hasta el {bloqueo:%d/%m/%Y}. Se puede cambiar en Configuración.", "info")

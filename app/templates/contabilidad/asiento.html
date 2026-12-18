@@ -18,7 +18,7 @@
 {# Asiento automático: solo lectura, como una página del libro #}
 <div class="tarjeta tabla-scroll">
   <p class="dato-asiento"><b>{{ a.fecha|fecha }}</b> · {{ a.descripcion }}</p>
-  <table>
+  <table class="asiento">
     <thead><tr><th>Cuenta</th><th>Tercero</th><th>Detalle</th><th class="n">Débito</th><th class="n">Crédito</th></tr></thead>
     <tbody>
     {% for m in a.lineas %}
@@ -40,7 +40,7 @@
   {# Un solo datalist para cuentas y otro para terceros: el campo acepta código o nombre #}
   <datalist id="puc">{% for c in cuentas %}<option value="{{ c.codigo }}">{{ c.nombre }}</option>{% endfor %}</datalist>
   <datalist id="lista-terceros">{% for t in terceros %}<option value="{{ t.nombre }}" data-id="{{ t.id }}">{{ t.nit_completo }}</option>{% endfor %}</datalist>
-  <div class="tabla-scroll"><table id="lineas">
+  <div class="tabla-scroll"><table id="lineas" class="asiento">
     <thead><tr><th class="c-cuenta">Cuenta</th><th>Tercero</th><th>Detalle</th><th class="n c-valor">Débito</th><th class="n c-valor">Crédito</th></tr></thead>
     <tbody>
     {% set lineas = a.lineas if a else [] %}
