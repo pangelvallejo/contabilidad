@@ -13,6 +13,10 @@ PUERTO = int(os.environ.get("CONTA_PUERTO", "5050"))
 
 # UVT 2026: $52.374 (Resolución DIAN 000238 de 2025).
 UVT = {2026: 52374}
+# Salario mínimo y auxilio de transporte por año (2026: decretos 1469 y 1470 de 2025). El auxilio se paga a quien
+# devenga hasta dos salarios mínimos (Ley 15 de 1959). Se pueden cambiar en la pantalla de nómina.
+SMMLV = {2024: 1300000, 2025: 1423500, 2026: 1750905}
+AUXILIO_TRANSPORTE = {2024: 162000, 2025: 200000, 2026: 249095}
 
 # Tarifa de reteIVA que practican los clientes agentes de retención (15% del IVA).
 TARIFA_RETEIVA = 0.15

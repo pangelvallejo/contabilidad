@@ -5,7 +5,7 @@ from datetime import date
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 from sqlalchemy.orm import selectinload
 
-from .. import archivos, bancos, contab, impuestos, pila
+from .. import archivos, bancos, contab, impuestos, nomina, pila
 from ..config import BIMESTRES
 from ..db import Session
 from ..models import CERO, Banco, LineaPila, PagoImpuesto, PlanillaPila, Tercero
@@ -73,7 +73,8 @@ def lista():
             banco_id = entero_requerido("banco_id", "Seleccione el banco desde el que pagó.")
             if s.get(Banco, banco_id) is None:
                 raise ValueError("Seleccione el banco desde el que pagó.")
-            hechas, anio_ultimo = 0, anio
+            hechas, nominas, anio_ultimo = 0, 0, anio
+            leidas = []
             for i in [x for x in request.form.getlist("fila") if x.isdecimal()]:
                 if not request.form.get(f"registrar_{i}"):
                     continue
@@ -84,6 +85,16 @@ def lista():
                 fecha = fecha_arg(f"fecha_{i}")
                 if fecha is None:
                     raise ValueError(f"Indique la fecha de pago de la planilla {p.numero}.")
+                leidas.append((p, archivo, fecha))
+            # La planilla se registra en su fecha de pago y la nómina al cierre del mes trabajado (periodo de pensión)
+            import calendar
+            fechas = [f for _, _, f in leidas] + [date(int(p.periodo_pension[:4]), int(p.periodo_pension[5:]),
+                                                       calendar.monthrange(int(p.periodo_pension[:4]),
+                                                                           int(p.periodo_pension[5:]))[1])
+                                                  for p, _, _ in leidas]
+            bloqueo = contab.bloqueo_movido(s, fechas, bool(request.form.get("mover_bloqueo")))
+            bloqueo.__enter__()
+            for p, archivo, fecha in leidas:
                 pl = PlanillaPila(numero=p.numero, periodo_salud=p.periodo_salud, periodo_pension=p.periodo_pension,
                                   fecha=fecha, banco_id=banco_id, total=p.total, total_nomina=p.total_nomina,
                                   empleados=p.empleados, exonerado=p.exonerado, archivo=archivo,
@@ -100,11 +111,14 @@ def lista():
                 s.flush()
                 s.refresh(pl)
                 contab.contabilizar_pila(s, pl)
+                nominas += len(nomina.desde_pila(s, pl, p.cotizantes))
                 hechas += 1
                 anio_ultimo = fecha.year
+            bloqueo.__exit__(None, None, None)
             s.commit()
-            flash(f"{hechas} planilla(s) registrada(s): aportes del empleador como gasto de personal, la parte del "
-                  "trabajador como sueldos y la mora como gasto financiero.", "ok")
+            flash(f"{hechas} planilla(s) registrada(s) y {nominas} nómina(s) de empleado: salario, aportes del "
+                  "empleador como gasto de personal, salud y pensión del trabajador como retenciones de nómina y la "
+                  "mora como gasto financiero.", "ok")
             return redirect(url_for("pila.lista", anio=anio_ultimo))
         except Exception as e:  # noqa: BLE001
             s.rollback()
@@ -132,9 +146,12 @@ def lista():
                  .filter(PlanillaPila.fecha.between(date(anio, 1, 1), date(anio, 12, 31)))
                  .order_by(PlanillaPila.fecha.desc()).all())
     tot = {k: sum((getattr(p, k) for p in planillas), CERO) for k in ("total", "empleador", "trabajador", "mora")}
+    tope = contab.periodo_bloqueado_hasta(s)
+    bloqueado = bool(tope) and any((x["fecha"] or date.today()) <= tope or
+                                   x["p"].periodo_pension <= f"{tope.year}-{tope.month:02d}" for x in propuestas)
     return render_template("pila/lista.html", anio=anio, planillas=planillas, tot=tot, propuestas=propuestas,
                            errores=errores, bancos=bancos_activos, bimestres=_bimestres(s, anio),
-                           nombres=pila.NOMBRES_SUBSISTEMA, hoy=date.today())
+                           nombres=pila.NOMBRES_SUBSISTEMA, hoy=date.today(), tope=tope, bloqueado=bloqueado)
 
 
 @bp.route("/<int:id>")
@@ -154,10 +171,14 @@ def eliminar(id):
     anio = p.fecha.year
     try:
         bancos.liberar(s, "pila", p.id)
+        conservadas = nomina.quitar_pila(s, p)
         contab.borrar_asientos(s, f"pila:{p.id}")
         s.delete(p)
         s.commit()
         flash("Planilla eliminada con su asiento; si estaba conciliada, la línea del extracto volvió a pendiente.", "ok")
+        if conservadas:
+            flash(f"Se conservaron {len(conservadas)} nómina(s) del mes porque ya tienen pagos o pagos adicionales; "
+                  "revíselas en Nómina.", "info")
     except Exception as e:  # noqa: BLE001
         s.rollback()
         flash(f"No se pudo eliminar: {explicar(e)}", "error")

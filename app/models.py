@@ -48,6 +48,7 @@ class Tercero(Base):
     pais: Mapped[str] = mapped_column(String(3), default="169")
     es_cliente: Mapped[bool] = mapped_column(Boolean, default=False)
     es_proveedor: Mapped[bool] = mapped_column(Boolean, default=False)
+    es_empleado: Mapped[bool] = mapped_column(Boolean, default=False)
     aplica_reteiva: Mapped[bool] = mapped_column(Boolean, default=False)
     plazo_dias: Mapped[int] = mapped_column(Integer, default=30)
     # Honorarios mensuales fijos (retainer): el tablero avisa si en el mes no se le ha facturado.
@@ -501,6 +502,103 @@ class LineaPila(Base):
 
     planilla: Mapped[PlanillaPila] = relationship(back_populates="lineas")
     tercero: Mapped[Tercero | None] = relationship()
+
+
+class Empleado(Base):
+    """Trabajador dependiente. Se crea solo con la PILA (documento y nombre) o a mano."""
+    __tablename__ = "empleados"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tercero_id: Mapped[int] = mapped_column(ForeignKey("terceros.id"), unique=True)
+    salario: Mapped[Decimal] = mapped_column(Dinero, default=CERO)   # salario mensual (30 días)
+    cargo: Mapped[str | None] = mapped_column(String(80))
+    fecha_ingreso: Mapped[date | None] = mapped_column(Date)
+    activo: Mapped[bool] = mapped_column(Boolean, default=True)
+    creado: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+
+    tercero: Mapped[Tercero] = relationship()
+
+    @property
+    def nombre(self):
+        return self.tercero.nombre
+
+    @property
+    def documento(self):
+        return self.tercero.nit
+
+
+CONCEPTOS_NOMINA = {  # clave: (nombre, cuenta, salarial)
+    "auxilio_transporte": ("Subsidio de transporte", "510527", False),
+    "vacaciones": ("Vacaciones", "510539", True),
+    "prima": ("Prima de servicios", "510536", False),
+    "cesantias": ("Cesantías", "510530", False),
+    "intereses_cesantias": ("Intereses sobre cesantías", "510533", False),
+    "bonificacion": ("Bonificación no salarial", "510548", False),
+    "otro": ("Otro pago", "510595", False),
+}
+
+
+class NominaEmpleado(Base):
+    """Nómina de un empleado en un mes: el salario (tomado de la PILA o a mano), los pagos adicionales y los
+    descuentos de salud y pensión del trabajador. Se causa al último día del mes y se paga desde un banco."""
+    __tablename__ = "nominas"
+    __table_args__ = (UniqueConstraint("empleado_id", "periodo"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    empleado_id: Mapped[int] = mapped_column(ForeignKey("empleados.id"))
+    periodo: Mapped[str] = mapped_column(String(7), index=True)        # AAAA-MM: mes trabajado
+    dias: Mapped[int] = mapped_column(Integer, default=30)
+    salario: Mapped[Decimal] = mapped_column(Dinero, default=CERO)     # devengado del mes (IBC de la PILA)
+    salud: Mapped[Decimal] = mapped_column(Dinero, default=CERO)       # descuento salud del trabajador
+    pension: Mapped[Decimal] = mapped_column(Dinero, default=CERO)     # descuento pensión (y solidaridad)
+    planilla_id: Mapped[int | None] = mapped_column(ForeignKey("planillas_pila.id", ondelete="SET NULL"))
+    pago_fecha: Mapped[date | None] = mapped_column(Date)
+    pago_banco_id: Mapped[int | None] = mapped_column(ForeignKey("bancos.id"))
+    pago_valor: Mapped[Decimal | None] = mapped_column(Dinero)
+    notas: Mapped[str | None] = mapped_column(Text)
+    creado: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+
+    empleado: Mapped[Empleado] = relationship()
+    planilla: Mapped["PlanillaPila | None"] = relationship()
+    pago_banco: Mapped[Banco | None] = relationship()
+    lineas: Mapped[list["LineaNomina"]] = relationship(back_populates="nomina", cascade="all, delete-orphan",
+                                                       order_by="LineaNomina.id")
+
+    @property
+    def adicionales(self):
+        return sum((l.valor for l in self.lineas), CERO)
+
+    @property
+    def devengado(self):
+        return self.salario + self.adicionales
+
+    @property
+    def deducciones(self):
+        return self.salud + self.pension
+
+    @property
+    def neto(self):
+        return self.devengado - self.deducciones
+
+    @property
+    def fecha(self):
+        import calendar
+        anio, mes = int(self.periodo[:4]), int(self.periodo[5:7])
+        return date(anio, mes, calendar.monthrange(anio, mes)[1])
+
+
+class LineaNomina(Base):
+    """Pago adicional de un empleado en el mes: subsidio de transporte, vacaciones, prima, cesantías…"""
+    __tablename__ = "lineas_nomina"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    nomina_id: Mapped[int] = mapped_column(ForeignKey("nominas.id", ondelete="CASCADE"))
+    concepto: Mapped[str] = mapped_column(String(20))
+    descripcion: Mapped[str | None] = mapped_column(String(160))
+    valor: Mapped[Decimal] = mapped_column(Dinero)
+
+    nomina: Mapped[NominaEmpleado] = relationship(back_populates="lineas")
+
+    @property
+    def nombre(self):
+        return self.descripcion or CONCEPTOS_NOMINA.get(self.concepto, ("Otro pago",))[0]
 
 
 class Gasto(Base):

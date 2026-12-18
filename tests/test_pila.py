@@ -82,7 +82,9 @@ def test_registra_el_gasto_y_el_pago_y_no_duplica(cliente_web, s):
     a = s.query(Asiento).filter_by(origen=f"pila:{s.query(PlanillaPila).filter_by(numero='11112222').one().id}").one()
     assert sum(l.debito for l in a.lineas) == sum(l.credito for l in a.lineas) == t1
     assert _saldo(s, "510570") == D("720000")        # pensión del empleador de las dos planillas
-    assert _saldo(s, "510506") == D("480000")        # parte del trabajador (salud y pensión)
+    assert _saldo(s, "510506") == D("6000000")       # salarios de los dos meses trabajados (IBC), por la nómina
+    assert _saldo(s, "237005") == 0 and _saldo(s, "238030") == 0  # la PILA cancela lo descontado en la nómina
+    assert _saldo(s, "250505") == D("-5520000")      # neto por pagar a los empleados (6.000.000 − 480.000)
     assert _saldo(s, "510572") == D("240000") and _saldo(s, "510569") == 0
     assert _saldo(s, "530520") == D("500")
     assert _saldo(s, "11200501") == -(t1 + t2)

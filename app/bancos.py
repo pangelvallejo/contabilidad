@@ -261,6 +261,13 @@ def candidatos(session, mov: MovimientoBanco, dias=5, usados=None):
                                                     PlanillaPila.fecha.between(desde, hasta), PlanillaPila.total == v):
             if ("pila", p.id) not in usados:
                 res.append(("pila", p.id, f"PILA {p.numero} {p.periodo_salud} {p.fecha:%d/%m}", p.total))
+        from .models import NominaEmpleado
+        for n in session.query(NominaEmpleado).filter(NominaEmpleado.pago_banco_id == mov.banco_id,
+                                                      NominaEmpleado.pago_fecha.between(desde, hasta),
+                                                      NominaEmpleado.pago_valor == v):
+            if ("pagonomina", n.id) not in usados:
+                res.append(("pagonomina", n.id, f"Nómina {n.periodo} {n.empleado.nombre[:30]} {n.pago_fecha:%d/%m}",
+                            n.pago_valor))
     # Asientos manuales sobre la cuenta del banco
     for m in (session.query(Movimiento).join(Asiento).filter(Movimiento.cuenta == cuenta, Asiento.origen.is_(None),
                                                             Asiento.fecha.between(desde, hasta))):
@@ -311,14 +318,16 @@ def sugerir_categoria_bancaria(descripcion: str):
     return None
 
 
-TIPOS_ORIGEN = {"recaudo", "pagogasto", "gasto", "impuesto", "asiento", "otroingreso", "pagoparticipacion", "pila"}
+TIPOS_ORIGEN = {"recaudo", "pagogasto", "gasto", "impuesto", "asiento", "otroingreso", "pagoparticipacion", "pila",
+                "pagonomina"}
 
 
 def origen_existe(session, tipo, oid) -> bool:
     from .models import Gasto
-    from .models import OtroIngreso, PagoParticipacion, PlanillaPila
+    from .models import NominaEmpleado, OtroIngreso, PagoParticipacion, PlanillaPila
     modelo = {"recaudo": Recaudo, "pagogasto": PagoGasto, "gasto": Gasto, "impuesto": PagoImpuesto, "asiento": Asiento,
-              "otroingreso": OtroIngreso, "pagoparticipacion": PagoParticipacion, "pila": PlanillaPila}
+              "otroingreso": OtroIngreso, "pagoparticipacion": PagoParticipacion, "pila": PlanillaPila,
+              "pagonomina": NominaEmpleado}
     return tipo in modelo and session.get(modelo[tipo], oid) is not None
 
 

@@ -112,14 +112,18 @@ pruebas, construye el paquete portable con Windows y lo adjunta al lanzamiento
    los ingresos brutos del SIMPLE. Asiento: débito 138010 (por cobrar al gestor), crédito 415510. Las
    transferencias del gestor se aplican en la certificación o con el botón *Pago cuentas en participación*
    de la conciliación. En la exógena se reportan en el 1007, concepto 4001, a nombre del gestor.
-7. **Cada mes, la planilla de seguridad social (PILA)** → descargue en PDF la planilla pagada en el operador y
-   adjúntela en *Gastos → Seguridad social (PILA)* (se pueden subir varias a la vez). El programa lee los aportes por
-   administradora (EPS, fondo de pensiones, ARL, caja de compensación, SENA, ICBF), verifica que sumen el total pagado
-   y registra el asiento: aportes a cargo del empleador como gasto de personal (5105), la parte del trabajador (salud y
-   pensión descontadas del salario) como sueldos (510506), los intereses de mora como gasto financiero y el pago desde
-   el banco. Cada administradora queda como tercero para la exógena (1001, conceptos 5010, 5011 y 5012). La pantalla
-   compara, bimestre a bimestre, la pensión a cargo del empleador con el descuento tomado en el recibo 2593 (casilla 45,
-   art. 903 par. 4 E.T.). El pago neto de los sueldos se registra como gasto en la categoría *Nómina*.
+7. **Cada mes, la planilla de seguridad social (PILA) y la nómina** → descargue en PDF la planilla pagada en el
+   operador y adjúntela en *Gastos → Seguridad social (PILA)* (se pueden subir varias a la vez). El programa lee los
+   aportes por administradora (EPS, fondo de pensiones, ARL, caja de compensación, SENA, ICBF), verifica que sumen el
+   total pagado y registra el pago: aportes del empleador como gasto de personal (5105), la parte del trabajador como
+   retenciones de nómina (237005 y 238030) y los intereses de mora como gasto financiero. Con la misma planilla arma la
+   *Nómina* del mes trabajado (el periodo de pensión): por empleado, el salario es su IBC, se descuentan salud y
+   pensión y queda el neto por pagar (250505). En *Gastos → Nómina* se agregan los pagos adicionales de cada empleado
+   (el subsidio de transporte del año con un clic, proporcional a los días; vacaciones, prima, cesantías, intereses
+   sobre cesantías, bonificaciones no salariales) y se registra el pago desde el banco. El salario mínimo y el
+   subsidio de transporte de cada año se ajustan en la misma pantalla. Cada administradora queda como tercero para la
+   exógena (1001, conceptos 5010, 5011 y 5012), y la PILA compara, bimestre a bimestre, la pensión a cargo del
+   empleador con el descuento tomado en el recibo 2593 (casilla 45, art. 903 par. 4 E.T.).
 8. **Antes del vencimiento del 2593** → *Recibo 2593*: copie los valores al portal de la DIAN y pague.
    Luego descargue el formulario pagado y adjúntelo en *Adjuntar formularios 2593* (se pueden subir varios
    a la vez): el programa lee el bimestre, los ingresos declarados, el anticipo, el ICA consolidado, el

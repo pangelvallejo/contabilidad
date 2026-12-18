@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block titulo %}Empleados{% endblock %}
+{% block migas %}<a href="/nomina/">Nómina</a> › Empleados{% endblock %}
+{% block contenido %}
+<div class="encabezado">
+  <div><h1>Empleados</h1><p class="sub">Se crean solos con la PILA (documento, nombre y salario según el IBC). Aquí puede completar el cargo y la fecha de ingreso o registrar uno nuevo.</p></div>
+  <div class="acciones"><a class="btn" href="/nomina/">Nómina</a></div>
+</div>
+<div class="tarjeta tabla-scroll">
+  {% if empleados %}
+  <table>
+    <thead><tr><th>Documento</th><th>Nombre</th><th>Cargo</th><th class="n">Salario mensual</th><th>Última nómina</th><th>Estado</th></tr></thead>
+    {% for e in empleados %}
+    <tr><td class="f">{{ e.documento }}</td><td class="nombre" title="{{ e.nombre }}"><a href="/nomina/empleados/{{ e.id }}">{{ e.nombre }}</a></td><td>{{ e.cargo or '' }}</td>
+      <td class="n">{{ e.salario|monto }}</td><td>{% if ultimos.get(e.id) %}<a href="/nomina/{{ ultimos[e.id] }}">{{ nombre_periodo(ultimos[e.id]) }}</a>{% endif %}</td>
+      <td>{% if e.activo %}<span class="etiqueta ok">Activo</span>{% else %}<span class="etiqueta Nota">Retirado</span>{% endif %}</td></tr>
+    {% endfor %}
+  </table>
+  {% else %}<div class="vacio"><b>Aún no hay empleados</b><span>Registre la primera PILA o agregue un empleado abajo.</span></div>{% endif %}
+</div>
+<form method="post" class="tarjeta">
+  <h2>Nuevo empleado</h2>
+  <div class="campos">
+    <div><label>Tipo de documento</label><select name="tipo_doc"><option value="13">Cédula de ciudadanía</option><option value="22">Cédula de extranjería</option><option value="41">Pasaporte</option></select></div>
+    <div><label>Número de documento</label><input name="documento" inputmode="numeric" required></div>
+    <div class="campo ancho"><label>Nombre completo</label><input name="nombre" required></div>
+    <div><label>Salario mensual</label><div class="pesos"><input class="n" name="salario" inputmode="decimal" required></div></div>
+    <div><label>Cargo (opcional)</label><input name="cargo"></div>
+    <div><label>Fecha de ingreso (opcional)</label><input type="date" name="fecha_ingreso"></div>
+  </div>
+  <div class="botonera"><button class="primario">Registrar empleado</button></div>
+</form>
+{% endblock %}

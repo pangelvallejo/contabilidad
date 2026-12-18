@@ -43,6 +43,7 @@ TIPOS_ASIENTO = {
     "IM": "Pago de impuestos",
     "CP": "Cuentas en participación",
     "SS": "Planilla de seguridad social (PILA)",
+    "NM": "Nómina",
     "AJ": "Ajuste / manual",
     "CI": "Cierre de ejercicio",
 }
@@ -267,28 +268,90 @@ def contabilizar_pago_participacion(session, p):
                     tercero_id=t, lineas=lineas)
 
 
-# Aportes de la PILA a cargo del empleador, por subsistema. La parte del trabajador (salud y pensión descontadas del
-# salario) es parte del sueldo bruto: va a 510506 para que, con el pago neto registrado como gasto de nómina, el
-# sueldo quede completo, sin dejar saldos en cuentas de retenciones que el programa no lleva.
+# Aportes de la PILA a cargo del empleador, por subsistema. La parte del trabajador (salud y pensión que se le
+# descuentan del salario) cancela lo que la nómina del mes dejó en retenciones de nómina (237005 y 238030).
 CUENTAS_PILA = {"pension": "510570", "salud": "510569", "arl": "510568", "ccf": "510572", "icbf": "510575",
                 "sena": "510578", "esap": "510595", "men": "510595"}
 CTA_SUELDOS = "510506"
 CTA_INTERESES = "530520"
+CTA_SALUD_TRABAJADOR = "237005"
+CTA_PENSION_TRABAJADOR = "238030"
+CTA_SALARIOS_POR_PAGAR = "250505"
+CUENTA_TRABAJADOR = {"salud": CTA_SALUD_TRABAJADOR, "pension": CTA_PENSION_TRABAJADOR}
 
 
 def contabilizar_pila(session, p):
-    """Pago de la PILA: Dr aportes del empleador (5105xx), Dr la parte del trabajador (sueldos), Dr intereses de
-    mora (530520), Cr banco. Cada línea va a nombre de su administradora."""
+    """Pago de la PILA: Dr aportes del empleador (5105xx), Dr la parte del trabajador (retenciones de nómina),
+    Dr intereses de mora (530520), Cr banco. Cada línea va a nombre de su administradora."""
     desc = f"PILA {p.numero} salud {p.periodo_salud} pensión {p.periodo_pension}"
     lineas = []
     for l in p.lineas:
         nombre = l.nombre[:60]
         lineas.append((CUENTAS_PILA.get(l.subsistema, "510595"), l.empleador, 0, l.tercero_id, f"Aporte empleador {nombre}"))
-        lineas.append((CTA_SUELDOS, l.trabajador, 0, l.tercero_id, f"Aporte del trabajador {nombre}"))
+        lineas.append((CUENTA_TRABAJADOR.get(l.subsistema, CTA_SUELDOS), l.trabajador, 0, l.tercero_id,
+                       f"Aporte del trabajador {nombre}"))
         lineas.append((CTA_INTERESES, l.mora, 0, l.tercero_id, f"Intereses de mora {nombre}"))
     lineas.append((p.banco.cuenta, 0, p.total, None, desc))
     guardar_asiento(session, origen=f"pila:{p.id}", tipo="SS", fecha=p.fecha, descripcion=desc, tercero_id=None,
                     lineas=lineas)
+
+
+def contabilizar_nomina(session, n):
+    """Nómina de un empleado en el mes, al último día: Dr sueldos y pagos adicionales (5105xx), Cr salud y pensión
+    descontadas al trabajador (las cancela el pago de la PILA), Cr salarios por pagar por el neto."""
+    from .models import CONCEPTOS_NOMINA
+    t = n.empleado.tercero_id
+    desc = f"Nómina {n.periodo} {n.empleado.nombre}"[:250]
+    lineas = [(CTA_SUELDOS, n.salario, 0, t, f"Salario {n.dias} días")]
+    for l in n.lineas:
+        lineas.append((CONCEPTOS_NOMINA.get(l.concepto, ("", "510595"))[1], l.valor, 0, t, l.nombre[:120]))
+    lineas += [(CTA_SALUD_TRABAJADOR, 0, n.salud, t, "Salud del trabajador"),
+               (CTA_PENSION_TRABAJADOR, 0, n.pension, t, "Pensión del trabajador")]
+    neto = n.neto
+    lineas.append((CTA_SALARIOS_POR_PAGAR, max(-neto, CERO), max(neto, CERO), t, "Neto a pagar"))
+    guardar_asiento(session, origen=f"nomina:{n.id}", tipo="NM", fecha=n.fecha, descripcion=desc, tercero_id=t,
+                    lineas=lineas)
+
+
+def contabilizar_pago_nomina(session, n):
+    """Pago al empleado: Dr salarios por pagar, Cr banco."""
+    origen = f"pagonomina:{n.id}"
+    if not n.pago_fecha or not n.pago_banco_id or not n.pago_valor:
+        borrar_asientos(session, origen)
+        return
+    from .models import Banco
+    banco = session.get(Banco, n.pago_banco_id)
+    t = n.empleado.tercero_id
+    desc = f"Pago nómina {n.periodo} {n.empleado.nombre}"[:250]
+    guardar_asiento(session, origen=origen, tipo="CE", fecha=n.pago_fecha, descripcion=desc, tercero_id=t,
+                    lineas=[(CTA_SALARIOS_POR_PAGAR, n.pago_valor, 0, t, desc), (banco.cuenta, 0, n.pago_valor, t, desc)])
+
+
+class bloqueo_movido:
+    """Permite registrar documentos en meses ya bloqueados (declarados) cuando el usuario lo pide expresamente: corre
+    la fecha de bloqueo al día anterior a la primera fecha y, al salir, la deja donde estaba. Los años cerrados siguen
+    protegidos (guardar_asiento los rechaza aparte)."""
+
+    def __init__(self, session, fechas, permitir):
+        self.session, self.fechas, self.permitir = session, [f for f in fechas if f], permitir
+        self.original = None
+
+    def __enter__(self):
+        self.original = periodo_bloqueado_hasta(self.session)
+        if self.original and self.fechas and min(self.fechas) <= self.original:
+            if not self.permitir:
+                raise ErrorContable(f"La contabilidad está bloqueada hasta el {self.original:%d/%m/%Y}. Marque «Permitir "
+                                    "registrar en meses bloqueados» o cambie la fecha en Configuración.")
+            primero = min(self.fechas)
+            set_config(self.session, "periodo_bloqueado_hasta", date.fromordinal(primero.toordinal() - 1).isoformat())
+        return self
+
+    def __exit__(self, tipo, valor, traza):
+        if self.original is not None:
+            actual = periodo_bloqueado_hasta(self.session)
+            if actual is None or actual < self.original:
+                set_config(self.session, "periodo_bloqueado_hasta", self.original.isoformat())
+        return False
 
 
 # ------------------------------------------------------------------ gastos

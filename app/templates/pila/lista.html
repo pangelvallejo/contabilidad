@@ -33,9 +33,10 @@
     <tr class="total"><td colspan="3">Total</td><td class="n">{{ propuestas|map(attribute='p.empleador')|sum|pesos }}</td><td class="n">{{ propuestas|map(attribute='p.trabajador')|sum|pesos }}</td><td class="n">{{ propuestas|map(attribute='p.mora')|sum|pesos }}</td><td class="n">{{ propuestas|map(attribute='p.total')|sum|pesos }}</td><td colspan="2"></td></tr>
   </table>
   <div class="campos" style="margin-top:14px"><div><label>Pagado desde</label><select name="banco_id">{% for b in bancos %}<option value="{{ b.id }}">{{ b.nombre }}</option>{% endfor %}</select></div></div>
+  {% if bloqueado %}<p><label class="check"><input type="checkbox" name="mover_bloqueo"> Permitir registrar en meses bloqueados (la contabilidad está bloqueada hasta el {{ tope|fecha }}; al terminar vuelve a quedar bloqueada)</label></p>{% endif %}
   <div class="botonera"><button class="primario" name="accion" value="registrar" data-espera="Registrando…">Registrar en la contabilidad</button><a class="btn" href="/pila/?anio={{ anio }}">Cancelar</a></div>
   <details class="nota como"><summary>Cómo se registra</summary>
-    Aportes a cargo del empleador: pensión 12 % (510570), salud 8,5 % si no está exonerado (510569), riesgos laborales (510568), caja de compensación (510572), SENA e ICBF (510578, 510575). La parte del trabajador (salud 4 %, pensión 4 % y fondo de solidaridad), que se le descuenta del salario, es parte del sueldo bruto (510506). Los intereses de mora van a gastos financieros (530520). La contrapartida es el banco. Cada línea queda a nombre de su administradora y entra en la exógena (formato 1001, conceptos 5010, 5011 y 5012).
+    Aportes a cargo del empleador: pensión 12 % (510570), salud 8,5 % si no está exonerado (510569), riesgos laborales (510568), caja de compensación (510572), SENA e ICBF (510578, 510575). La parte del trabajador (salud 4 %, pensión 4 % y fondo de solidaridad) cancela lo que se le descontó en la nómina (237005 y 238030). Los intereses de mora van a gastos financieros (530520). La contrapartida es el banco. Con cada planilla se arma también la nómina del mes trabajado (el periodo de pensión): el salario de cada empleado es su IBC. Cada línea queda a nombre de su administradora y entra en la exógena (formato 1001, conceptos 5010, 5011 y 5012).
   </details>
 </form>
 {% else %}

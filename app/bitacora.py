@@ -6,7 +6,7 @@ from sqlalchemy import event, inspect
 
 from .models import (Asiento, Banco, Bitacora, CategoriaGasto, CertificacionParticipacion, Config, ContratoParticipacion,
                      CruceAnticipo, DocumentoVenta, Gasto, MovimientoBanco, OtroIngreso, PagoGasto, PagoImpuesto, PagoParticipacion,
-                     PlanillaPila,
+                     Empleado, LineaNomina, NominaEmpleado, PlanillaPila,
                      Recaudo, Tercero, Vencimiento)
 
 VIGILADOS = {
@@ -14,6 +14,9 @@ VIGILADOS = {
     Recaudo: ("Recaudo", lambda o: f"{o.fecha} {o.valor}"),
     CruceAnticipo: ("Cruce de anticipo", lambda o: f"{o.fecha} {o.valor}"),
     PlanillaPila: ("Planilla de seguridad social (PILA)", lambda o: f"{o.numero} {o.periodo_salud} {o.total}"),
+    Empleado: ("Empleado", lambda o: f"{o.tercero_id} {o.salario}"),
+    NominaEmpleado: ("Nómina", lambda o: f"{o.periodo} empleado {o.empleado_id} {o.salario}"),
+    LineaNomina: ("Pago adicional de nómina", lambda o: f"{o.concepto} {o.valor}"),
     Gasto: ("Gasto", lambda o: f"{o.numero or o.tipo_soporte} {o.fecha} {o.total}"),
     PagoGasto: ("Pago a proveedor", lambda o: f"{o.fecha} {o.valor}"),
     PagoImpuesto: ("Pago de impuesto", lambda o: f"{o.formulario} {o.anio} {o.fecha}"),
