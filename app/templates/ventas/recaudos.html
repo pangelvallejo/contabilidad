@@ -1,25 +1,31 @@
 {% extends "base.html" %}
+{% from "_iconos.html" import descargar %}
 {% block titulo %}Recaudos{% endblock %}
 {% block contenido %}
 <div class="encabezado">
   <div><h1>Recaudos {{ anio }}</h1><p class="sub">Pagos recibidos de clientes y facturas a las que se aplicaron.</p></div>
   <div class="acciones"><a class="btn primario" href="/recaudos/nuevo">Registrar recaudo</a></div>
 </div>
-<form class="filtros"><div><label>Año</label><input type="number" name="anio" value="{{ anio }}" style="width:90px"></div><button>Ver</button></form>
 <div class="tarjeta tabla-scroll">
+  <form class="filtros">{% include "_anio.html" %}</form>
   {% if recaudos %}
-  <table>
-    <tr><th>Fecha</th><th>Cliente</th><th>Banco</th><th>Referencia</th><th>Aplicado a</th><th class="n">Valor</th><th class="n">Sin aplicar</th><th></th></tr>
+  <table class="recaudos">
+    <thead><tr><th>Fecha</th><th>Cliente</th><th>Banco</th><th>Referencia</th><th>Aplicado a</th><th class="n">Valor</th><th class="n">Sin aplicar</th><th class="acc"></th></tr></thead>
     {% for r in recaudos %}
-    <tr><td>{{ r.fecha|fecha }}</td><td>{{ r.cliente.nombre }}</td><td>{{ r.banco.nombre }}{% if r.medio_electronico %} <span class="etiqueta ok" title="Medio electrónico (art. 912 E.T.)">electrónico</span>{% endif %}</td>
+    <tr><td class="f"><a href="/recaudos/{{ r.id }}" title="Ver o editar el recaudo">{{ r.fecha|fecha }}</a></td>
+      <td class="nombre" title="{{ r.cliente.nombre }}">{{ r.cliente.nombre }}</td>
+      <td class="nowrap">{{ r.banco.nombre }}{% if r.medio_electronico %} <span class="etiqueta ok" title="Medio electrónico (art. 912 E.T.)">electrónico</span>{% endif %}</td>
       <td>{{ r.referencia or '' }}{% if r.soporte_archivo %} <a href="/archivo/{{ r.soporte_archivo }}" target="_blank">soporte</a>{% endif %}</td>
-      <td>{% for a in r.aplicaciones %}<a href="/ventas/{{ a.documento.id }}">{{ a.documento.numero }}</a> ({{ a.valor|pesos }}){{ ', ' if not loop.last }}{% endfor %}</td>
-      <td class="n">{{ r.valor|pesos }}</td><td class="n">{{ r.sin_aplicar|pesos if r.sin_aplicar else '' }}</td>
-      <td><a class="btn peq" href="/recaudos/{{ r.id }}">Editar</a> <a class="btn peq" href="/recaudos/{{ r.id }}/pdf" title="Recibo de caja en PDF">PDF</a> <form method="post" action="/recaudos/{{ r.id }}/eliminar" style="display:inline"><button class="peq peligro" data-confirmar="¿Eliminar este recaudo? Las facturas volverán a quedar pendientes.">Eliminar</button></form></td></tr>
+      <td>{% for a in r.aplicaciones %}<span class="nowrap"><a href="/ventas/{{ a.documento.id }}">{{ a.documento.numero }}</a>{% if a.valor != r.valor %} ({{ a.valor|pesos }}){% endif %}</span>{{ ', ' if not loop.last }}{% endfor %}</td>
+      <td class="n">{{ r.valor|monto }}</td><td class="n">{{ r.sin_aplicar|monto }}</td>
+      <td class="acc"><a class="btn peq" href="/recaudos/{{ r.id }}/pdf" title="Recibo de caja en PDF">{{ descargar() }}PDF</a></td></tr>
     {% endfor %}
     <tr class="total"><td colspan="5">Total</td><td class="n">{{ total|pesos }}</td><td colspan="2"></td></tr>
   </table>
   {% include "_paginacion.html" %}
-  {% else %}<p class="vacio">No hay recaudos registrados.</p>{% endif %}
+  {% else %}
+  <div class="vacio"><b>No hay recaudos registrados en {{ anio }}</b><span>Registre aquí cada pago que reciba de un cliente y aplíquelo a sus facturas.</span>
+    <a class="btn" href="/recaudos/nuevo">Registrar recaudo</a></div>
+  {% endif %}
 </div>
 {% endblock %}
