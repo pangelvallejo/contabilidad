@@ -3,34 +3,55 @@
 {% block contenido %}
 <div class="encabezado">
   <div><h1>Asuntos y casos</h1><p class="sub">Procesos, contratos o proyectos de cada cliente. Asocie facturas y gastos a un asunto para ver su rentabilidad.</p></div>
-  <div class="acciones"><a class="btn" href="/informes/rentabilidad">Ver rentabilidad</a></div>
+  <div class="acciones">
+    <a class="btn primario" href="{{ url_con(nuevo=1, editar=None) }}#form-asunto">Nuevo asunto</a>
+    <a class="btn" href="/informes/rentabilidad">Ver rentabilidad</a>
+  </div>
 </div>
-<div class="rejilla k2">
-  <form method="post" class="tarjeta">
-    <h2>{{ 'Editar asunto' if editar else 'Nuevo asunto' }}</h2>
+<details class="tarjeta form-asunto" id="form-asunto" {{ 'open' if editar or request.args.get('nuevo') }}>
+  <summary><h2>{{ 'Editar asunto: ' ~ editar.nombre if editar else 'Nuevo asunto' }}</h2></summary>
+  <form method="post">
     {% if editar %}<input type="hidden" name="id" value="{{ editar.id }}">{% endif %}
     <div class="campos">
-      <div class="campo ancho"><label>Cliente</label><select name="cliente_id" required><option value="">Seleccione…</option>{% for c in clientes %}<option value="{{ c.id }}" {{ 'selected' if editar and editar.cliente_id == c.id }}>{{ c.nombre }}</option>{% endfor %}</select></div>
-      <div class="campo ancho"><label>Nombre del asunto</label><input name="nombre" required value="{{ editar.nombre if editar else '' }}" placeholder="Proceso laboral vs. XYZ / Consultoría tributaria 2026"></div>
+      <div class="campo doble"><label>Cliente</label><select name="cliente_id" required><option value="">Seleccione…</option>{% for c in clientes %}<option value="{{ c.id }}" {{ 'selected' if editar and editar.cliente_id == c.id }}>{{ c.nombre }}</option>{% endfor %}</select></div>
+      <div class="campo doble"><label>Nombre del asunto</label><input name="nombre" required value="{{ editar.nombre if editar else '' }}" placeholder="Proceso laboral vs. XYZ / Consultoría tributaria 2026"></div>
       <div><label>Referencia (radicado, contrato)</label><input name="referencia" value="{{ editar.referencia or '' if editar else '' }}"></div>
-      <div><label>Honorarios pactados (opcional)</label><input class="n" name="honorarios_pactados" value="{{ editar.honorarios_pactados|entrada if editar and editar.honorarios_pactados else '' }}"></div>
+      <div><label>Honorarios pactados (opcional)</label><div class="pesos"><input class="n" name="honorarios_pactados" inputmode="decimal" placeholder="0" value="{{ editar.honorarios_pactados|entrada if editar and editar.honorarios_pactados else '' }}"></div></div>
       <div><label>Estado</label><select name="estado"><option value="abierto">Abierto</option><option value="cerrado" {{ 'selected' if editar and editar.estado == 'cerrado' }}>Cerrado</option></select></div>
       <div class="campo ancho"><label>Notas</label><textarea name="notas" rows="2">{{ editar.notas or '' if editar else '' }}</textarea></div>
     </div>
-    <button class="primario">Guardar</button>
-    {% if editar %}<a class="btn" href="/informes/asuntos">Cancelar</a> <button class="peligro" name="accion" value="borrar" data-confirmar="¿Eliminar este asunto?">Eliminar</button>{% endif %}
+    <div class="botonera">
+      <button class="primario">Guardar</button>
+      <a class="btn" href="/informes/asuntos?estado={{ estado }}">Cancelar</a>
+      {% if editar %}<button class="peligro" name="accion" value="borrar" data-confirmar="¿Eliminar este asunto?">Eliminar</button>{% endif %}
+    </div>
   </form>
-  <div class="tarjeta tabla-scroll">
-    <form class="filtros"><div><label>Mostrar</label><select name="estado"><option value="abierto" {{ 'selected' if estado == 'abierto' }}>Abiertos</option><option value="cerrado" {{ 'selected' if estado == 'cerrado' }}>Cerrados</option><option value="todos" {{ 'selected' if estado == 'todos' }}>Todos</option></select></div><button>Ver</button></form>
-    <table>
-      <tr><th>Asunto</th><th>Cliente</th><th class="n">Pactado</th><th class="n">Facturado</th><th class="n">Gastos</th><th></th></tr>
-      {% for a in asuntos %}{% set r = resumen.get(a.id) %}
-      <tr><td><a href="?editar={{ a.id }}&estado={{ estado }}">{{ a.nombre }}</a>{% if a.referencia %} <span class="nota">{{ a.referencia }}</span>{% endif %}{% if a.estado == 'cerrado' %} <span class="etiqueta Anulada">cerrado</span>{% endif %}</td>
-        <td>{{ a.cliente.nombre }}</td><td class="n">{{ a.honorarios_pactados|pesos if a.honorarios_pactados else '' }}</td>
-        <td class="n">{{ r.ingresos|pesos if r else '' }}</td><td class="n">{{ r.gastos|pesos if r and r.gastos else '' }}</td>
-        <td><a class="btn peq" href="/ventas?asunto={{ a.id }}">Facturas</a></td></tr>
-      {% else %}<tr><td colspan="6" class="vacio">Sin asuntos.</td></tr>{% endfor %}
-    </table>
-  </div>
+</details>
+<div class="tarjeta tabla-scroll">
+  <form class="filtros"><div><label>Mostrar</label><select name="estado"><option value="abierto" {{ 'selected' if estado == 'abierto' }}>Abiertos</option><option value="cerrado" {{ 'selected' if estado == 'cerrado' }}>Cerrados</option><option value="todos" {{ 'selected' if estado == 'todos' }}>Todos</option></select></div><button class="sutil">Filtrar</button></form>
+  {% if asuntos %}
+  <table class="asuntos">
+    <thead><tr><th>Asunto</th><th>Cliente</th><th class="n">Pactado</th><th class="n">Facturado</th><th class="n">Por facturar</th><th>Avance</th><th class="n">Gastos</th><th class="acc"></th></tr></thead>
+    {% set tot = namespace(pactado=0, facturado=0, por=0, gastos=0) %}
+    {% for a in asuntos %}{% set r = resumen.get(a.id) %}
+    {% set pactado = a.honorarios_pactados or 0 %}{% set facturado = r.ingresos if r else 0 %}{% set gastos = r.gastos if r else 0 %}
+    {% set por = [pactado - facturado, 0]|max if pactado else 0 %}
+    {% set tot.pactado = tot.pactado + pactado %}{% set tot.facturado = tot.facturado + facturado %}{% set tot.por = tot.por + por %}{% set tot.gastos = tot.gastos + gastos %}
+    <tr><td class="nombre asunto" title="{{ a.nombre }}{{ ' · ' ~ a.referencia if a.referencia }}"><a href="{{ url_con(editar=a.id, nuevo=None) }}#form-asunto">{{ a.nombre }}</a>{% if a.referencia %} <span class="nota">{{ a.referencia }}</span>{% endif %}</td>
+      <td class="nombre" title="{{ a.cliente.nombre }}">{{ a.cliente.nombre }}{% if a.estado == 'cerrado' %} <span class="etiqueta Anulada">cerrado</span>{% endif %}</td>
+      <td class="n">{{ pactado|monto if a.honorarios_pactados else '' }}</td>
+      <td class="n">{{ facturado|monto }}</td>
+      <td class="n">{{ por|monto if a.honorarios_pactados else '' }}</td>
+      <td class="avance">{% if pactado %}{% set pct = [facturado / pactado * 100, 100]|min %}<div class="pista" title="Facturado el {{ pct|round|int }} % de lo pactado"><div class="relleno" style="width:{{ pct|round(1) }}%"></div></div>{% endif %}</td>
+      <td class="n">{{ gastos|monto }}</td>
+      <td class="acc"><a class="btn peq" href="/ventas?asunto={{ a.id }}">Facturas</a></td></tr>
+    {% endfor %}
+    <tr class="total"><td colspan="2">Total</td><td class="n">{{ tot.pactado|pesos }}</td><td class="n">{{ tot.facturado|pesos }}</td>
+      <td class="n">{{ tot.por|pesos }}</td><td></td><td class="n">{{ tot.gastos|pesos }}</td><td></td></tr>
+  </table>
+  {% else %}
+  <div class="vacio"><b>No hay asuntos {{ {'abierto': 'abiertos', 'cerrado': 'cerrados'}.get(estado, '') }}</b><span>Cree un asunto por cada proceso, contrato o proyecto para ver lo facturado y lo gastado en él.</span>
+    {% if estado != 'todos' %}<a class="btn sutil" href="?estado=todos">Ver todos</a>{% endif %}</div>
+  {% endif %}
 </div>
 {% endblock %}

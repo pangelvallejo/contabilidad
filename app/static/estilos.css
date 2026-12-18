@@ -526,6 +526,35 @@ details.rete-plegada { margin-bottom: 14px; }
   border-top: 1px solid var(--texto-3); border-bottom: 3px double var(--texto-3); }
 /* Importar XML: opciones avanzadas y explicación plegadas */
 details.avanzadas { margin: 12px 0 0; }
+/* Cotizaciones: título con elipsis más ancho y fecha de vencimiento en rojo si la propuesta venció */
+table.cotizaciones td.nombre { max-width: 11rem; }
+table.cotizaciones td.nombre.titulo { max-width: 10rem; }
+td .vencida { color: var(--crit); font-weight: 600; }
+/* Asuntos: formulario plegable sobre la tabla y barra de avance de lo facturado frente a lo pactado */
+details.form-asunto > summary { cursor: pointer; list-style: none; }
+details.form-asunto > summary::-webkit-details-marker { display: none; }
+details.form-asunto > summary h2 { margin: 0; padding: 0; border: 0; display: flex; align-items: center; gap: 8px; }
+details.form-asunto > summary h2::before { content: "+"; color: var(--acento-2); font-weight: 700; }
+details.form-asunto[open] > summary h2::before { content: "−"; }
+details.form-asunto[open] > summary { margin-bottom: 16px; }
+details.form-asunto .campo.doble { grid-column: span 2; }
+table.asuntos td.nombre.asunto { max-width: 17rem; }
+table.asuntos td.nombre { max-width: 12rem; }
+td.avance { width: 110px; }
+td.avance .pista { height: 8px; background: var(--superficie-2); border: 1px solid var(--renglon); border-radius: 999px; overflow: hidden; }
+td.avance .relleno { height: 100%; background: var(--serie-1); }
+/* Barra de filtros bajo el título de la tarjeta (Cuentas en participación) */
+.tarjeta > h2:first-child + form.filtros { margin: 0 0 14px; }
+table.certificaciones td .nota { white-space: nowrap; }
+.tarjeta > details.como { margin-top: 12px; }
+/* Certificación de cuentas en participación: campos alineados abajo, fórmula viva y pagos como liquidación */
+.form-certificacion .campos { align-items: end; }
+.form-certificacion #formula { min-height: 1.4em; margin: -4px 0 0; font-variant-numeric: tabular-nums; }
+table.pagos-gestor { max-width: 640px; margin-bottom: 16px; }
+table.pagos-gestor td.n { white-space: nowrap; }
+table.pagos-gestor form.borrar-pago { display: inline; margin-left: 6px; }
+table.pagos-gestor .btn-icono { vertical-align: middle; }
+form.registrar-pago { margin-top: 4px; }
 details.rete-plegada > summary { cursor: pointer; color: var(--acento-2); font-size: var(--t-s); margin-bottom: 8px; }
 @media (max-width: 800px) { .rejilla.detalle { grid-template-columns: 1fr; } }
 

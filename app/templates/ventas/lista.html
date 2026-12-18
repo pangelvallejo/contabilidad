@@ -40,8 +40,8 @@
       <td class="n">{{ saldo|monto }}</td>
       <td class="estado nowrap"><span class="etiqueta {{ estado.split()[0] }}">{{ estado }}</span>
         {%- if d.vencimiento and saldo > 0 %}
-          {%- if estado == 'Vencida' %}<div class="nota">hace {{ (hoy - d.vencimiento).days }} d</div>
-          {%- elif estado in ('Pendiente', 'Abonada') %}<div class="nota">vence {{ d.vencimiento|fecha }}</div>{% endif %}
+          {%- if estado == 'Vencida' %}<div class="nota" title="Venció el {{ d.vencimiento|fecha }}">hace {{ (hoy - d.vencimiento).days }} d</div>
+          {%- elif estado in ('Pendiente', 'Abonada') %}<div class="nota" title="Vence el {{ d.vencimiento|fecha }}">{{ 'vence hoy' if d.vencimiento == hoy else 'vence en %d d'|format((d.vencimiento - hoy).days) }}</div>{% endif %}
         {%- endif %}</td>
     </tr>
     {% endfor %}
