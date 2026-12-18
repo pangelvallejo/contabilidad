@@ -1,0 +1,17 @@
+{# Pestañas de los libros y estados financieros. Conservan el periodo de la pantalla actual: desde/hasta, o la fecha
+   de corte del balance (que hace de "hasta"). Se incluye justo después de .encabezado. #}
+{% set _lb_h = hasta if hasta is defined else corte %}
+{% set _lb_d = desde if desde is defined else _lb_h.replace(month=1, day=1) %}
+{% set _lb_p = 'desde=' ~ _lb_d ~ '&hasta=' ~ _lb_h %}
+{% set _lb_cta = ('cuenta=' ~ codigo ~ '&') if codigo is defined and request.path == '/contabilidad/mayor' else '' %}
+<nav class="pestanas libros" aria-label="Libros y estados financieros">
+  {% for url, nombre, q in [
+      ('/contabilidad/resultados', 'Resultados', _lb_p),
+      ('/contabilidad/balance', 'Balance', 'corte=' ~ _lb_h),
+      ('/informes/flujo-efectivo', 'Flujo de efectivo', _lb_p),
+      ('/contabilidad/balance-prueba', 'Balance de prueba', _lb_p),
+      ('/contabilidad/diario', 'Diario', _lb_p),
+      ('/contabilidad/mayor', 'Mayor', _lb_cta ~ _lb_p)] %}
+  <a href="{{ url }}?{{ q }}" {% if request.path == url %}class="activo" aria-current="page"{% endif %}>{{ nombre }}</a>
+  {% endfor %}
+</nav>

@@ -1,31 +1,45 @@
 {% extends "base.html" %}
 {% block titulo %}Cierre del año{% endblock %}
 {% block contenido %}
-<h1>Cierre del ejercicio {{ anio }}</h1>
-<p class="sub">El cierre causa las depreciaciones pendientes y el impuesto SIMPLE del año, traslada ingresos y gastos al resultado del ejercicio (cuentas 370505 utilidades acumuladas / 371005 pérdidas acumuladas) y bloquea la contabilidad hasta el 31 de diciembre. Hágalo cuando tenga todas las facturas y gastos del año registrados.</p>
-<form class="filtros"><div><label>Año</label><input type="number" name="anio" value="{{ anio }}" style="width:90px"></div><button>Ver</button></form>
+<div class="encabezado">
+  <div><h1>Cierre del ejercicio {{ anio }}{% if cerrado %} <span class="etiqueta ok">Cerrado</span>{% endif %}</h1>
+    <p class="sub">Causa lo pendiente del año, traslada el resultado al patrimonio y bloquea la contabilidad hasta el 31 de diciembre.</p></div>
+  <div class="acciones">{% include "_anio.html" %}</div>
+</div>
+{% if not hay_movimientos and not cerrado %}
+<div class="tarjeta"><div class="vacio"><b>{{ anio }} no tiene movimientos: no hay nada que cerrar.</b><span>Elija otro año con las flechas de arriba.</span></div></div>
+{% else %}
 <div class="rejilla k2">
   <div class="tarjeta"><h2>Resumen del año</h2>
     <table class="liquidacion">
       <tr><td>Ingresos operacionales</td><td class="n">{{ er.ingresos_op|pesos }}</td></tr>
-      <tr><td>Gastos</td><td class="n">{{ (er.gastos_admin + er.gastos_ventas + er.gastos_no_op)|pesos }}</td></tr>
-      <tr><td>Impuesto SIMPLE (causado hasta ahora)</td><td class="n">{{ er.impuesto|pesos }}</td></tr>
-      <tr><td>Impuesto SIMPLE según borrador F260</td><td class="n">{{ dec.impuesto_neto|pesos }}</td></tr>
-      <tr class="res"><td>Utilidad neta</td><td class="n">{{ er.utilidad_neta|pesos }}</td></tr>
+      <tr><td>(−) Gastos</td><td class="n">{{ (er.gastos_admin + er.gastos_ventas + er.gastos_no_op)|pesos }}</td></tr>
+      <tr><td>(−) Impuesto SIMPLE causado hasta ahora</td><td class="n">{{ er.impuesto|pesos }}</td></tr>
+      <tr class="final"><td>Utilidad neta</td><td class="n">{{ er.utilidad_neta|pesos }}</td></tr>
+      <tr class="seccion"><td colspan="2">Referencia</td></tr>
+      <tr><td>Impuesto SIMPLE según el borrador del <a href="/impuestos/f260?anio={{ anio }}">F260</a></td><td class="n">{{ dec.impuesto_neto|pesos }}</td></tr>
     </table></div>
   <div class="tarjeta">
     {% if cerrado %}
-      <p class="mensaje ok">El año {{ anio }} está cerrado.</p>
-      <form method="post"><input type="hidden" name="anio" value="{{ anio }}">
+      <h2>Año cerrado</h2>
+      <p class="mensaje ok">El año {{ anio }} está cerrado y su contabilidad bloqueada hasta el 31/12/{{ anio }}.</p>
+      <form method="post" class="botonera"><input type="hidden" name="anio" value="{{ anio }}">
         <button class="peligro" name="accion" value="reabrir" data-confirmar="¿Reabrir el año {{ anio }}? Se eliminará el asiento de cierre.">Reabrir año</button></form>
     {% else %}
-      <p>Antes de cerrar, verifique:</p>
-      <ul><li>Todas las facturas emitidas y los gastos del año están registrados.</li>
+      <h2>Antes de cerrar, verifique</h2>
+      <ul class="lista-cierre"><li>Todas las facturas emitidas y los gastos del año están registrados.</li>
         <li>Los recaudos y pagos están aplicados y la <a href="/cartera">cartera</a> es correcta.</li>
         <li>El <a href="/impuestos/f260?anio={{ anio }}">borrador del F260</a> coincide con lo que va a declarar.</li></ul>
-      <form method="post"><input type="hidden" name="anio" value="{{ anio }}">
-        <button class="primario" name="accion" value="cerrar" data-confirmar="¿Cerrar el año {{ anio }}? La contabilidad quedará bloqueada hasta el 31/12/{{ anio }}.">Cerrar el año {{ anio }}</button></form>
+      <form method="post" class="botonera"><input type="hidden" name="anio" value="{{ anio }}">
+        {% if anio >= hoy.year %}
+        <button class="primario" disabled title="El cierre bloquea la contabilidad hasta el 31 de diciembre">Disponible desde el 1 de enero de {{ anio + 1 }}</button>
+        {% else %}
+        <button class="primario" name="accion" value="cerrar" data-confirmar="¿Cerrar el año {{ anio }}? La contabilidad quedará bloqueada hasta el 31/12/{{ anio }}.">Cerrar el año {{ anio }}</button>
+        {% endif %}</form>
     {% endif %}
+    <details class="nota como"><summary>Qué hace el cierre</summary>
+      <p>Causa las depreciaciones pendientes y el impuesto SIMPLE del año, traslada ingresos y gastos al resultado del ejercicio (cuentas 370505 utilidades acumuladas / 371005 pérdidas acumuladas) y bloquea la contabilidad hasta el 31 de diciembre. Hágalo cuando tenga todas las facturas y gastos del año registrados.</p></details>
   </div>
 </div>
+{% endif %}
 {% endblock %}

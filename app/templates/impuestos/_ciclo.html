@@ -1,0 +1,13 @@
+{# Recorrido del ciclo tributario: pestañas comunes a las pantallas de impuestos. Va después de .encabezado.
+   Todas conservan el año; la activa se marca por la ruta (el detalle del IVA y Adjuntar 2593 marcan a su padre). #}
+{%- set ciclo_q = request.args.get('anio', '')|int(0) -%}
+{%- set ciclo_anio = anio if anio is defined else (ciclo_q if 2000 <= ciclo_q <= 2100 else hoy.year) -%}
+{%- set ciclo_ruta = '/impuestos/simple' if request.path == '/impuestos/recibos'
+      else ('/impuestos/iva' if request.path.startswith('/impuestos/iva') else request.path) -%}
+<nav class="pestanas" aria-label="Ciclo tributario">
+  {%- for destino, texto in [('/impuestos/iva', 'IVA por bimestre'), ('/impuestos/simple', 'Recibos 2593'),
+                              ('/impuestos/f260', 'F260 SIMPLE'), ('/impuestos/f300', 'F300 IVA'),
+                              ('/impuestos/exogena', 'Exógena'), ('/impuestos/calendario', 'Calendario')] %}
+  <a href="{{ destino }}?anio={{ ciclo_anio }}"{% if ciclo_ruta == destino %} class="activo" aria-current="page"{% endif %}>{{ texto }}</a>
+  {%- endfor %}
+</nav>

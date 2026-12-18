@@ -38,7 +38,7 @@
     <a href="/cotizaciones/" class="{{ 'activo' if ruta.startswith('/cotizaciones') }}">Cotizaciones</a>
     <a href="/informes/asuntos" class="{{ 'activo' if ruta.startswith('/informes/asuntos') }}">Asuntos y casos</a>
     </details>
-    <details class="grupo" data-g="gastos" {{ 'open' if nav_g == 'gastos' }}><summary><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4"/><path d="m7 9 5-5 5 5"/><path d="M4 19h16"/></svg>Gastos</summary>
+    <details class="grupo" data-g="gastos" {{ 'open' if nav_g == 'gastos' }}><summary><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4"/><path d="m7 9 5-5 5 5"/><path d="M4 19h16"/></svg>Gastos{% if nav_pend.revisar %}<span class="cuenta" title="Gastos importados por revisar">{{ nav_pend.revisar }}</span>{% endif %}</summary>
     <a href="/gastos" class="{{ 'activo' if ruta == '/gastos' or ruta.startswith('/gastos/') and ruta != '/gastos/revisar' }}">Gastos</a>
     <a href="/nomina/" class="{{ 'activo' if ruta.startswith('/nomina') }}">Nómina</a>
     <a href="/pila/" class="{{ 'activo' if ruta.startswith('/pila') }}">Seguridad social (PILA)</a>
@@ -53,7 +53,7 @@
     <a href="/impuestos/exogena" class="{{ 'activo' if ruta.startswith('/impuestos/exogena') }}">Exógena</a>
     <a href="/impuestos/calendario" class="{{ 'activo' if ruta.startswith('/impuestos/calendario') }}">Calendario tributario</a>
     </details>
-    <details class="grupo" data-g="bancos" {{ 'open' if nav_g == 'bancos' }}><summary><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9 12 4l9 5"/><path d="M5 10v8M9.5 10v8M14.5 10v8M19 10v8"/><path d="M3 20h18"/></svg>Bancos</summary>
+    <details class="grupo" data-g="bancos" {{ 'open' if nav_g == 'bancos' }}><summary><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 9 12 4l9 5"/><path d="M5 10v8M9.5 10v8M14.5 10v8M19 10v8"/><path d="M3 20h18"/></svg>Bancos{% if nav_pend.conciliar %}<span class="cuenta" title="Movimientos del extracto por conciliar">{{ nav_pend.conciliar }}</span>{% endif %}</summary>
     <a href="/bancos/" class="{{ 'activo' if ruta in ('/bancos/', '/bancos/movimientos') or ruta.startswith('/bancos/movimiento/') }}">Bancos y saldos</a>
     <a href="/bancos/ingresos" class="{{ 'activo' if ruta.startswith('/bancos/ingresos') }}">Ingresos sin factura</a>
     <a href="/bancos/conciliacion" class="{{ 'activo' if ruta.startswith(('/bancos/conciliacion', '/informes/conciliacion')) }}">Conciliación bancaria{% if nav_pend.conciliar %}<span class="cuenta" title="Movimientos del extracto por conciliar">{{ nav_pend.conciliar }}</span>{% endif %}</a>
@@ -139,7 +139,16 @@ document.addEventListener('focusout', e => {
 });
 // Filtros (formularios GET): cambiar un selector, una fecha o una casilla aplica el filtro sin pulsar el botón
 document.querySelectorAll('form.filtros').forEach(f => f.method === 'get' && !f.closest('td') && f.addEventListener('change', e => {
-  if (e.target.matches('select, input[type=date], input[type=checkbox]') && !e.target.closest('td')) f.requestSubmit();
+  if (e.target.closest('td')) return;
+  // Una fecha escrita con el teclado dispara «change» en cada segmento (año 0002, 0020, 0202…; día 01 antes de 15):
+  // se envía solo con un año plausible y tras una pausa breve, para no recargar a mitad de la escritura
+  if (e.target.type === 'date') {
+    clearTimeout(f._espera);
+    const y = (e.target.value || '').slice(0, 4);
+    if (y >= '1900' && y <= '2100') f._espera = setTimeout(() => f.requestSubmit(), 700);
+    return;
+  }
+  if (e.target.matches('select, input[type=checkbox]')) f.requestSubmit();
 }));
 // Copiar con un clic: <td data-copiar="4711000"> (valores para trasladar al formulario de la DIAN)
 document.addEventListener('click', e => {

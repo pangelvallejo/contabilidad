@@ -79,7 +79,7 @@ def _pdf(s, titulo, subtitulo, columnas, filas, nombre, orientacion="P", notas=N
 @bp.route("/flujo-efectivo")
 def flujo_efectivo():
     s = Session()
-    desde, hasta = periodo()
+    desde, hasta = periodo(hasta_hoy=True)
     fe = informes.flujo_de_efectivo(s, desde, hasta)
     if request.args.get("pdf"):
         filas = [["Saldo inicial de caja y bancos", fe["saldo_inicial"]]]
@@ -167,6 +167,8 @@ def indicadores():
     s = Session()
     anio = anio_arg()
     corte = fecha_arg("corte", date.today())
+    if corte.year != anio:  # el cálculo usa el 31 de diciembre del año pedido: la pantalla muestra la misma fecha
+        corte = date(anio, 12, 31)
     datos = informes.indicadores(s, anio, corte)
     grupos = []
     for d in datos:

@@ -1,19 +1,22 @@
 {% extends "base.html" %}
+{% from "_iconos.html" import descargar %}
 {% block titulo %}{{ doc.numero }}{% endblock %}
+{% block migas %}<a href="/ventas?anio={{ doc.fecha.year }}">Facturas de venta {{ doc.fecha.year }}</a> › <a href="/cartera/{{ doc.cliente_id }}">{{ doc.cliente.nombre }}</a>{% endblock %}
 {% block contenido %}
 {% set nombres = {'FV': 'Factura de venta', 'NC': 'Nota crédito', 'ND': 'Nota débito'} %}
+{% set ultimo_pago = doc.aplicaciones|sort(attribute='recaudo.fecha')|last if doc.aplicaciones else None %}
 <div class="encabezado">
-  <div><h1>{{ nombres[doc.tipo] }} {{ doc.numero }}</h1>
-    <p class="sub">{{ doc.cliente.nombre }} · NIT {{ doc.cliente.nit_completo }} · <span class="etiqueta {{ estado.split()[0] }}">{{ estado }}</span></p></div>
+  <div><h1>{{ nombres[doc.tipo] }} {{ doc.numero }} <span class="etiqueta {{ estado.split()[0] }}">{{ estado }}</span></h1>
+    <p class="sub">{{ doc.cliente.nombre }} · NIT {{ doc.cliente.nit_completo }}</p></div>
   <div class="acciones">
-    {% if doc.pdf_archivo %}<a class="btn" href="/archivo/{{ doc.pdf_archivo }}" target="_blank">Ver PDF</a>{% endif %}
-    {% if doc.xml_archivo %}<a class="btn" href="/archivo/{{ doc.xml_archivo }}" target="_blank">Ver XML</a>{% endif %}
-    {% if saldo > 0 %}<a class="btn" href="/recaudos/nuevo?cliente_id={{ doc.cliente_id }}">Pago parcial o de varias facturas</a>{% endif %}
+    <a class="btn" href="/cartera/{{ doc.cliente_id }}">Estado de cuenta del cliente</a>
+    {% if doc.pdf_archivo %}<a class="btn" href="/archivo/{{ doc.pdf_archivo }}" target="_blank">{{ descargar() }}PDF</a>{% endif %}
+    {% if doc.xml_archivo %}<a class="btn" href="/archivo/{{ doc.xml_archivo }}" target="_blank">{{ descargar() }}XML</a>{% endif %}
   </div>
 </div>
 {% if saldo > 0 %}
-<form class="tarjeta filtros" method="post" action="/ventas/{{ doc.id }}/pagar" style="align-items:flex-end">
-  <div><b>Pago rápido del saldo ({{ saldo|pesos }})</b></div>
+<form class="tarjeta accion-rapida" method="post" action="/ventas/{{ doc.id }}/pagar">
+  <div class="titulo"><b>Pago rápido del saldo ({{ saldo|pesos }})</b><span class="nota">¿Pago parcial o de varias facturas? <a href="/recaudos/nuevo?cliente_id={{ doc.cliente_id }}">Registrar recaudo</a></span></div>
   <div><label>Fecha</label><input type="date" name="fecha" value="{{ hoy.isoformat() }}"></div>
   <div><label>Entró a</label><select name="banco_id">{% for b in bancos %}<option value="{{ b.id }}">{{ b.nombre }}</option>{% endfor %}</select></div>
   <label class="check"><input type="checkbox" name="medio_electronico"> Con tarjeta / pasarela</label>
@@ -21,16 +24,16 @@
 </form>
 {% endif %}
 {% if anticipos %}
-<form class="tarjeta filtros" method="post" action="/ventas/{{ doc.id }}/anticipo" style="align-items:flex-end">
-  <div><b>Cruzar anticipo del cliente</b><br><span class="nota">Queda con la fecha del cruce; el recaudo original no cambia.</span></div>
+<form class="tarjeta accion-rapida" method="post" action="/ventas/{{ doc.id }}/anticipo">
+  <div class="titulo"><b>Cruzar anticipo del cliente</b><span class="nota">Queda con la fecha del cruce; el recaudo original no cambia.</span></div>
   <div><label>Anticipo</label><select name="recaudo_id">{% for r in anticipos %}<option value="{{ r.id }}">Recibido el {{ r.fecha|fecha }} · disponible {{ r.sin_aplicar|pesos }}</option>{% endfor %}</select></div>
-  <div><label>Valor</label><input class="n" name="valor" value="{{ ([saldo, anticipos[0].sin_aplicar]|min)|entrada }}" inputmode="decimal"></div>
+  <div><label>Valor</label><div class="pesos"><input class="n" name="valor" value="{{ ([saldo, anticipos[0].sin_aplicar]|min)|entrada }}" inputmode="decimal"></div></div>
   <div><label>Fecha del cruce</label><input type="date" name="fecha" value="{{ fecha_cruce.isoformat() }}"></div>
-  <button class="primario">Cruzar anticipo</button>
+  <button>Cruzar anticipo</button>
 </form>
 {% endif %}
 
-<div class="rejilla k2">
+<div class="rejilla detalle">
   <div class="tarjeta">
     <h2>Valores</h2>
     <table class="liquidacion">
@@ -40,13 +43,17 @@
       <tr><td>IVA</td><td class="n">{{ doc.iva|pesos }}</td></tr>
       <tr class="res"><td>Total factura</td><td class="n">{{ doc.total|pesos }}</td></tr>
       {% if doc.tipo != 'NC' %}
-      <tr><td>(−) ReteIVA</td><td class="n">{{ (doc.reteiva_valor if doc.reteiva_aplica else 0)|pesos }}</td></tr>
+      {% if doc.reteiva_aplica %}<tr><td>(−) ReteIVA</td><td class="n">{{ doc.reteiva_valor|pesos }}</td></tr>{% endif %}
       {% for n in notas %}<tr><td>(−) <a href="/ventas/{{ n.id }}">NC {{ n.numero }}</a></td><td class="n">{{ n.total|pesos }}</td></tr>
       {% if n.reteiva_reversada %}<tr><td>(+) ReteIVA reversada por la NC {{ n.numero }}</td><td class="n">{{ n.reteiva_reversada|pesos }}</td></tr>{% endif %}{% endfor %}
-      {% for a in doc.aplicaciones %}<tr><td>(−) Abono {{ a.recaudo.fecha|fecha }} · {{ a.recaudo.banco.nombre }}</td><td class="n">{{ a.valor|pesos }}</td></tr>{% endfor %}
+      {% for a in doc.aplicaciones %}<tr><td>(−) Abono {{ a.recaudo.fecha|fecha }} · {{ a.recaudo.banco.nombre }} <a class="nota" href="/recaudos/{{ a.recaudo.id }}">ver recaudo</a></td><td class="n">{{ a.valor|pesos }}</td></tr>{% endfor %}
       {% for c in doc.cruces %}<tr><td>(−) Anticipo cruzado el {{ c.fecha|fecha }} (recibido el {{ c.recaudo.fecha|fecha }})
         <form method="post" action="/cruces/{{ c.id }}/eliminar" style="display:inline"><button class="enlace" data-confirmar="¿Eliminar este cruce? El valor vuelve a quedar como anticipo del cliente.">quitar</button></form></td><td class="n">{{ c.valor|pesos }}</td></tr>{% endfor %}
+      {% if saldo == 0 and ultimo_pago and not doc.anulada %}
+      <tr class="res pagada"><td colspan="2">Pagada el {{ ultimo_pago.recaudo.fecha|fecha }} · {{ ultimo_pago.recaudo.banco.nombre }}</td></tr>
+      {% else %}
       <tr class="res"><td>Saldo por cobrar</td><td class="n">{{ saldo|pesos }}</td></tr>
+      {% endif %}
       {% elif doc.referencia %}
       <tr><td>Afecta la factura</td><td class="n"><a href="/ventas/{{ doc.referencia.id }}">{{ doc.referencia.numero }}</a></td></tr>
       {% if doc.reteiva_reversada %}<tr><td>ReteIVA de la factura que reversa{% if doc.fecha_reversion != doc.fecha %} (el {{ doc.fecha_reversion|fecha }}, fecha de la retención){% endif %}</td><td class="n">{{ doc.reteiva_reversada|pesos }}</td></tr>{% endif %}
@@ -55,12 +62,14 @@
     {% if doc.cufe %}<p class="nota" style="word-break:break-all">CUFE: {{ doc.cufe }}</p>{% endif %}
   </div>
 
-  <form class="tarjeta" method="post" enctype="multipart/form-data">
+  <form class="tarjeta" id="reteiva" method="post" enctype="multipart/form-data">
     <h2>Retención de IVA y seguimiento</h2>
     {% if doc.tipo != 'NC' %}
+    {% set plegar = estado == 'Pagada' and not doc.reteiva_aplica %}
+    {% if plegar %}<details class="rete-plegada"><summary>El cliente practicó reteIVA en esta factura</summary>{% endif %}
     <label class="check"><input type="checkbox" name="reteiva_aplica" id="aplica" {{ 'checked' if doc.reteiva_aplica }}> El cliente me practicó reteIVA (15% del IVA)</label>
     <div class="campos" id="bloque-rete" style="margin-top:10px">
-      <div><label>Valor retenido</label><input class="n" name="reteiva_valor" id="rete" value="{{ (doc.reteiva_valor if doc.reteiva_aplica else reteiva_sugerida)|entrada }}"></div>
+      <div><label>Valor retenido</label><div class="pesos"><input class="n" name="reteiva_valor" id="rete" value="{{ (doc.reteiva_valor if doc.reteiva_aplica else reteiva_sugerida)|entrada }}" inputmode="decimal"></div></div>
       <div><label>Fecha de la retención</label><input type="date" name="reteiva_fecha" value="{{ (doc.reteiva_fecha or doc.fecha).isoformat() }}"></div>
       <div class="campo ancho"><label class="check"><input type="checkbox" name="cert_recibido" {{ 'checked' if doc.cert_recibido }}> Certificado recibido</label>
         {% if doc.cert_archivo %}<a href="/archivo/{{ doc.cert_archivo }}" target="_blank">Ver certificado</a>{% endif %}</div>
@@ -68,25 +77,28 @@
     </div>
     <label class="check"><input type="checkbox" name="recordar_reteiva"> Recordar para las próximas facturas de este cliente</label>
     <p class="nota">Valor sugerido: {{ reteiva_sugerida|pesos }} (15% de {{ doc.iva|pesos }}). La retención se descuenta del IVA del bimestre en que se practicó.</p>
+    {% if plegar %}</details>{% endif %}
     {% endif %}
     <div class="campos">
       <div><label>Vencimiento</label><input type="date" name="vencimiento" value="{{ doc.vencimiento.isoformat() if doc.vencimiento }}"></div>
       <div><label>Asunto / caso</label><select name="asunto_id"><option value="">— ninguno —</option>{% for a in asuntos %}<option value="{{ a.id }}" {{ 'selected' if doc.asunto_id == a.id }}>{{ a.nombre }}{{ ' (cerrado)' if a.estado == 'cerrado' }}</option>{% endfor %}</select></div>
-      <div><label>Reemplazar PDF</label><input type="file" name="pdf" accept=".pdf"></div>
+      <div class="campo ancho"><label>Reemplazar PDF</label><input type="file" name="pdf" accept=".pdf"></div>
       <div class="campo ancho"><label>Notas</label><textarea name="notas" rows="2">{{ doc.notas or '' }}</textarea></div>
       <div class="campo ancho"><label class="check"><input type="checkbox" name="anulada" {{ 'checked' if doc.anulada }}> Documento anulado (no afecta contabilidad ni impuestos)</label></div>
     </div>
-    <button class="primario" name="accion" value="guardar">Guardar</button>
-    <button class="peligro" name="accion" value="eliminar" data-confirmar="¿Eliminar este documento y su contabilidad?">Eliminar</button>
+    <div class="botonera">
+      <button class="{{ 'primario' if saldo <= 0 }}" name="accion" value="guardar">Guardar</button>
+      <button class="peligro" name="accion" value="eliminar" data-confirmar="¿Eliminar este documento y su contabilidad?">Eliminar</button>
+    </div>
   </form>
 </div>
 
 <div class="tarjeta tabla-scroll">
   <h2>Detalle</h2>
-  <table>
-    <tr><th>Descripción</th><th class="n">Cantidad</th><th class="n">Base</th><th class="n">% IVA</th><th class="n">IVA</th></tr>
-    {% for l in doc.lineas %}<tr><td>{{ l.descripcion }}</td><td class="n">{{ l.cantidad|numero }}</td><td class="n">{{ l.base|pesos }}</td>
-      <td class="n">{{ l.iva_pct|numero }}</td><td class="n">{{ l.iva|pesos }}</td></tr>{% endfor %}
+  <table class="lineas-venta">
+    <thead><tr><th>Descripción</th><th class="n">Cantidad</th><th class="n">Base</th><th class="n">% IVA</th><th class="n">IVA</th></tr></thead>
+    {% for l in doc.lineas %}<tr><td>{{ l.descripcion }}</td><td class="n">{{ l.cantidad|numero }}</td><td class="n">{{ l.base|monto }}</td>
+      <td class="n">{{ l.iva_pct|numero }}</td><td class="n">{{ l.iva|monto }}</td></tr>{% endfor %}
   </table>
   {% if doc.notas %}<p class="nota" style="white-space:pre-line">{{ doc.notas }}</p>{% endif %}
 </div>

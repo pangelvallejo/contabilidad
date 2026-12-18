@@ -104,7 +104,7 @@ def flujo_de_caja(session, meses=6, hoy: date | None = None):
     for g in session.query(Gasto).filter(Gasto.fecha >= desde, Gasto.fecha < primero, Gasto.forma_pago == "contado"):
         if not g.categoria.cuenta.startswith("15"):
             total3 += g.signo * g.total
-    promedio = contab.redondear(total3 / 3)
+    promedio = contab.redondear(total3 / 3, "1")  # a peso entero: la proyección no muestra centavos
     retainers = sum((t.retainer_mensual for t in _clientes_retainer(session)), CERO)
     for i, f in enumerate(filas):
         f.gastos_recurrentes = promedio

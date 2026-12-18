@@ -68,6 +68,8 @@ def cierre():
             flash(f"No se pudo completar: {explicar(e)}", "error")
         return redirect(url_for("planeacion.cierre", anio=anio))
     from .. import reportes
+    from ..models import Asiento
     er = reportes.estado_resultados(s, date(anio, 1, 1), date(anio, 12, 31))
+    hay_movimientos = s.query(Asiento.id).filter(Asiento.fecha.between(date(anio, 1, 1), date(anio, 12, 31))).first()
     return render_template("planeacion/cierre.html", anio=anio, cerrado=planeacion.anio_cerrado(s, anio), er=er,
-                           dec=impuestos.declaracion_simple(s, anio))
+                           dec=impuestos.declaracion_simple(s, anio), hay_movimientos=hay_movimientos is not None)

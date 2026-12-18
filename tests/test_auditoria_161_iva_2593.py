@@ -143,9 +143,9 @@ def test_f300_muestra_base_bruta_junto_al_iva_generado(cliente_web, s):
     assert r.ingresos_gravados == D("6000000")  # neto, como antes
     assert r.ingresos_gravados_brutos == D("10000000") and r.devoluciones_gravadas == D("4000000")
     assert r.iva_generado == D("1900000") and r.iva_devoluciones == D("760000")
-    t = _texto(cliente_web.get("/impuestos/f300?anio=2026"))
-    assert re.search(r"Ingresos por servicios gravados a la tarifa general \$\s?10\.000\.000", t)
-    assert re.search(r"Devoluciones en ventas gravadas[^$]*\$\s?4\.000\.000", t)
+    t = _texto(cliente_web.get("/impuestos/f300?anio=2026"))  # el F300 muestra la cifra a miles, sin '$'
+    assert re.search(r"Ingresos por servicios gravados a la tarifa general 10\.000\.000", t)
+    assert re.search(r"Devoluciones en ventas gravadas[^$0-9]*4\.000\.000", t)
     t = _texto(cliente_web.get("/impuestos/iva/2026/1"))
     assert re.search(r"Ingresos gravados \(base\) \$\s?10\.000\.000", t)
     assert re.search(r"Devoluciones en ventas gravadas[^$]*\$\s?4\.000\.000", t)
@@ -168,9 +168,9 @@ def test_f300_muestra_no_gravados_en_bruto_y_sus_devoluciones(cliente_web, s):
     for url, etiqueta in (("/impuestos/f300?anio=2026", r"Ingresos exentos, excluidos o no gravados \(sin IVA\)"),
                           ("/impuestos/iva/2026/1", r"Ingresos sin IVA \(exentos, excluidos o no gravados\)")):
         t = _texto(cliente_web.get(url))
-        assert re.search(etiqueta + r" \$\s?5\.000\.000", t)
-        assert re.search(r"Devoluciones en ventas gravadas[^$]*\$\s?4\.000\.000", t)
-        assert re.search(r"Devoluciones en ventas no gravadas[^$]*\$\s?1\.000\.000", t)
+        assert re.search(etiqueta + r" (\$\s?)?5\.000\.000", t)  # el F300 va a miles, sin '$'
+        assert re.search(r"Devoluciones en ventas gravadas[^$0-9]*(\$\s?)?4\.000\.000", t)
+        assert re.search(r"Devoluciones en ventas no gravadas[^$0-9]*(\$\s?)?1\.000\.000", t)
 
 
 # ------------------------------------------------------------------ revisión: filas del periodo anterior en su sección

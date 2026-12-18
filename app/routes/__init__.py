@@ -18,11 +18,13 @@ def fecha_arg(nombre, defecto=None):
     return f if 2000 <= f.year <= 2100 else defecto
 
 
-def periodo():
-    """Rango desde/hasta de la consulta; por defecto el año en curso completo."""
+def periodo(hasta_hoy=False):
+    """Rango desde/hasta de la consulta; por defecto el año en curso completo.
+    hasta_hoy=True (estados financieros): por defecto corta hoy, igual que el balance, para que la utilidad del
+    estado de resultados coincida con el resultado del ejercicio del balance de la pestaña vecina."""
     hoy = date.today()
     desde = fecha_arg("desde", date(hoy.year, 1, 1))
-    hasta = fecha_arg("hasta", date(hoy.year, 12, 31))
+    hasta = fecha_arg("hasta", min(hoy, date(hoy.year, 12, 31)) if hasta_hoy else date(hoy.year, 12, 31))
     return desde, hasta
 
 

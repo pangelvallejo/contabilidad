@@ -1,42 +1,77 @@
 {% extends "base.html" %}
+{% from "_iconos.html" import descargar, subir, clip %}
 {% block titulo %}Gastos{% endblock %}
 {% block contenido %}
+{% set filtrado = categoria_id or request.args.get('revisar') or request.args.get('sin_soporte') or request.args.get('por_pagar') %}
+{% set periodo = 'de todos los años' if todos else anio %}
 <div class="encabezado">
-  <div><h1>{{ 'Cuentas por pagar' if request.args.get('por_pagar') else 'Gastos' }} {{ 'de todos los años' if todos else anio }}</h1>
+  <div><h1>{{ 'Cuentas por pagar' if request.args.get('por_pagar') else 'Gastos' }} {{ periodo }}</h1>
     <p class="sub">Compras y gastos con su IVA descontable.</p></div>
   <div class="acciones">
-    <a class="btn primario" href="/gastos/importar">Importar XML</a>
+    <a class="btn primario" href="/gastos/importar">{{ subir() }}Importar XML</a>
     <a class="btn" href="/gastos/nuevo">Registrar gasto</a>
-    <a class="btn" href="?{{ request.query_string.decode() }}&xlsx=1">Exportar a Excel</a>
+    <a class="btn" href="{{ url_con(xlsx=1, pagina=None) }}">{{ descargar() }}Excel</a>
   </div>
 </div>
-<form class="filtros">
-  <div><label>Año</label><input type="{{ 'text' if todos else 'number' }}" name="anio" value="{{ 'todos' if todos else anio }}" style="width:90px"></div>
-  <div><label>Categoría</label><select name="categoria"><option value="">Todas</option>
-    {% for c in categorias %}<option value="{{ c.id }}" {{ 'selected' if c.id == categoria_id }}>{{ c.nombre }}</option>{% endfor %}</select></div>
-  <label class="check"><input type="checkbox" name="revisar" value="1" {{ 'checked' if request.args.get('revisar') }}> Por revisar</label>
-  <label class="check"><input type="checkbox" name="sin_soporte" value="1" {{ 'checked' if request.args.get('sin_soporte') }}> Sin soporte</label>
-  <label class="check"><input type="checkbox" name="por_pagar" value="1" {{ 'checked' if request.args.get('por_pagar') }}> Por pagar</label>
-  <button>Filtrar</button>
-</form>
+
+{% if resumen.n %}
+<div class="franja franja-gastos" style="--cols:4">
+  <div class="kpi"><div class="etq">Base {{ 'todos los años' if todos else anio }}</div><div class="val {{ 'cero' if not resumen.subtotal }}">{{ resumen.subtotal|pesos }}</div>
+    <div class="det">{{ resumen.n|plural('gasto') }} · IVA {{ resumen.iva|pesos }}</div></div>
+  <div class="kpi" style="--tono:var(--ok)"><div class="etq">IVA descontable</div><div class="val {{ 'cero' if not resumen.iva_desc }}">{{ resumen.iva_desc|pesos }}</div>
+    <div class="det">{% if not resumen.iva %}sin IVA en las compras{% elif resumen.iva - resumen.iva_desc %}{{ (resumen.iva - resumen.iva_desc)|pesos }} no descontable{% else %}todo el IVA pagado es descontable{% endif %}</div></div>
+  <a class="kpi {{ 'activo' if request.args.get('por_pagar') }}" style="--tono:var(--adv)" href="{{ url_con(por_pagar=1, revisar=None, sin_soporte=None, categoria=None, pagina=None) }}">
+    <div class="etq">Por pagar</div><div class="val {{ 'cero' if not resumen.por_pagar }}">{{ resumen.por_pagar|pesos }}</div>
+    <div class="det">{{ resumen.n_por_pagar|plural('factura') }} a crédito con saldo</div></a>
+  <div class="kpi" style="--tono:var(--texto-3)"><div class="etq">Sin soporte</div>
+    <div class="val conteos"><a href="{{ url_con(sin_soporte=1, revisar=None, por_pagar=None, categoria=None, pagina=None) }}" title="Ver los gastos sin soporte adjunto" class="{{ 'cero' if not resumen.sin_soporte }}">{{ resumen.sin_soporte|numero }}</a></div>
+    <div class="det">sin PDF ni XML adjunto · <a href="{{ url_con(revisar=1, sin_soporte=None, por_pagar=None, categoria=None, pagina=None) }}" title="Ver los gastos por revisar">{{ resumen.por_revisar|plural('importado', 'importados') }} por revisar</a></div></div>
+</div>
+{% endif %}
+
 <div class="tarjeta tabla-scroll">
+  <form class="filtros">
+    {% if todos %}<div class="anios"><input type="hidden" name="anio" value="todos"><b>Todos los años</b><a class="btn peq sutil" href="{{ url_con(anio=hoy.year, pagina=None) }}">Ver {{ hoy.year }} ›</a></div>
+    {% else %}{% include "_anio.html" %}{% endif %}
+    <div><label>Categoría</label><select name="categoria"><option value="">Todas</option>
+      {% for c in categorias %}<option value="{{ c.id }}" {{ 'selected' if c.id == categoria_id }}>{{ c.nombre }}</option>{% endfor %}</select></div>
+    <label class="check"><input type="checkbox" name="revisar" value="1" {{ 'checked' if request.args.get('revisar') }}> Por revisar</label>
+    <label class="check"><input type="checkbox" name="sin_soporte" value="1" {{ 'checked' if request.args.get('sin_soporte') }}> Sin soporte</label>
+    <label class="check"><input type="checkbox" name="por_pagar" value="1" {{ 'checked' if request.args.get('por_pagar') }}> Por pagar</label>
+    <button class="sutil">Filtrar</button>
+  </form>
   {% if gastos %}
-  <table>
-    <tr><th>Fecha</th><th>Proveedor</th><th>Número</th><th>Categoría</th><th class="n">Base</th><th class="n">IVA</th>
-      <th class="n">IVA descontable</th><th class="n">Total</th><th class="n">Por pagar</th><th></th></tr>
-    {% for g in gastos %}
-    <tr><td>{{ g.fecha|fecha }}</td><td>{{ g.proveedor.nombre if g.proveedor else '—' }}{% if g.descripcion %}<div class="nota">{{ g.descripcion[:70] }}</div>{% endif %}</td>
-      <td><a href="/gastos/{{ g.id }}">{{ g.numero or tipos[g.tipo_soporte] }}</a>{% if g.tipo_soporte == 'NC' %} <span class="etiqueta Nota">NC</span>{% endif %}</td>
-      <td>{{ g.categoria.nombre }}{% if not g.revisado %} <span class="etiqueta adv">revisar</span>{% endif %}</td>
-      <td class="n">{{ (g.signo * g.subtotal)|pesos }}</td><td class="n">{{ (g.signo * g.iva)|pesos }}</td>
-      <td class="n">{{ (g.signo * g.iva_desc_valor)|pesos }}</td><td class="n">{{ (g.signo * g.total)|pesos }}</td>
-      <td class="n">{{ g.saldo|pesos if g.forma_pago == 'credito' and g.tipo_soporte != 'NC' and g.saldo > 0 else '' }}</td>
-      <td>{% if g.xml_archivo or g.soporte_archivo %}<a href="/archivo/{{ g.soporte_archivo or g.xml_archivo }}" target="_blank" title="Ver soporte">📎</a>{% else %}<span class="nota" title="Sin soporte">—</span>{% endif %}</td></tr>
+  <table class="gastos">
+    <thead><tr><th>Fecha</th><th>Proveedor</th><th>Número</th><th>Categoría</th><th class="n">Base</th><th class="n">IVA</th>
+      <th class="n">Total</th><th>Estado</th><th class="acc" title="Soporte adjunto">Soporte</th></tr></thead>
+    <tbody>
+    {% for mes, filas, sumas in meses %}
+    <tr class="grupo"><td colspan="4">{{ mes }} · {{ sumas.n|plural('gasto') }}</td>
+      <td class="n">{{ sumas.subtotal|pesos }}</td><td class="n">{{ sumas.iva|pesos }}</td><td class="n">{{ sumas.total|pesos }}</td><td colspan="2"></td></tr>
+    {% for g in filas %}
+    {% set prov = g.proveedor.nombre if g.proveedor else '—' %}
+    <tr><td class="f">{{ g.fecha|fecha }}</td>
+      <td class="nombre" title="{{ prov }}{{ ' · ' ~ g.descripcion if g.descripcion and g.descripcion != g.categoria.nombre }}">{{ prov }}{% if g.descripcion and g.descripcion != g.categoria.nombre %}<div class="nota">{{ g.descripcion }}</div>{% endif %}</td>
+      <td><a href="/gastos/{{ g.id }}">{{ g.numero or tipos[g.tipo_soporte] }}</a></td>
+      <td class="f">{{ g.categoria.nombre }}</td>
+      <td class="n">{{ (g.signo * g.subtotal)|monto }}</td>
+      <td class="n">{% if g.iva and g.iva_desc_valor < g.iva %}<span class="nota" title="IVA no descontable">{{ (g.signo * g.iva)|monto }}</span>{% else %}{{ (g.signo * g.iva)|monto }}{% endif %}</td>
+      <td class="n">{{ (g.signo * g.total)|monto }}</td>
+      <td class="f">{% if g.iva and g.iva_desc_valor < g.iva %}<span class="etiqueta Nota" title="IVA no descontable: no se cruza contra el IVA generado">No desc.</span> {% endif %}{% if g.tipo_soporte == 'NC' %}<span class="etiqueta Nota">NC</span> {% endif %}{% if g.forma_pago == 'credito' and g.tipo_soporte != 'NC' and g.saldo > 0 %}<span class="etiqueta adv" title="Saldo por pagar {{ g.saldo|pesos }}">{{ 'Por pagar' if g.saldo == g.total else 'Debe ' ~ g.saldo|pesos }}</span> {% endif %}{% if not g.revisado %}<a class="etiqueta revisar" href="/gastos/revisar">Revisar</a>{% endif %}</td>
+      <td class="acc">{% if g.xml_archivo or g.soporte_archivo %}<a href="/archivo/{{ g.soporte_archivo or g.xml_archivo }}" target="_blank" title="Ver soporte">{{ clip('Ver soporte') }}</a>{% else %}<a class="etiqueta Nota sin-soporte" href="/gastos/{{ g.id }}" title="Adjunte el PDF o el XML en el detalle del gasto">Sin soporte</a>{% endif %}</td></tr>
     {% endfor %}
-    <tr class="total"><td colspan="4">Total</td><td class="n">{{ totales.subtotal|pesos }}</td><td class="n">{{ totales.iva|pesos }}</td>
-      <td class="n">{{ totales.iva_desc_valor|pesos }}</td><td class="n">{{ totales.total|pesos }}</td><td colspan="2"></td></tr>
+    {% endfor %}
+    <tr class="total"><td colspan="4">Total{% if paginas > 1 %} de todas las páginas{% endif %}</td><td class="n">{{ totales.subtotal|pesos }}</td>
+      <td class="n">{{ totales.iva|pesos }}{% if totales.iva_desc_valor != totales.iva %}<div class="nota" title="IVA descontable">desc. {{ totales.iva_desc_valor|pesos }}</div>{% endif %}</td>
+      <td class="n">{{ totales.total|pesos }}</td><td colspan="2"></td></tr>
+    </tbody>
   </table>
   {% include "_paginacion.html" %}
-  {% else %}<p class="vacio">No hay gastos con estos filtros.</p>{% endif %}
+  {% elif filtrado %}
+  <div class="vacio"><b>No hay gastos con estos filtros</b><span>Pruebe con otro año o categoría.</span><a class="btn sutil" href="/gastos?anio={{ 'todos' if todos else anio }}">Quitar filtros</a></div>
+  {% else %}
+  <div class="vacio"><b>No hay gastos registrados {{ 'en ' ~ anio if not todos }}</b><span>Importe los XML de sus proveedores o registre un gasto sin factura electrónica.</span>
+    {% if not todos and anio != hoy.year %}<a class="btn sutil" href="{{ url_con(anio=hoy.year, pagina=None) }}">Ver {{ hoy.year }}</a>{% else %}<a class="btn sutil" href="/gastos/nuevo">Registrar gasto</a>{% endif %}</div>
+  {% endif %}
 </div>
 {% endblock %}

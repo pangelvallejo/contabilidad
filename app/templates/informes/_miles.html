@@ -1,0 +1,7 @@
+{# Cifra en miles de pesos para las matrices de doce meses (el valor exacto queda en el title). Uso:
+   {% from "informes/_miles.html" import miles %} <td class="n">{{ miles(v) }}</td> #}
+{% macro miles(v) -%}
+{%- if v -%}{%- set k = (v / 1000)|round|int -%}
+<span title="{{ v|pesos }}"{% if k < 0 %} class="neg"{% endif %}>{% if k < 0 %}({{ (-k)|numero }}){% else %}{{ k|numero }}{% endif %}</span>
+{%- else -%}<span class="cero">—</span>{%- endif -%}
+{%- endmacro %}

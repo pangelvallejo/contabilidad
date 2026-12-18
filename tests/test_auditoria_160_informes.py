@@ -219,7 +219,7 @@ def test_alertas_enlazan_a_listas_sin_limite_de_anio(cliente_web, s):
     contab.contabilizar_gasto(s, g)
     s.commit()
     enlaces = {texto.split(" gasto")[0] + texto.split(")")[-1]: enlace for _, texto, _, enlace in alertas(s, date(2026, 1, 5))
-               if "gasto(s)" in texto}
+               if "gasto(s) importado(s)" in texto or "sin soporte adjunto" in texto}
     assert len(enlaces) == 2
     for enlace in enlaces.values():
         html = cliente_web.get(enlace).get_data(as_text=True)

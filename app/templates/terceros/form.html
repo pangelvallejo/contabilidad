@@ -1,36 +1,77 @@
 {% extends "base.html" %}
 {% block titulo %}{{ t.nombre or 'Nuevo tercero' }}{% endblock %}
+{% block migas %}<a href="/terceros">Clientes y proveedores</a>{% endblock %}
 {% block contenido %}
-<h1>{{ t.nombre or 'Nuevo tercero' }}</h1>
-<p class="sub">Los datos de dirección, municipio y nombres se usan en la información exógena.</p>
-<form class="tarjeta" method="post">
-  <div class="campos">
-    <div><label>Tipo de documento</label><select name="tipo_doc">
+<div class="encabezado">
+  <div><h1>{{ t.nombre or 'Nuevo tercero' }}</h1>
+    <p class="sub">{% if t.id %}{{ t.nit_completo }} · {{ 'Cliente' if t.es_cliente }}{{ ' y ' if t.es_cliente and t.es_proveedor }}{{ ('proveedor' if t.es_cliente else 'Proveedor') if t.es_proveedor }}{% else %}Los datos de dirección, municipio y nombres se usan en la información exógena.{% endif %}</p></div>
+  {% if t.id %}<div class="acciones">
+    {% if t.es_cliente %}<a class="btn" href="/cartera/{{ t.id }}">Estado de cuenta</a>{% endif %}
+    <a class="btn" href="/contabilidad/mayor?cuenta=1&tercero={{ t.id }}">Movimientos</a>
+  </div>{% endif %}
+</div>
+{% if resumen %}
+<div class="franja de-ingresos" style="--cols:4">
+  <div class="kpi" style="--tono: var(--serie-1)"><div class="etq">Facturado {{ resumen.anio }}</div>
+    <div class="val{{ ' cero' if not resumen.facturado }}">{{ resumen.facturado|pesos }}</div>
+    <div class="det">{{ resumen.n_facturas|plural('factura') }} · base sin IVA</div></div>
+  <a class="kpi" style="--tono: var(--adv)" href="/cartera/{{ t.id }}" title="Ver el estado de cuenta"><div class="etq">Saldo por cobrar</div>
+    <div class="val{{ ' cero' if not resumen.saldo }}">{{ resumen.saldo|pesos }}</div>
+    <div class="det">{{ resumen.n_abiertas|plural('factura abierta', 'facturas abiertas') if resumen.n_abiertas else 'Al día' }}</div></a>
+  <div class="kpi" style="--tono: var(--ok)"><div class="etq">Último pago</div>
+    {% if resumen.ultimo_pago %}<div class="val">{{ resumen.ultimo_pago.valor|pesos }}</div>
+    <div class="det">{{ resumen.ultimo_pago.fecha|fecha }} · {{ resumen.ultimo_pago.banco.nombre }}</div>
+    {% else %}<div class="val cero">—</div><div class="det">Sin pagos registrados</div>{% endif %}</div>
+  <a class="kpi" style="--tono: var(--acento-2)" href="/informes/asuntos"><div class="etq">Asuntos abiertos</div>
+    <div class="val{{ ' cero' if not resumen.asuntos }}">{{ resumen.asuntos }}</div>
+    <div class="det">Procesos, contratos o proyectos</div></a>
+</div>
+{% endif %}
+<form class="tarjeta form-tercero" method="post">
+  <fieldset class="seccion">
+    <legend>Identificación</legend>
+    <div><label>Tipo de documento</label><select name="tipo_doc" id="tipo_doc">
       {% for k, n in [('31','NIT'),('13','Cédula de ciudadanía'),('22','Cédula de extranjería'),('42','Documento extranjero')] %}
       <option value="{{ k }}" {{ 'selected' if t.tipo_doc == k }}>{{ n }}</option>{% endfor %}</select></div>
     <div><label>Número (sin DV)</label><input name="nit" value="{{ t.nit or '' }}" required></div>
-    <div><label>DV</label><input name="dv" value="{{ t.dv or '' }}" maxlength="1" style="width:60px"></div>
+    <div><label>DV</label><input name="dv" value="{{ t.dv or '' }}" maxlength="1" class="dv"></div>
     <div class="campo ancho"><label>Nombre o razón social</label><input name="nombre" value="{{ t.nombre or '' }}" required></div>
-    <div><label>Primer apellido</label><input name="primer_apellido" value="{{ t.primer_apellido or '' }}"></div>
-    <div><label>Segundo apellido</label><input name="segundo_apellido" value="{{ t.segundo_apellido or '' }}"></div>
-    <div><label>Primer nombre</label><input name="primer_nombre" value="{{ t.primer_nombre or '' }}"></div>
-    <div><label>Otros nombres</label><input name="otros_nombres" value="{{ t.otros_nombres or '' }}"></div>
-    <div><label>Email</label><input name="email" value="{{ t.email or '' }}"></div>
+    <div class="personal"><label>Primer apellido</label><input name="primer_apellido" value="{{ t.primer_apellido or '' }}"></div>
+    <div class="personal"><label>Segundo apellido</label><input name="segundo_apellido" value="{{ t.segundo_apellido or '' }}"></div>
+    <div class="personal"><label>Primer nombre</label><input name="primer_nombre" value="{{ t.primer_nombre or '' }}"></div>
+    <div class="personal"><label>Otros nombres</label><input name="otros_nombres" value="{{ t.otros_nombres or '' }}"></div>
+  </fieldset>
+  <fieldset class="seccion">
+    <legend>Contacto y ubicación (exógena)</legend>
+    <div class="campo medio"><label>Email</label><input name="email" value="{{ t.email or '' }}"></div>
     <div><label>Teléfono</label><input name="telefono" value="{{ t.telefono or '' }}"></div>
-    <div class="campo ancho"><label>Dirección</label><input name="direccion" value="{{ t.direccion or '' }}"></div>
     <div><label>Ciudad</label><input name="ciudad" value="{{ t.ciudad or '' }}"></div>
+    <div class="campo medio"><label>Dirección</label><input name="direccion" value="{{ t.direccion or '' }}"></div>
     <div><label>Código municipio DANE (5 dígitos)</label><input name="cod_municipio" value="{{ t.cod_municipio or '' }}" placeholder="11001 = Bogotá"></div>
     <div><label>País (código DIAN)</label><input name="pais" value="{{ t.pais or '169' }}"></div>
-    <div><label>Honorarios mensuales fijos (retainer)</label><input class="n" name="retainer_mensual" value="{{ t.retainer_mensual|entrada if t.retainer_mensual else '' }}" placeholder="Vacío si no aplica"></div>
+  </fieldset>
+  <fieldset class="seccion">
+    <legend>Condiciones</legend>
+    <div><label>Honorarios mensuales fijos (retainer)</label><div class="pesos"><input class="n" name="retainer_mensual" inputmode="decimal" value="{{ t.retainer_mensual|entrada if t.retainer_mensual else '' }}" placeholder="Vacío si no aplica"></div></div>
     <div><label>Plazo de pago (días)</label><input type="number" name="plazo_dias" value="{{ t.plazo_dias if t.plazo_dias is not none else 30 }}"></div>
-    <div class="campo ancho">
+    <div class="campo medio casillas">
       <label class="check"><input type="checkbox" name="es_cliente" {{ 'checked' if t.es_cliente }}> Cliente</label>
       <label class="check"><input type="checkbox" name="es_proveedor" {{ 'checked' if t.es_proveedor }}> Proveedor</label>
       <label class="check"><input type="checkbox" name="aplica_reteiva" {{ 'checked' if t.aplica_reteiva }}> Este cliente me practica reteIVA (se marcará por defecto en sus facturas)</label>
     </div>
     <div class="campo ancho"><label>Notas</label><textarea name="notas" rows="2">{{ t.notas or '' }}</textarea></div>
+  </fieldset>
+  <div class="botonera">
+    <button class="primario">Guardar</button>
+    <a class="btn" href="{{ request.args.get('volver') if request.args.get('volver', '').startswith('/') and not request.args.get('volver', '').startswith('//') else '/terceros' }}">Cancelar</a>
   </div>
-  <button class="primario">Guardar</button>
-  {% if t.id %}<a class="btn" href="/cartera/{{ t.id }}">Estado de cuenta</a> <a class="btn" href="/contabilidad/mayor?cuenta=1&tercero={{ t.id }}">Movimientos</a>{% endif %}
 </form>
+{% endblock %}
+{% block scripts %}
+<script>
+// Los nombres de persona natural solo aplican a cédulas y documentos de persona; con NIT se ocultan
+const tipoDoc = document.getElementById('tipo_doc');
+const personal = () => document.querySelectorAll('.form-tercero .personal').forEach(c => { c.hidden = tipoDoc.value === '31'; });
+tipoDoc.addEventListener('change', personal); personal();
+</script>
 {% endblock %}

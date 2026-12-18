@@ -12,6 +12,7 @@ from sqlalchemy.orm import joinedload, selectinload
 from . import cartera, contab
 from .models import (CERO, Asiento, CertificacionParticipacion, ContratoParticipacion, DocumentoVenta, Gasto, Movimiento,
                      OtroIngreso, Tercero)
+from .formato import plural
 from .reportes import saldo_cuenta
 
 COL_TERCERO = ["Tipo de documento", "Número identificación", "DV", "Primer apellido", "Segundo apellido",
@@ -188,12 +189,12 @@ def generar(session, anio):
     if sin_proveedor:
         from .formato import pesos
         total = sum((g.total for g in sin_proveedor), CERO)
-        incompletos.append(_aviso(f"{len(sin_proveedor)} gasto(s) por {pesos(total)} sin proveedor "
+        incompletos.append(_aviso(f"{plural(len(sin_proveedor), 'gasto')} por {pesos(total)} sin proveedor "
                                   "(indíquelo en cada gasto para incluirlos en el 1001)", f"/gastos?anio={anio}"))
     if nc_sueltas:
         from .formato import pesos
         total = sum((nc.total for nc in nc_sueltas), CERO)
-        incompletos.append(_aviso(f"{len(nc_sueltas)} nota(s) crédito de proveedor por {pesos(total)} sin factura "
+        incompletos.append(_aviso(f"{plural(len(nc_sueltas), 'nota crédito', 'notas crédito')} de proveedor por {pesos(total)} sin factura "
                                   "asociada (indíquela en cada nota para que el 1009 quede exacto)", f"/gastos?anio={anio}"))
     if saldo_socio > 0 and socio is None:
         from .formato import pesos
@@ -207,12 +208,12 @@ def generar(session, anio):
     if sin_tercero:
         from .formato import pesos
         total = sum((oi.valor for oi in sin_tercero), CERO)
-        incompletos.append(_aviso(f"{len(sin_tercero)} ingreso(s) sin factura por {pesos(total)} sin tercero "
+        incompletos.append(_aviso(f"{plural(len(sin_tercero), 'ingreso')} sin factura por {pesos(total)} sin tercero "
                                   "(indíquelo en Bancos → Ingresos sin factura)", f"/bancos/ingresos?anio={anio}"))
     if nc_otro_anio:
         from .formato import pesos
         total = sum((nc.total for nc in nc_otro_anio), CERO)
-        incompletos.append(_aviso(f"{len(nc_otro_anio)} nota(s) crédito de proveedor por {pesos(total)} sobre facturas "
+        incompletos.append(_aviso(f"{plural(len(nc_otro_anio), 'nota crédito', 'notas crédito')} de proveedor por {pesos(total)} sobre facturas "
                                   "de años anteriores: no se restan del 1001 de este año (revise con el contador si "
                                   "corresponde corregir el 1001 del año de la factura)", f"/gastos?anio={anio}", falta=()))
     for t in negativos_1001:

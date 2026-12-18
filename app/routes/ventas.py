@@ -389,7 +389,22 @@ def nuevo_recaudo(id=None):
     abiertos = (_abiertos_para(s, cliente_id, rec, hasta=fecha_arg("fecha") or (rec.fecha if rec else None))
                 if cliente_id else [])
     return render_template("ventas/recaudo_nuevo.html", clientes=_clientes(s), cliente_id=cliente_id, rec=rec,
-                           abiertos=abiertos, bancos=s.query(Banco).filter_by(activo=True).all(), form=form)
+                           abiertos=abiertos, bancos=s.query(Banco).filter_by(activo=True).all(), form=form,
+                           con_saldo=[] if cliente_id else _clientes_con_saldo(s))
+
+
+def _clientes_con_saldo(s):
+    """Clientes con facturas abiertas (para elegir a quién registrarle el pago): facturas, saldo y vencido."""
+    hoy = date.today()
+    por_cliente = {}
+    for doc, saldo in cartera.documentos_abiertos(s):
+        f = por_cliente.setdefault(doc.cliente_id, {"cliente": doc.cliente, "facturas": 0, "saldo": CERO,
+                                                    "vencido": CERO})
+        f["facturas"] += 1
+        f["saldo"] += saldo
+        if doc.vencimiento and doc.vencimiento < hoy:
+            f["vencido"] += saldo
+    return sorted(por_cliente.values(), key=lambda f: (-f["vencido"], -f["saldo"]))
 
 
 @bp.route("/recaudos/<int:id>/pdf")
@@ -462,6 +477,8 @@ def cartera_edades():
     s = Session()
     corte = fecha_arg("corte", date.today())
     filas, totales = cartera.cartera_por_edades(s, corte)
+    # Primero lo más viejo: saldo a +90 días, luego 61-90, y por último el total, de mayor a menor
+    filas.sort(key=lambda f: (-f["+90"], -f["61-90"], -f["total"]))
     if request.args.get("xlsx"):
         enc = ["Cliente", "NIT"] + [e[0] for e in cartera.EDADES] + ["Total"]
         datos = [[f["cliente"].nombre, f["cliente"].nit] + [f[e[0]] for e in cartera.EDADES] + [f["total"]]
@@ -592,6 +609,10 @@ def certificados():
     netas = {d.id: d.reteiva_valor - reversada.get(d.id, CERO) for d in docs}
     docs = [d for d in docs if netas[d.id] > 0]
     pendientes = [d for d in docs if not d.cert_recibido]
-    return render_template("ventas/certificados.html", docs=docs, netas=netas,
+    from ..impuestos import nombre_bimestre
+    bimestres = {d.id: f"{nombre_bimestre(((d.reteiva_fecha or d.fecha).month + 1) // 2)} "
+                       f"{(d.reteiva_fecha or d.fecha).year}" for d in docs}
+    return render_template("ventas/certificados.html", docs=docs, netas=netas, bimestres=bimestres,
+                           total=sum((netas[d.id] for d in docs), CERO),
                            total_pendiente=sum((netas[d.id] for d in pendientes), CERO),
                            n_pendientes=len(pendientes))

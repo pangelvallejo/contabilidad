@@ -7,13 +7,27 @@ from .. import contab, exportar, reportes
 from ..db import Session
 from ..formato import pesos
 from ..models import CERO, Asiento, Cuenta, Tercero
-from . import XLSX, descargar, explicar, fecha_arg, paginar, periodo
+from . import POR_PAGINA, XLSX, descargar, explicar, fecha_arg, paginar, periodo
 
 bp = Blueprint("contabilidad", __name__, url_prefix="/contabilidad")
 
 
 def _cuentas_movimiento(s):
     return s.query(Cuenta).filter_by(movimiento=True, activa=True).order_by(Cuenta.codigo).all()
+
+
+def _cuenta_escrita(s, texto):
+    """Cuenta de una línea del asiento manual: el campo con lista admite «11200501», «11200501 Bancolombia» o el
+    nombre de la cuenta. Un nombre se acepta solo si corresponde a una única cuenta de movimiento."""
+    texto = (texto or "").strip()
+    if not texto:
+        return ""
+    primera = texto.split()[0]
+    if primera.isdecimal():
+        return primera
+    halladas = (s.query(Cuenta).filter_by(movimiento=True, activa=True).filter(Cuenta.nombre.ilike(f"%{texto}%"))
+                .limit(2).all())
+    return halladas[0].codigo if len(halladas) == 1 else texto
 
 
 @bp.route("/diario")
@@ -30,16 +44,23 @@ def diario():
         enc = ["Fecha", "Comprobante", "Descripción", "Cuenta", "Nombre cuenta", "NIT", "Tercero", "Débito", "Crédito"]
         return descargar(exportar.excel({"Libro diario": (enc, filas)}), f"libro_diario_{desde}_{hasta}.xlsx", XLSX)
     asientos, pagina, paginas = paginar(consulta)  # pagina en SQL: no carga todo el periodo para mostrar 100
+    total_asientos = consulta.order_by(None).count() if paginas > 1 else len(asientos)
     return render_template("contabilidad/diario.html", asientos=asientos, desde=desde, hasta=hasta, tipo=tipo,
-                           pagina=pagina, paginas=paginas,
-                           tipos=contab.TIPOS_ASIENTO)
+                           pagina=pagina, paginas=paginas, total_asientos=total_asientos,
+                           primero=(pagina - 1) * POR_PAGINA + 1, tipos=contab.TIPOS_ASIENTO)
 
 
 @bp.route("/mayor")
 def mayor():
     s = Session()
     desde, hasta = periodo()
-    cuenta = request.args.get("cuenta") or "11"
+    cuenta = (request.args.get("cuenta") or "11").strip() or "11"
+    if not cuenta.isdecimal():
+        # El campo con lista de cuentas admite texto libre: «11200501 Bancolombia» o parte del nombre
+        primera = cuenta.split()[0]
+        hallada = None if primera.isdecimal() else (s.query(Cuenta).filter(Cuenta.nombre.ilike(f"%{cuenta}%"))
+                                                    .order_by(Cuenta.codigo).first())
+        cuenta = primera if primera.isdecimal() else (hallada.codigo if hallada else cuenta)
     tercero_id = request.args.get("tercero", type=int)
     c, inicial, filas, final = reportes.libro_mayor(s, cuenta, desde, hasta, tercero_id)
     if request.args.get("xlsx"):
@@ -79,7 +100,7 @@ def balance_prueba():
 @bp.route("/resultados")
 def resultados():
     s = Session()
-    desde, hasta = periodo()
+    desde, hasta = periodo(hasta_hoy=True)
     er = reportes.estado_resultados(s, desde, hasta)
     if request.args.get("pdf"):
         filas = _filas_resultados(er)
@@ -276,6 +297,7 @@ def asiento(id=None):
             terceros = request.form.getlist("tercero")
             debitos, creditos, detalles = (request.form.getlist(k) for k in ("debito", "credito", "detalle"))
             for i, cta in enumerate(cuentas):
+                cta = _cuenta_escrita(s, cta)
                 if not cta:
                     continue
                 tercero = terceros[i] if i < len(terceros) else ""

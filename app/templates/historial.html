@@ -1,14 +1,46 @@
 {% extends "base.html" %}
 {% block titulo %}Historial de cambios{% endblock %}
 {% block contenido %}
-<h1>Historial de cambios</h1>
-<p class="sub">Todo lo que se creó, modificó o eliminó, con fecha y hora. Útil para entender un descuadre o soportar una revisión.</p>
-<form class="filtros"><div><label>Tipo</label><select name="entidad"><option value="">Todos</option>{% for e in entidades %}<option {{ 'selected' if e == entidad }}>{{ e }}</option>{% endfor %}</select></div><button>Filtrar</button></form>
-<div class="tarjeta tabla-scroll">
-  <table><tr><th>Fecha y hora</th><th>Acción</th><th>Tipo</th><th>Registro</th><th>Detalle</th></tr>
-  {% for b in filas %}<tr><td>{{ b.fecha.strftime('%d/%m/%Y %H:%M') }}</td><td><span class="etiqueta {{ {'crear':'ok','editar':'adv','borrar':'crit'}[b.accion] }}">{{ b.accion }}</span></td>
-    <td>{{ b.entidad }}</td><td>{{ b.descripcion }}</td><td class="nota">{{ b.detalle or '' }}</td></tr>
-  {% else %}<tr><td colspan="5" class="vacio">Sin registros.</td></tr>{% endfor %}</table>
+{# Dónde se abre cada registro (los borrados ya no existen y no se enlazan) #}
+{% set enlaces = {'Factura de venta': '/ventas/', 'Recaudo': '/recaudos/', 'Gasto': '/gastos/', 'Tercero': '/terceros/',
+  'Ingreso sin factura': '/bancos/ingresos/', 'Asiento manual': '/contabilidad/asiento/',
+  'Contrato de cuentas en participación': '/participacion/contrato/',
+  'Certificación de cuentas en participación': '/participacion/certificacion/'} %}
+{% set anclas = {'Banco': '/configuracion/#banco', 'Categoría de gasto': '/configuracion/#categoria',
+  'Configuración': '/configuracion/', 'Movimiento bancario': '/bancos/conciliacion', 'Vencimiento': '/impuestos/calendario'} %}
+{% set acciones = {'crear': ('Nota', 'Creó'), 'editar': ('info', 'Modificó'), 'borrar': ('crit', 'Eliminó')} %}
+<div class="encabezado"><div>
+  <h1>Historial de cambios</h1>
+  <p class="sub">Todo lo que se creó, modificó o eliminó, con fecha y hora. Útil para entender un descuadre o soportar una revisión.</p>
+</div></div>
+<div class="tarjeta tabla-scroll historial">
+  <form class="filtros"><div><label>Tipo de registro</label><select name="entidad"><option value="">Todos</option>{% for e in entidades %}<option {{ 'selected' if e == entidad }}>{{ e }}</option>{% endfor %}</select></div>
+    <button class="sutil">Filtrar</button>{% if entidad %}<a class="btn sutil" href="/historial">Quitar filtro</a>{% endif %}</form>
+  {% if filas %}
+  {# La columna Detalle solo aparece si algún cambio de la página la tiene #}
+  {% set con_detalle = filas|selectattr('detalle')|list|length > 0 %}
+  <table>
+    <thead><tr><th class="hora">Hora</th><th>Acción</th><th>Tipo</th><th>Registro</th>{% if con_detalle %}<th>Detalle</th>{% endif %}</tr></thead>
+    <tbody>
+    {% for b in filas %}
+    {% if loop.changed(b.fecha.date()) %}<tr class="grupo"><td colspan="{{ 5 if con_detalle else 4 }}">{{ b.fecha.date()|fecha_larga }}</td></tr>{% endif %}
+    {% set clase, verbo = acciones.get(b.accion, ('Nota', b.accion)) %}
+    <tr><td class="f hora" title="{{ b.fecha.strftime('%d/%m/%Y %H:%M:%S') }}">{{ b.fecha.strftime('%H:%M') }}</td>
+      <td><span class="etiqueta {{ clase }}">{{ verbo }}</span></td>
+      <td class="tipo">{{ b.entidad }}</td>
+      <td class="registro">{% set texto = b.descripcion|legible(b.entidad) %}
+        {%- if b.accion != 'borrar' and b.entidad_id and b.entidad in enlaces -%}<a href="{{ enlaces[b.entidad] }}{{ b.entidad_id }}">{{ texto }}</a>
+        {%- elif b.accion != 'borrar' and b.entidad in anclas -%}<a href="{{ anclas[b.entidad] }}">{{ texto }}</a>
+        {%- else -%}{{ texto }}{%- endif %}</td>
+      {% if con_detalle %}<td class="detalle">{{ b.detalle|legible(b.entidad) }}</td>{% endif %}</tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <div class="vacio"><b>{{ 'No hay cambios de este tipo' if entidad else 'Aún no hay cambios registrados' }}</b>
+    <span>{{ 'Pruebe con otro tipo de registro.' if entidad else 'Cada factura, gasto o ajuste que se cree, modifique o elimine aparecerá aquí.' }}</span>
+    {% if entidad %}<a class="btn sutil" href="/historial">Quitar filtro</a>{% endif %}</div>
+  {% endif %}
   {% include "_paginacion.html" %}
 </div>
 {% endblock %}

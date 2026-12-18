@@ -1,10 +1,12 @@
 """Clientes y proveedores."""
+from datetime import date
+
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 from sqlalchemy import or_
 
 from ..db import Session
 from ..exogena import faltantes
-from ..models import Tercero
+from ..models import CERO, Asunto, DocumentoVenta, Recaudo, Tercero
 from . import check, destino_seguro
 
 bp = Blueprint("terceros", __name__)
@@ -70,4 +72,20 @@ def editar(id=None):
         s.commit()
         flash("Tercero guardado.", "ok")
         return redirect(destino_seguro(request.args.get("volver"), url_for("terceros.lista")))
-    return render_template("terceros/form.html", t=t)
+    return render_template("terceros/form.html", t=t, resumen=_resumen_cliente(s, t) if t.id and t.es_cliente else None)
+
+
+def _resumen_cliente(s, t):
+    """Cifras de la ficha de un cliente: facturado en el año, saldo por cobrar, último pago y asuntos abiertos."""
+    from .. import cartera
+    anio = date.today().year
+    docs = (s.query(DocumentoVenta).filter(DocumentoVenta.cliente_id == t.id, DocumentoVenta.anulada.is_(False),
+                                           DocumentoVenta.fecha.between(date(anio, 1, 1), date(anio, 12, 31))).all())
+    abiertos = cartera.documentos_abiertos(s, t.id)
+    ultimo = (s.query(Recaudo).filter(Recaudo.cliente_id == t.id)
+              .order_by(Recaudo.fecha.desc(), Recaudo.id.desc()).first())
+    return {"anio": anio, "facturado": sum((d.signo * d.ingreso for d in docs), CERO),
+            "n_facturas": sum(1 for d in docs if d.tipo != "NC"),
+            "saldo": sum((saldo for _, saldo in abiertos), CERO), "n_abiertas": len(abiertos),
+            "ultimo_pago": ultimo,
+            "asuntos": s.query(Asunto).filter_by(cliente_id=t.id, estado="abierto").count()}

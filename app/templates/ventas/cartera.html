@@ -1,24 +1,29 @@
 {% extends "base.html" %}
+{% from "_iconos.html" import descargar %}
 {% block titulo %}Cartera{% endblock %}
 {% block contenido %}
 <div class="encabezado">
-  <div><h1>Cartera por cobrar</h1><p class="sub">Saldos por cliente según días de vencimiento, al {{ corte|fecha_larga }}. Los saldos ya descuentan reteIVA, notas crédito y abonos.</p></div>
-  <div class="acciones"><a class="btn" href="?corte={{ corte.isoformat() }}&xlsx=1">Exportar a Excel</a>
+  <div><h1>Cartera por cobrar</h1><p class="sub">Saldos por cliente según días de vencimiento, al {{ corte|fecha_larga }}. Ya descuentan reteIVA, notas crédito y abonos.</p></div>
+  <div class="acciones">
     {% if correo_activo %}<form method="post" action="/cartera/recordatorios?corte={{ corte.isoformat() }}" style="display:inline"><button class="btn" data-espera="Enviando…" data-confirmar="¿Enviar el estado de cuenta por correo a todos los clientes con facturas vencidas?">Enviar recordatorios a los vencidos</button></form>{% endif %}
-    <a class="btn" href="/informes/cuentas-por-pagar">Cuentas por pagar</a></div>
+    <a class="btn" href="?corte={{ corte.isoformat() }}&xlsx=1">{{ descargar() }}Excel</a>
+  </div>
 </div>
-<form class="filtros"><div><label>Fecha de corte</label><input type="date" name="corte" value="{{ corte.isoformat() }}"></div><button>Ver</button></form>
 <div class="tarjeta tabla-scroll">
+  <form class="filtros"><div><label>Fecha de corte</label><input type="date" name="corte" value="{{ corte.isoformat() }}"></div><button class="sutil">Filtrar</button></form>
   {% if filas %}
-  <table>
-    <tr><th>Cliente</th>{% for e in edades %}<th class="n">{{ e[0] }}</th>{% endfor %}<th class="n">Total</th><th></th></tr>
+  <table class="cartera">
+    <thead><tr><th>Cliente</th>{% for e in edades %}<th class="n">{{ e[0] }}</th>{% endfor %}<th class="n">Total</th></tr></thead>
     {% for f in filas %}
-    <tr><td>{{ f.cliente.nombre }}</td>{% for e in edades %}<td class="n">{{ f[e[0]]|pesos if f[e[0]] else '' }}</td>{% endfor %}
-      <td class="n"><b>{{ f.total|pesos }}</b></td>
-      <td><a href="/cartera/{{ f.cliente.id }}?corte={{ corte.isoformat() }}">Estado de cuenta</a></td></tr>
+    <tr><td class="nombre" title="Estado de cuenta de {{ f.cliente.nombre }}"><a href="/cartera/{{ f.cliente.id }}?corte={{ corte.isoformat() }}">{{ f.cliente.nombre }}</a></td>
+      {% for e in edades %}<td class="n edad-{{ loop.index0 }}">{{ f[e[0]]|monto }}</td>{% endfor %}
+      <td class="n"><b>{{ f.total|pesos }}</b></td></tr>
     {% endfor %}
-    <tr class="total"><td>Total</td>{% for e in edades %}<td class="n">{{ totales[e[0]]|pesos }}</td>{% endfor %}<td class="n">{{ totales.total|pesos }}</td><td></td></tr>
+    <tr class="total"><td>Total</td>{% for e in edades %}<td class="n">{{ totales[e[0]]|pesos }}</td>{% endfor %}<td class="n">{{ totales.total|pesos }}</td></tr>
   </table>
-  {% else %}<p class="vacio">No hay cartera pendiente a esta fecha.</p>{% endif %}
+  {% else %}
+  <div class="vacio"><b>No hay cartera pendiente al {{ corte|fecha }}</b><span>Todas las facturas emitidas hasta esa fecha están pagadas.</span>
+    <a class="btn sutil" href="/ventas">Ver facturas de venta</a></div>
+  {% endif %}
 </div>
 {% endblock %}

@@ -6,10 +6,21 @@ from flask import Blueprint, abort, flash, redirect, render_template, request, u
 from .. import archivos, bancos, contab, exogena, exportar, impuestos
 from ..config import BIMESTRES, SIMPLE_TARIFA_ANUAL, SIMPLE_TARIFA_BIMESTRAL
 from ..db import Session
-from ..models import Banco, PagoImpuesto, Vencimiento
+from ..formato import plural
+from ..models import Asiento, Banco, PagoImpuesto, Vencimiento
 from . import XLSX, anio_arg, check, descargar, destino_seguro, dinero, entero_requerido, explicar, fecha_arg
 
 bp = Blueprint("impuestos", __name__, url_prefix="/impuestos")
+
+
+def _vencimientos_2593(s, anio):
+    """Vencimiento del recibo 2593 de cada bimestre según el calendario tributario (None si no está)."""
+    vencimientos = {}
+    for b in BIMESTRES:
+        v = (s.query(Vencimiento).filter(Vencimiento.obligacion.like("Recibo 2593%"),
+                                         Vencimiento.periodo.like(f"Bimestre {b} %{anio}")).first())
+        vencimientos[b] = v.fecha if v else None
+    return vencimientos
 
 
 @bp.route("/iva")
@@ -18,7 +29,13 @@ def iva():
     anio = anio_arg()
     filas = [(b, impuestos.nombre_bimestre(b), impuestos.resumen_iva_bimestre(s, anio, b)) for b in BIMESTRES]
     anual = impuestos.declaracion_iva(s, anio)
-    return render_template("impuestos/iva.html", filas=filas, anio=anio, anual=anual)
+    # Fecha del último pago con IVA de cada bimestre, para el estado de la fila
+    ultimo_pago = {}
+    for p in s.query(PagoImpuesto).filter(PagoImpuesto.formulario == "2593", PagoImpuesto.anio == anio,
+                                          PagoImpuesto.valor_iva > 0):
+        ultimo_pago[p.bimestre] = max(p.fecha, ultimo_pago.get(p.bimestre, p.fecha))
+    return render_template("impuestos/iva.html", filas=filas, anio=anio, anual=anual,
+                           vencimientos=_vencimientos_2593(s, anio), ultimo_pago=ultimo_pago)
 
 
 @bp.route("/iva/<int:anio>/<int:bim>")
@@ -52,7 +69,15 @@ def simple():
     s = Session()
     anio = anio_arg()
     recibos = [impuestos.recibo_2593(s, anio, b) for b in BIMESTRES]
+    # Asiento de cada pago, para enlazarlo desde la lista de pagos registrados
+    pagos = sorted((p for r in recibos for p in r.pagos), key=lambda p: (p.bimestre, p.fecha, p.id))
+    asientos = {}
+    if pagos:
+        for a_id, origen in (s.query(Asiento.id, Asiento.origen)
+                             .filter(Asiento.origen.in_([f"impuesto:{p.id}" for p in pagos])).order_by(Asiento.id)):
+            asientos.setdefault(int(origen.split(":")[1]), a_id)
     return render_template("impuestos/simple.html", recibos=recibos, anio=anio, nombres=impuestos.nombre_bimestre,
+                           pagos=pagos, asientos=asientos,
                            bancos=s.query(Banco).filter_by(activo=True).all(),
                            tabla=SIMPLE_TARIFA_BIMESTRAL, uvt=impuestos.uvt(anio, s),
                            base=contab.config(s, "simple_base", "causacion"))
@@ -160,9 +185,11 @@ def f260():
     # Año cerrado: se muestran las cifras guardadas al causar. Si no las hay (causado con una versión anterior) o el
     # año sigue abierto, se avisa cuando el recálculo no coincide con el impuesto que quedó en la contabilidad.
     congelado = impuestos.f260_causado(s, anio) is not None
-    causado = None if congelado else impuestos.impuesto_causado(s, anio)
+    impuesto_causado = impuestos.impuesto_causado(s, anio)
+    causado = None if congelado else impuesto_causado
     return render_template("impuestos/f260.html", dec=dec, anio=anio, tabla=SIMPLE_TARIFA_ANUAL,
                            congelado=congelado, causado=causado, cerrado=impuestos._anio_cerrado(s, anio),
+                           impuesto_causado=impuesto_causado,
                            uvt=impuestos.uvt(anio, s), pagos=pagos, bancos=s.query(Banco).filter_by(activo=True).all())
 
 
@@ -198,7 +225,27 @@ def calendario():
         s.commit()
         flash("Calendario actualizado.", "ok")
         return redirect(url_for("impuestos.calendario"))
-    return render_template("impuestos/calendario.html", vencimientos=s.query(Vencimiento).order_by(Vencimiento.fecha))
+    vencimientos = s.query(Vencimiento).order_by(Vencimiento.fecha).all()
+    return render_template("impuestos/calendario.html", vencimientos=vencimientos,
+                           pagos_2593=_pagos_2593_calendario(s, vencimientos))
+
+
+def _pagos_2593_calendario(s, vencimientos):
+    """{id del vencimiento: (total, pagado)} de los recibos 2593 del calendario, con la misma liquidación de la
+    pantalla Recibos 2593: así la casilla «cumplido» no muestra como pagado un recibo con un pago parcial."""
+    import re
+    salida, cache = {}, {}
+    for v in vencimientos:
+        m = re.match(r"Bimestre (\d)\b.*?(\d{4})\s*$", v.periodo or "")
+        if not (v.obligacion or "").startswith("Recibo 2593") or not m:
+            continue
+        clave = (int(m[2]), int(m[1]))
+        if clave not in cache and 1 <= clave[1] <= 6:
+            r = impuestos.recibo_2593(s, *clave)
+            cache[clave] = (r.total, r.pagado)
+        if clave in cache:
+            salida[v.id] = cache[clave]
+    return salida
 
 
 @bp.route("/exogena")
@@ -436,8 +483,9 @@ def recibos():
             s.commit()
             partes = []
             if reconocer:
-                partes.append(f"{len(reconocer)} ingreso(s) de cuentas en participación reconocido(s)")
-            partes.append(f"{hechos} pago(s) del 2593 registrado(s) con su gasto por impuesto")
+                partes.append(f"{plural(len(reconocer), 'ingreso')} de cuentas en participación "
+                              f"{'reconocido' if len(reconocer) == 1 else 'reconocidos'}")
+            partes.append(f"{plural(hechos, 'pago')} del 2593 {'registrado' if hechos == 1 else 'registrados'} con su gasto por impuesto")
             flash(". ".join(partes) + ".", "ok")
             if bloqueo:
                 flash(f"Contabilidad bloqueada hasta el {bloqueo:%d/%m/%Y}. Se puede cambiar en Configuración.", "info")
@@ -474,7 +522,7 @@ def recibos():
         propuestas.sort(key=lambda x: (x["r"].anio, x["r"].bimestre))
     tope = contab.periodo_bloqueado_hasta(s)
     return render_template("impuestos/recibos.html", propuestas=propuestas, errores=errores, contratos=contratos,
-                           bancos=bancos_activos, tope=tope,
+                           bancos=bancos_activos, tope=tope, nombres=impuestos.nombre_bimestre,
                            bloqueado=bool(tope) and any(
                                impuestos.rango_bimestre(x["r"].anio, x["r"].bimestre)[1] <= tope
                                or (x["fecha"] and x["fecha"] <= tope) for x in propuestas),

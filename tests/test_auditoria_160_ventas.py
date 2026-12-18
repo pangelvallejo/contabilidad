@@ -258,7 +258,7 @@ def test_nc_total_reversa_la_reteiva_de_la_factura(cliente_web, s):
     assert r.iva_generado_neto == 0 and r.reteiva == 0 and r.neto == 0
     # Sin certificado pendiente por una retención que se reversó
     assert "FE-1" not in cliente_web.get("/certificados").get_data(as_text=True)
-    assert "certificado(s) de reteIVA" not in cliente_web.get("/").get_data(as_text=True)
+    assert "de reteIVA pendiente" not in cliente_web.get("/").get_data(as_text=True)
     # Una NC adicional ya no cabe: la factura quedó en cero
     html = _venta(cliente_web, c, "NC-2", "2026-03-25", 100_000, 19_000, tipo="NC", referencia_id=fv.id)
     assert "supera el saldo" in html
