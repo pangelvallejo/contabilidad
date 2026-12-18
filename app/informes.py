@@ -32,6 +32,7 @@ CONCEPTOS_FLUJO = [
     ("clientes", "Recaudos de clientes", "operacion"),
     ("otros_ingresos", "Otros ingresos recibidos (intereses, reintegros)", "operacion"),
     ("proveedores", "Pagos a proveedores y gastos (incluido su IVA)", "operacion"),
+    ("empleados", "Aportes a seguridad social y parafiscales (PILA)", "operacion"),
     ("impuestos", "Impuestos pagados (recibos 2593, declaraciones)", "operacion"),
     ("activos", "Compra de activos fijos", "inversion"),
     ("socios", "Socios: aportes, préstamos y reembolsos", "financiacion"),
@@ -46,7 +47,7 @@ PREFIJOS_FLUJO = [("1355", "impuestos"), ("1330", "proveedores"), ("13", "client
 # Los asientos que genera el programa se clasifican por su origen (más fiable que la cuenta: el IVA de una
 # compra de contado es parte del pago al proveedor, no un impuesto pagado).
 ORIGEN_FLUJO = {"recaudo": "clientes", "otroingreso": "otros_ingresos", "gasto": "proveedores",
-                "pagogasto": "proveedores", "impuesto": "impuestos", "pagoparticipacion": "clientes"}
+                "pagogasto": "proveedores", "impuesto": "impuestos", "pagoparticipacion": "clientes", "pila": "empleados"}
 ACTIVIDADES = [("operacion", "Actividades de operación"), ("inversion", "Actividades de inversión"),
                ("financiacion", "Actividades de financiación"), ("otros", "Otros movimientos")]
 

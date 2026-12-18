@@ -42,6 +42,7 @@ TIPOS_ASIENTO = {
     "CE": "Comprobante de egreso",
     "IM": "Pago de impuestos",
     "CP": "Cuentas en participación",
+    "SS": "Planilla de seguridad social (PILA)",
     "AJ": "Ajuste / manual",
     "CI": "Cierre de ejercicio",
 }
@@ -264,6 +265,30 @@ def contabilizar_pago_participacion(session, p):
     lineas = [(p.banco.cuenta, p.valor, 0, t, desc), (CTA_PARTICIPACION_POR_COBRAR, 0, p.valor, t, desc)]
     guardar_asiento(session, origen=f"pagoparticipacion:{p.id}", tipo="RC", fecha=p.fecha, descripcion=desc,
                     tercero_id=t, lineas=lineas)
+
+
+# Aportes de la PILA a cargo del empleador, por subsistema. La parte del trabajador (salud y pensión descontadas del
+# salario) es parte del sueldo bruto: va a 510506 para que, con el pago neto registrado como gasto de nómina, el
+# sueldo quede completo, sin dejar saldos en cuentas de retenciones que el programa no lleva.
+CUENTAS_PILA = {"pension": "510570", "salud": "510569", "arl": "510568", "ccf": "510572", "icbf": "510575",
+                "sena": "510578", "esap": "510595", "men": "510595"}
+CTA_SUELDOS = "510506"
+CTA_INTERESES = "530520"
+
+
+def contabilizar_pila(session, p):
+    """Pago de la PILA: Dr aportes del empleador (5105xx), Dr la parte del trabajador (sueldos), Dr intereses de
+    mora (530520), Cr banco. Cada línea va a nombre de su administradora."""
+    desc = f"PILA {p.numero} salud {p.periodo_salud} pensión {p.periodo_pension}"
+    lineas = []
+    for l in p.lineas:
+        nombre = l.nombre[:60]
+        lineas.append((CUENTAS_PILA.get(l.subsistema, "510595"), l.empleador, 0, l.tercero_id, f"Aporte empleador {nombre}"))
+        lineas.append((CTA_SUELDOS, l.trabajador, 0, l.tercero_id, f"Aporte del trabajador {nombre}"))
+        lineas.append((CTA_INTERESES, l.mora, 0, l.tercero_id, f"Intereses de mora {nombre}"))
+    lineas.append((p.banco.cuenta, 0, p.total, None, desc))
+    guardar_asiento(session, origen=f"pila:{p.id}", tipo="SS", fecha=p.fecha, descripcion=desc, tercero_id=None,
+                    lineas=lineas)
 
 
 # ------------------------------------------------------------------ gastos

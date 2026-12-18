@@ -73,6 +73,13 @@ def generar(session, anio):
         clave = (g.categoria.concepto_exogena, g.proveedor_id)
         f1001[clave][0] += g.signo * (g.total - g.iva)
         f1001[clave][1] += g.signo * (g.iva - g.iva_desc_valor)
+    # PILA: aportes a seguridad social y parafiscales por administradora (sin los intereses de mora)
+    from .models import LineaPila, PlanillaPila
+    concepto_pila = {"pension": "5012", "salud": "5011", "arl": "5011", "ccf": "5010", "sena": "5010", "icbf": "5010"}
+    for l in (session.query(LineaPila).join(PlanillaPila).filter(PlanillaPila.fecha.between(inicio, fin),
+                                                                 LineaPila.tercero_id.isnot(None))):
+        if l.subsistema in concepto_pila:
+            f1001[(concepto_pila[l.subsistema], l.tercero_id)][0] += l.empleador + l.trabajador
     # El prevalidador no acepta valores negativos: una NC mayor que los pagos del año se trunca en cero y se avisa
     negativos_1001 = sorted({t for (_, t), v in f1001.items() if v[0] < 0 or v[1] < 0})
     for v in f1001.values():

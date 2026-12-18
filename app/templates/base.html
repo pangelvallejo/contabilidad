@@ -16,7 +16,7 @@
     {% set ruta = request.path %}
     {# Grupo del menú que corresponde a la pantalla actual: se dibuja abierto #}
     {% set nav_g = 'ingresos' if ruta.startswith(('/ventas', '/participacion', '/recaudos', '/cartera', '/certificados', '/cotizaciones', '/informes/asuntos', '/terceros'))
-          else 'gastos' if ruta.startswith(('/gastos', '/informes/cuentas-por-pagar', '/informes/proveedor/'))
+          else 'gastos' if ruta.startswith(('/gastos', '/pila', '/informes/cuentas-por-pagar', '/informes/proveedor/'))
           else 'impuestos' if ruta.startswith('/impuestos')
           else 'bancos' if ruta.startswith(('/bancos', '/informes/conciliacion'))
           else 'contabilidad' if ruta.startswith(('/contabilidad', '/informes/flujo-efectivo')) and ruta not in ('/contabilidad/ventas-clientes', '/contabilidad/paquete')
@@ -40,6 +40,7 @@
     </details>
     <details class="grupo" data-g="gastos" {{ 'open' if nav_g == 'gastos' }}><summary><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V4"/><path d="m7 9 5-5 5 5"/><path d="M4 19h16"/></svg>Gastos</summary>
     <a href="/gastos" class="{{ 'activo' if ruta == '/gastos' or ruta.startswith('/gastos/') and ruta != '/gastos/revisar' }}">Gastos</a>
+    <a href="/pila/" class="{{ 'activo' if ruta.startswith('/pila') }}">Seguridad social (PILA)</a>
     <a href="/gastos/revisar" class="{{ 'activo' if ruta == '/gastos/revisar' }}">Revisar importados{% if nav_pend.revisar %}<span class="cuenta" title="Gastos importados por revisar">{{ nav_pend.revisar }}</span>{% endif %}</a>
     <a href="/informes/cuentas-por-pagar" class="{{ 'activo' if ruta.startswith(('/informes/cuentas-por-pagar', '/informes/proveedor/')) }}">Cuentas por pagar</a>
     </details>

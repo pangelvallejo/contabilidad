@@ -256,6 +256,11 @@ def candidatos(session, mov: MovimientoBanco, dias=5, usados=None):
                                                     PagoImpuesto.fecha.between(desde, hasta)):
             if p.total == v and ("impuesto", p.id) not in usados:
                 res.append(("impuesto", p.id, f"Impuesto {p.formulario} {p.fecha:%d/%m}", p.total))
+        from .models import PlanillaPila
+        for p in session.query(PlanillaPila).filter(PlanillaPila.banco_id == mov.banco_id,
+                                                    PlanillaPila.fecha.between(desde, hasta), PlanillaPila.total == v):
+            if ("pila", p.id) not in usados:
+                res.append(("pila", p.id, f"PILA {p.numero} {p.periodo_salud} {p.fecha:%d/%m}", p.total))
     # Asientos manuales sobre la cuenta del banco
     for m in (session.query(Movimiento).join(Asiento).filter(Movimiento.cuenta == cuenta, Asiento.origen.is_(None),
                                                             Asiento.fecha.between(desde, hasta))):
@@ -306,14 +311,14 @@ def sugerir_categoria_bancaria(descripcion: str):
     return None
 
 
-TIPOS_ORIGEN = {"recaudo", "pagogasto", "gasto", "impuesto", "asiento", "otroingreso", "pagoparticipacion"}
+TIPOS_ORIGEN = {"recaudo", "pagogasto", "gasto", "impuesto", "asiento", "otroingreso", "pagoparticipacion", "pila"}
 
 
 def origen_existe(session, tipo, oid) -> bool:
     from .models import Gasto
-    from .models import OtroIngreso, PagoParticipacion
+    from .models import OtroIngreso, PagoParticipacion, PlanillaPila
     modelo = {"recaudo": Recaudo, "pagogasto": PagoGasto, "gasto": Gasto, "impuesto": PagoImpuesto, "asiento": Asiento,
-              "otroingreso": OtroIngreso, "pagoparticipacion": PagoParticipacion}
+              "otroingreso": OtroIngreso, "pagoparticipacion": PagoParticipacion, "pila": PlanillaPila}
     return tipo in modelo and session.get(modelo[tipo], oid) is not None
 
 

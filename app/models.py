@@ -434,6 +434,75 @@ TIPOS_SOPORTE = {
 }
 
 
+class PlanillaPila(Base):
+    """Planilla Integrada de Liquidación de Aportes (PILA) pagada: aportes a seguridad social y parafiscales."""
+    __tablename__ = "planillas_pila"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    numero: Mapped[str] = mapped_column(String(20), unique=True)
+    periodo_salud: Mapped[str] = mapped_column(String(7))      # AAAA-MM
+    periodo_pension: Mapped[str] = mapped_column(String(7))    # AAAA-MM
+    fecha: Mapped[date] = mapped_column(Date, index=True)      # fecha de pago
+    banco_id: Mapped[int] = mapped_column(ForeignKey("bancos.id"))
+    total: Mapped[Decimal] = mapped_column(Dinero)
+    total_nomina: Mapped[Decimal] = mapped_column(Dinero, default=CERO)
+    empleados: Mapped[int] = mapped_column(Integer, default=0)
+    exonerado: Mapped[bool] = mapped_column(Boolean, default=True)
+    detalle: Mapped[str | None] = mapped_column(Text)          # cotizantes (JSON), solo informativo
+    archivo: Mapped[str | None] = mapped_column(String(250))
+    creado: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+
+    banco: Mapped[Banco] = relationship()
+    lineas: Mapped[list["LineaPila"]] = relationship(back_populates="planilla", cascade="all, delete-orphan",
+                                                     order_by="LineaPila.id")
+
+    def suma(self, campo, subsistema=None):
+        return sum((getattr(l, campo) for l in self.lineas if subsistema in (None, l.subsistema)), CERO)
+
+    @property
+    def empleador(self):
+        return self.suma("empleador")
+
+    @property
+    def trabajador(self):
+        return self.suma("trabajador")
+
+    @property
+    def mora(self):
+        return self.suma("mora")
+
+    @property
+    def pension_empleador(self):
+        return self.suma("empleador", "pension")
+
+    @property
+    def cotizantes(self):
+        import json
+        try:
+            return json.loads(self.detalle or "[]")
+        except ValueError:
+            return []
+
+
+class LineaPila(Base):
+    """Lo pagado a una administradora (EPS, AFP, ARL, caja, SENA…) en una PILA, repartido entre empleador y trabajador."""
+    __tablename__ = "lineas_pila"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    planilla_id: Mapped[int] = mapped_column(ForeignKey("planillas_pila.id", ondelete="CASCADE"))
+    subsistema: Mapped[str] = mapped_column(String(10))   # salud | pension | arl | ccf | sena | icbf | esap | men
+    codigo: Mapped[str | None] = mapped_column(String(20))
+    tercero_id: Mapped[int | None] = mapped_column(ForeignKey("terceros.id"))
+    nombre: Mapped[str] = mapped_column(String(120))
+    cotizacion: Mapped[Decimal] = mapped_column(Dinero, default=CERO)
+    empleador: Mapped[Decimal] = mapped_column(Dinero, default=CERO)
+    trabajador: Mapped[Decimal] = mapped_column(Dinero, default=CERO)
+    mora: Mapped[Decimal] = mapped_column(Dinero, default=CERO)
+    total: Mapped[Decimal] = mapped_column(Dinero, default=CERO)
+    afiliados: Mapped[int] = mapped_column(Integer, default=0)
+
+    planilla: Mapped[PlanillaPila] = relationship(back_populates="lineas")
+    tercero: Mapped[Tercero | None] = relationship()
+
+
 class Gasto(Base):
     __tablename__ = "gastos"
     id: Mapped[int] = mapped_column(primary_key=True)
