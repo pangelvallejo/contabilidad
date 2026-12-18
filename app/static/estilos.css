@@ -778,7 +778,125 @@ table.propuestas-2593 .nota.adv { color: var(--adv); }
 
 /* === Pantallas: contabilidad e informes === */
 
+/* Estados financieros (resultados, balance, flujo de efectivo): una hoja de ancho de lectura */
+.hoja-estado { max-width: 880px; }
+.estado td.sangria { padding-left: 24px; }
+.estado td.sangria a { margin-right: 2px; }
+/* Balance: una hoja en dos columnas; los totales quedan al pie, a la misma altura */
+.hoja-balance .columnas { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.hoja-balance .columna { display: flex; flex-direction: column; min-width: 0; }
+.hoja-balance .columna:first-child { padding-right: 18px; }
+.hoja-balance .columna + .columna { padding-left: 18px; border-left: 1px solid var(--renglon); }
+.hoja-balance .estado td.n { width: 1%; padding-left: 14px; }
+.hoja-balance .estado td.sangria { max-width: 0; width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; word-break: normal; }
+.hoja-balance table.pie { margin-top: auto; padding-top: 14px; border-collapse: separate; border-spacing: 0; }
+.hoja-balance table.pie tr.final td { border-top: 1px solid var(--texto); border-bottom: 3px double var(--texto); }
+.hoja-balance .ecuacion { margin: 14px 0 0; display: flex; gap: 10px; align-items: center; justify-content: flex-end; }
+@media (max-width: 800px) {
+  .pestanas.libros { overflow-x: auto; scrollbar-width: none; }
+  .pestanas.libros a { white-space: nowrap; }
+  .hoja-balance .estado td.sangria { max-width: none; width: auto; white-space: normal; }
+  .hoja-balance .columnas { grid-template-columns: 1fr; }
+  .hoja-balance .columna:first-child { padding-right: 0; margin-bottom: 18px; }
+  .hoja-balance .columna + .columna { padding-left: 0; border-left: 0; }
+}
 
+/* Libros: balance de prueba y PUC con la sangría en el nombre, la clase como renglón de título */
+.arbol tr[class^="nivel-"] > td:first-child { padding-left: 10px; white-space: nowrap; }
+.arbol tr.nivel-2 > td:nth-child(2) { padding-left: 14px; }
+.arbol tr.nivel-4 > td:nth-child(2) { padding-left: 28px; }
+.arbol tr.nivel-6 > td:nth-child(2) { padding-left: 42px; }
+.arbol tr.nivel-8 > td:nth-child(2) { padding-left: 56px; }
+.arbol tr.nivel-10 > td:nth-child(2) { padding-left: 70px; }
+.arbol tr.nivel-1 > td { background: var(--superficie-2); border-top: 2px solid var(--borde); }
+.arbol tr.nivel-4 > td, .arbol tr.nivel-6 > td, .arbol tr.nivel-8 > td, .arbol tr.nivel-10 > td { font-weight: 400; }
+/* Libro diario: cada asiento es un bloque; las líneas crédito van sangradas, como en el libro manual */
+table.diario tr:nth-child(even) > td { background: none; }
+table.diario tr.grupo > td { background: var(--superficie-2); border-top: 2px solid var(--borde); padding-top: 10px; }
+table.diario tr.grupo:first-child > td { border-top: 0; }
+table.diario td.cr { padding-left: 34px; }
+table.diario td.nombre { max-width: 260px; }
+form.filtros .rango { margin: 0 0 0 auto; align-self: center; }
+.paginas-arriba .nota { margin: 0 0 8px !important; }
+/* Libro mayor: descripción y tercero en una línea; el saldo como columna de lectura */
+.cuenta-mayor { flex: 1 1 320px; max-width: 420px; }
+table.mayor td.desc { max-width: 320px; }
+table.mayor td.ter { max-width: 230px; }
+table.mayor td.saldo { font-weight: 600; background: var(--superficie-2); }
+table.mayor tr:hover > td.saldo { background: var(--info-fondo); }
+/* Plan de cuentas */
+.nueva-cuenta { display: grid; grid-template-columns: 180px minmax(0, 1fr) auto; gap: 14px 18px; align-items: end; }
+.buscar-puc { flex: 0 1 360px; }
+form.filtros #puc-cuenta { margin: 0 0 0 auto; align-self: center; }
+#puc th.mov, #puc td.mov { width: 1%; white-space: nowrap; text-align: center; }
+#puc th.mov .punto { vertical-align: 0; margin-right: 2px; }
+@media (max-width: 800px) { .nueva-cuenta { grid-template-columns: 1fr; } }
+
+/* Asiento: fecha y descripción en una fila; cuenta y tercero con lista (código o nombre) */
+.cabeza-asiento { display: grid; grid-template-columns: 180px minmax(0, 1fr); gap: 14px 18px; margin-bottom: 16px; }
+#lineas th.c-cuenta { width: 32%; }
+#lineas th.c-valor { width: 150px; }
+#lineas tbody td { vertical-align: top; }
+#lineas tr:nth-child(even) > td, #lineas tr:hover > td { background: none; }
+#lineas .nombre-cta { display: block; margin-top: 2px; min-height: 1.2em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+#lineas input:invalid { border-color: var(--crit); }
+#lineas td.mas-linea { border-bottom: 0; padding: 8px 0 4px; }
+#lineas .diferencia { font-weight: 650; margin-left: 8px; }
+#lineas #dif.etiqueta { margin-left: 8px; }
+.dato-asiento { margin: -2px 0 12px; color: var(--texto-2); }
+td.cr { padding-left: 34px; }
+@media (max-width: 800px) { .cabeza-asiento { grid-template-columns: 1fr; } }
+
+/* Centro de informes: índice de libro, una hoja por grupo */
+.indice-informes { display: block; columns: 2; column-gap: 20px; }
+.indice-informes > .tarjeta { break-inside: avoid; display: inline-block; width: 100%; }
+.indice { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: 1fr; }
+.indice li { padding: 9px 0; border-bottom: 1px dotted var(--renglon); }
+.indice li:last-child { border-bottom: 0; padding-bottom: 0; }
+.indice a { font-weight: 600; }
+.indice span { display: block; font-size: var(--t-xs); color: var(--texto-3); margin-top: 1px; }
+@media (max-width: 800px) { .indice-informes { columns: 1; } }
+/* Filtro compacto en las acciones del encabezado (año y fecha de corte de las pantallas anuales) */
+.acciones form.en-acciones { margin: 0; flex-wrap: nowrap; align-items: center; gap: 8px; }
+.acciones form.en-acciones label { margin: 0 0 0 8px; font-size: var(--t-xs); }
+.acciones form.en-acciones input[type=date] { width: 150px; }
+
+/* Informes en tabla: sangría de detalle, diferencias con color y matrices de doce meses */
+td.sangria { padding-left: 24px; }
+td.dif.ok { color: var(--ok); }
+td.dif.mal { color: var(--crit); }
+table.ejecutado { max-width: 640px; }
+.tarjeta h3.titulo-seccion:first-child, .vacio + h3.titulo-seccion { margin-top: 6px; }
+
+/* Flujo de caja: el mes en una línea, entradas y salidas separadas por un filete, saldo negativo en rojo pálido */
+table.flujo td:first-child { white-space: nowrap; }
+table.flujo th { white-space: normal; vertical-align: bottom; }
+table.flujo th.n { max-width: 110px; }
+table.flujo th.suma, table.flujo td.suma { border-left: 1px solid var(--texto-3); }
+table.flujo td.saldo { font-weight: 650; }
+table.flujo td.vencidos { color: var(--adv); font-weight: 600; }
+table.flujo tr.negativo > td { background: var(--crit-fondo); }
+.botonera button:disabled[title] { cursor: not-allowed; }
+.lista-cierre { margin: 0 0 4px; padding-left: 20px; }
+.lista-cierre li { margin: 4px 0; }
+
+/* Matrices de doce meses (resultados mes a mes, gastos por categoría, ventas por cliente): letra de nota */
+table.matriz { font-size: var(--t-xs); }
+table.matriz th, table.matriz td { padding: 6px 7px; }
+table.matriz td:first-child { max-width: 12.5rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+table.matriz td.sangria { padding-left: 18px; }
+td.nombre.ancho { max-width: 22rem; }
+th.barra, td.barra { width: 24%; }
+td.barra .hbar { margin-top: 3px; }
+h2.con-total { display: flex; justify-content: space-between; align-items: baseline; }
+h2.con-total span { font-size: var(--t-m); font-weight: 650; }
+th.sel, td.sel { width: 1%; }
+form.ica { display: flex; gap: 10px; align-items: flex-end; margin-top: 14px; }
+form.ica input { width: 110px; }
+
+/* Contabilización al pie de facturas, gastos y recaudos (contabilidad/_asientos.html) */
+.cabeza-comprobante { margin: 8px 0 4px; }
+.cabeza-comprobante + .tabla-scroll + .cabeza-comprobante { margin-top: 18px; }
 
 /* (fin contabilidad e informes) */
 

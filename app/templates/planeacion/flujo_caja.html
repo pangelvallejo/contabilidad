@@ -1,37 +1,48 @@
 {% extends "base.html" %}
 {% block titulo %}Flujo de caja{% endblock %}
 {% block contenido %}
-<h1>Flujo de caja proyectado</h1>
-<p class="sub">Qué entra y qué sale cada mes según los vencimientos registrados: cartera por cobrar (incluidas las certificaciones del socio gestor pendientes de transferir), cuentas por pagar (menos las notas crédito de proveedores), impuestos pendientes y el promedio de gastos de los últimos tres meses ({{ promedio|pesos }}/mes). Los honorarios mensuales fijos de los clientes se suman desde el mes siguiente.</p>
-<form class="filtros"><div><label>Meses</label><input type="number" name="meses" value="{{ meses }}" min="1" max="24" style="width:80px"></div><button>Ver</button></form>
-<div class="tarjeta tabla-scroll">
-  <table>
-    <tr><th>Mes</th><th class="n">Saldo inicial</th><th class="n">Cobros previstos</th><th class="n">Cobros vencidos</th><th class="n">Honorarios fijos</th>
-      <th class="n">Pagos a proveedores</th><th class="n">Impuestos</th><th class="n">Gastos recurrentes</th><th class="n">Saldo final</th></tr>
-    {% for f in filas %}
-    <tr><td>{{ ['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'][f.inicio.month-1] }} {{ f.inicio.year }}</td>
-      <td class="n">{{ f.saldo_inicial|pesos }}</td><td class="n">{{ f.cobros|pesos }}</td>
-      <td class="n">{% if f.cobros_vencidos %}<span class="etiqueta adv" title="Facturas ya vencidas; se asume que se cobran este mes">{{ f.cobros_vencidos|pesos }}</span>{% endif %}</td>
-      <td class="n">{{ f.retainers|pesos if f.retainers else '' }}</td>
-      <td class="n">{{ f.pagos_proveedores|pesos }}</td>
-      <td class="n" title="{% for o, p, v in f.detalle_impuestos %}{{ o }} {{ p }}: {{ v|pesos }}&#10;{% endfor %}">{{ f.impuestos|pesos }}</td>
-      <td class="n">{{ f.gastos_recurrentes|pesos }}</td>
-      <td class="n"><b class="{{ 'etiqueta crit' if f.saldo_final < 0 }}">{{ f.saldo_final|pesos }}</b></td></tr>
-    {% endfor %}
-  </table>
+<div class="encabezado">
+  <div><h1>Flujo de caja proyectado</h1><p class="sub">Qué entra y qué sale cada mes según los vencimientos registrados, los impuestos pendientes y el gasto promedio (<span class="nowrap">{{ promedio|pesos }}</span> al mes).</p></div>
 </div>
-<div class="tarjeta" style="max-width:720px">
+{% set meses_txt = ['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'] %}
+<div class="tarjeta tabla-scroll">
+  <form class="filtros"><div><label>Meses a proyectar</label><select name="meses">{% for n in [3, 6, 9, 12, 18, 24] + ([meses] if meses not in [3, 6, 9, 12, 18, 24] else []) %}<option value="{{ n }}" {{ 'selected' if n == meses }}>{{ n }} meses</option>{% endfor %}</select></div>
+    <button class="sutil">Filtrar</button></form>
+  <table class="flujo">
+    <thead><tr><th>Mes</th><th class="n">Cobros previstos</th><th class="n">Cobros vencidos</th><th class="n">Honorarios fijos</th>
+      <th class="n">Pagos a proveedores</th><th class="n">Impuestos</th><th class="n">Gastos recurrentes</th>
+      <th class="n suma">Entradas</th><th class="n">Salidas</th><th class="n saldo">Saldo final</th></tr></thead>
+    <tbody>
+    {# El saldo inicial de cada mes es el final del anterior: solo se muestra el de hoy #}
+    {% if filas %}<tr class="grupo"><td colspan="9">Saldo de caja y bancos hoy</td><td class="n saldo">{{ filas[0].saldo_inicial|pesos }}</td></tr>{% endif %}
+    {% for f in filas %}
+    <tr class="{{ 'negativo' if f.saldo_final < 0 }}"><td>{{ meses_txt[f.inicio.month - 1] }} {{ f.inicio.year }}</td>
+      <td class="n">{{ f.cobros|monto }}</td>
+      <td class="n{{ ' vencidos' if f.cobros_vencidos }}"{% if f.cobros_vencidos %} title="Facturas ya vencidas; se asume que se cobran este mes"{% endif %}>{{ f.cobros_vencidos|monto }}</td>
+      <td class="n">{{ f.retainers|monto }}</td>
+      <td class="n">{{ f.pagos_proveedores|monto }}</td>
+      <td class="n" title="{% for o, p, v in f.detalle_impuestos %}{{ o }} {{ p }}: {{ v|pesos }}&#10;{% endfor %}">{{ f.impuestos|monto }}</td>
+      <td class="n">{{ f.gastos_recurrentes|monto }}</td>
+      <td class="n suma">{{ f.entradas|monto }}</td><td class="n">{{ f.salidas|monto(salida=True) }}</td>
+      <td class="n saldo">{{ f.saldo_final|monto }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  <details class="nota como"><summary>Cómo se calcula</summary>
+    <p>Entradas: cartera por cobrar según su vencimiento (incluidas las certificaciones del socio gestor pendientes de transferir); las facturas ya vencidas se suponen cobradas en el primer mes, y los honorarios mensuales fijos de los clientes se suman desde el mes siguiente. Salidas: cuentas por pagar (menos las notas crédito de proveedores), impuestos pendientes según el calendario y el promedio mensual de los gastos de contado de los últimos tres meses, sin activos fijos.</p></details>
+</div>
+<div class="tarjeta hoja-estado proyeccion">
   <h2>Impuestos del año {{ proyeccion.anio }} (proyección al {{ proyeccion.corte|fecha }})</h2>
   <table class="liquidacion">
     <tr><td>Ingresos brutos a la fecha</td><td class="n">{{ proyeccion.ingresos_a_la_fecha|pesos }}</td></tr>
     <tr><td>Ingresos proyectados a diciembre (mismo ritmo)</td><td class="n">{{ proyeccion.ingresos_proyectados|pesos }}</td></tr>
     <tr><td>Tarifa SIMPLE que aplicaría</td><td class="n">{{ proyeccion.tarifa|pct }}</td></tr>
-    <tr class="res"><td>Impuesto SIMPLE estimado del año</td><td class="n">{{ proyeccion.simple_proyectado|pesos }}</td></tr>
+    <tr class="subtotal"><td>Impuesto SIMPLE estimado del año</td><td class="n">{{ proyeccion.simple_proyectado|pesos }}</td></tr>
     <tr><td>(−) Anticipos ya pagados</td><td class="n">{{ proyeccion.anticipos_pagados|pesos }}</td></tr>
-    <tr><td>SIMPLE pendiente de pagar en el año</td><td class="n">{{ proyeccion.simple_pendiente|pesos }}</td></tr>
+    <tr class="subtotal"><td>SIMPLE pendiente de pagar en el año</td><td class="n">{{ proyeccion.simple_pendiente|pesos }}</td></tr>
     <tr><td>IVA neto a la fecha (generado − descontable − reteIVA)</td><td class="n">{{ proyeccion.iva_neto_a_la_fecha|pesos }}</td></tr>
     <tr><td>IVA neto proyectado del año</td><td class="n">{{ proyeccion.iva_neto_proyectado|pesos }}</td></tr>
-    <tr class="res"><td>Carga tributaria total estimada (SIMPLE + IVA)</td><td class="n">{{ proyeccion.carga_total|pesos }}</td></tr>
+    <tr class="final"><td>Carga tributaria total estimada (SIMPLE + IVA)</td><td class="n">{{ proyeccion.carga_total|pesos }}</td></tr>
   </table>
   {% if not proyeccion.confiable %}<p class="nota">Con menos de 30 días de datos del año no se extrapola: se muestran los valores a la fecha.</p>{% endif %}
   {% if proyeccion.supera_limite %}<p class="mensaje critico">A este ritmo los ingresos alcanzarían las {{ SIMPLE_LIMITE_UVT|numero }} UVT del año, el límite general del SIMPLE: revise la permanencia en el régimen con el contador.</p>{% endif %}
