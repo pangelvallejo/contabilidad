@@ -123,6 +123,7 @@ def create_app(datos_dir=None, respaldo_automatico=False):
     app.jinja_env.filters["entrada"] = formato.entrada
     app.jinja_env.filters["pct"] = lambda v: f"{float(v) * 100:.1f}".replace(".", ",") + " %"
     app.jinja_env.filters["pct1"] = lambda v: "—" if v is None else f"{float(v):.1f}".replace(".", ",") + " %"
+    app.jinja_env.filters["legible"] = formato.legible  # historial: fechas, pesos, Sí/No y nombres de campo
 
     @app.teardown_appcontext
     def _cerrar(_exc):
