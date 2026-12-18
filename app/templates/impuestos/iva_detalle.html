@@ -1,10 +1,16 @@
 {% extends "base.html" %}
+{% from "_iconos.html" import descargar %}
 {% block titulo %}IVA bimestre {{ bim }} de {{ anio }}{% endblock %}
+{% block migas %}<a href="/impuestos/iva?anio={{ anio }}">IVA por bimestre {{ anio }}</a>{% endblock %}
 {% block contenido %}
 <div class="encabezado">
   <div><h1>IVA bimestre {{ bim }} ({{ nombre }}) {{ anio }}</h1><p class="sub">{{ r.inicio|fecha }} a {{ r.fin|fecha }}</p></div>
-  <div class="acciones"><a class="btn" href="?xlsx=1">Exportar a Excel</a></div>
+  <div class="acciones">
+    {% if bim > 1 %}<a class="btn sutil" href="/impuestos/iva/{{ anio }}/{{ bim - 1 }}">‹ Bimestre {{ bim - 1 }}</a>{% endif %}
+    {% if bim < 6 %}<a class="btn sutil" href="/impuestos/iva/{{ anio }}/{{ bim + 1 }}">Bimestre {{ bim + 1 }} ›</a>{% endif %}
+    <a class="btn" href="?xlsx=1">{{ descargar() }}Excel</a></div>
 </div>
+{% include "impuestos/_ciclo.html" %}
 <div class="rejilla k2">
   <div class="tarjeta"><h2>Liquidación</h2>
     <table class="liquidacion">
@@ -17,30 +23,36 @@
       <tr><td>(−) IVA descontable</td><td class="n">{{ r.iva_descontable|pesos }}</td></tr>
       <tr><td>(−) ReteIVA practicada por clientes</td><td class="n">{{ r.reteiva|pesos }}</td></tr>
       {% if r.saldo_favor_anterior %}<tr><td>(−) Saldo a favor del bimestre anterior</td><td class="n">{{ r.saldo_favor_anterior|pesos }}</td></tr>{% endif %}
-      <tr class="res"><td>{{ 'Saldo a pagar' if r.neto_con_arrastre >= 0 else 'Saldo a favor' }}</td><td class="n">{{ (r.neto_con_arrastre if r.neto_con_arrastre >= 0 else -r.neto_con_arrastre)|pesos }}</td></tr>
+      <tr class="final"><td>{{ 'Saldo a pagar' if r.neto_con_arrastre >= 0 else 'Saldo a favor' }}</td><td class="n">{{ (r.neto_con_arrastre if r.neto_con_arrastre >= 0 else -r.neto_con_arrastre)|pesos }}</td></tr>
       <tr><td>Valor para el recibo 2593 (múltiplo de mil)</td><td class="n">{{ r.a_pagar|pesos }}</td></tr>
     </table>
     {% if r.iva_no_descontable %}<p class="nota">IVA no descontable llevado como mayor valor del gasto: {{ r.iva_no_descontable|pesos }}</p>{% endif %}
   </div>
   <div class="tarjeta"><h2>ReteIVA del bimestre</h2>
-    {% if r.retenciones %}<div class="tabla-scroll"><table><tr><th>Factura</th><th>Cliente</th><th class="n">Valor</th><th>Certificado</th></tr>
-      {% for v in r.retenciones %}<tr><td><a href="/ventas/{{ v.id }}">{{ v.numero }}</a></td><td>{{ v.cliente.nombre }}</td>{% if v.tipo == 'NC' %}<td class="n">−{{ v.reteiva_reversada|pesos }}</td>
-        <td>Reversión por nota crédito de {{ v.referencia.numero if v.referencia else '' }}</td></tr>{% else %}<td class="n">{{ v.reteiva_valor|pesos }}</td>
-        <td>{{ 'Recibido' if v.cert_recibido else 'Pendiente' }}</td></tr>{% endif %}{% endfor %}</table></div>
+    {% if r.retenciones %}<div class="tabla-scroll"><table><thead><tr><th>Factura</th><th>Cliente</th><th class="n">Valor</th><th>Certificado</th></tr></thead>
+      {% set sr = namespace(v=0) %}
+      {% for v in r.retenciones %}{% set sr.v = sr.v + (-v.reteiva_reversada if v.tipo == 'NC' else v.reteiva_valor) %}<tr><td><a href="/ventas/{{ v.id }}">{{ v.numero }}</a></td><td class="nombre" title="{{ v.cliente.nombre }}">{{ v.cliente.nombre }}</td>{% if v.tipo == 'NC' %}<td class="n">{{ (-v.reteiva_reversada)|monto }}</td>
+        <td class="nota">Reversión por nota crédito de {{ v.referencia.numero if v.referencia else '' }}</td></tr>{% else %}<td class="n">{{ v.reteiva_valor|monto }}</td>
+        <td>{% if v.cert_recibido %}<span class="etiqueta ok">Recibido</span>{% else %}<span class="etiqueta adv">Pendiente</span>{% endif %}</td></tr>{% endif %}{% endfor %}
+      <tr class="total"><td colspan="2">Total</td><td class="n">{{ sr.v|pesos }}</td><td></td></tr></table></div>
     {% else %}<p class="vacio">Sin retenciones.</p>{% endif %}
   </div>
 </div>
-<div class="tarjeta tabla-scroll"><h2>IVA generado</h2>
-  {% if r.ventas %}<div class="tabla-scroll"><table><tr><th>Documento</th><th>Fecha</th><th>Cliente</th><th class="n">Base</th><th class="n">IVA</th></tr>
-    {% for v in r.ventas %}<tr><td><a href="/ventas/{{ v.id }}">{{ v.tipo }} {{ v.numero }}</a></td><td>{{ v.fecha|fecha }}</td><td>{{ v.cliente.nombre }}</td>
-      <td class="n">{{ (v.signo * v.ingreso)|pesos }}</td><td class="n">{{ (v.signo * v.iva)|pesos }}</td></tr>{% endfor %}</table></div>
+<div class="tarjeta"><h2>IVA generado</h2>
+  {% if r.ventas %}<div class="tabla-scroll"><table><thead><tr><th>Documento</th><th>Fecha</th><th>Cliente</th><th class="n">Base</th><th class="n">IVA</th></tr></thead>
+    {% set sv = namespace(base=0, iva=0) %}
+    {% for v in r.ventas %}{% set sv.base = sv.base + v.signo * v.ingreso %}{% set sv.iva = sv.iva + v.signo * v.iva %}<tr><td><a href="/ventas/{{ v.id }}">{{ v.tipo }} {{ v.numero }}</a></td><td class="f">{{ v.fecha|fecha }}</td><td class="nombre" title="{{ v.cliente.nombre }}">{{ v.cliente.nombre }}</td>
+      <td class="n">{{ (v.signo * v.ingreso)|monto }}</td><td class="n">{{ (v.signo * v.iva)|monto }}</td></tr>{% endfor %}
+    <tr class="total"><td colspan="3">Total</td><td class="n">{{ sv.base|pesos }}</td><td class="n">{{ sv.iva|pesos }}</td></tr></table></div>
   {% else %}<p class="vacio">Sin facturas en el bimestre.</p>{% endif %}
 </div>
-<div class="tarjeta tabla-scroll"><h2>IVA descontable</h2>
-  {% if r.gastos %}<div class="tabla-scroll"><table><tr><th>Fecha</th><th>Proveedor</th><th>Número</th><th>Categoría</th><th class="n">Base</th><th class="n">IVA</th><th class="n">Descontable</th></tr>
-    {% for g in r.gastos %}<tr><td>{{ g.fecha|fecha }}</td><td>{{ g.proveedor.nombre if g.proveedor else '—' }}</td><td><a href="/gastos/{{ g.id }}">{{ g.numero or '—' }}</a></td>
-      <td>{{ g.categoria.nombre }}</td><td class="n">{{ (g.signo * g.subtotal)|pesos }}</td><td class="n">{{ (g.signo * g.iva)|pesos }}</td>
-      <td class="n">{{ (g.signo * g.iva_desc_valor)|pesos }}</td></tr>{% endfor %}</table></div>
+<div class="tarjeta"><h2>IVA descontable</h2>
+  {% if r.gastos %}<div class="tabla-scroll"><table><thead><tr><th>Fecha</th><th>Proveedor</th><th>Número</th><th>Categoría</th><th class="n">Base</th><th class="n">IVA</th><th class="n">Descontable</th></tr></thead>
+    {% set sg = namespace(base=0, iva=0, desc=0) %}
+    {% for g in r.gastos %}{% set sg.base = sg.base + g.signo * g.subtotal %}{% set sg.iva = sg.iva + g.signo * g.iva %}{% set sg.desc = sg.desc + g.signo * g.iva_desc_valor %}<tr><td class="f">{{ g.fecha|fecha }}</td><td class="nombre" title="{{ g.proveedor.nombre if g.proveedor else '' }}">{{ g.proveedor.nombre if g.proveedor else '—' }}</td><td><a class="doc" href="/gastos/{{ g.id }}">{{ g.numero or '—' }}</a></td>
+      <td class="nowrap">{{ g.categoria.nombre }}</td><td class="n">{{ (g.signo * g.subtotal)|monto }}</td><td class="n">{{ (g.signo * g.iva)|monto }}</td>
+      <td class="n">{{ (g.signo * g.iva_desc_valor)|monto }}</td></tr>{% endfor %}
+    <tr class="total"><td colspan="4">Total</td><td class="n">{{ sg.base|pesos }}</td><td class="n">{{ sg.iva|pesos }}</td><td class="n">{{ sg.desc|pesos }}</td></tr></table></div>
   {% else %}<p class="vacio">Sin gastos en el bimestre.</p>{% endif %}
 </div>
 {% endblock %}

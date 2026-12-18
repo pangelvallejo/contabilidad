@@ -1,36 +1,58 @@
 {% extends "base.html" %}
+{% from "impuestos/_macros.html" import estado_pago with context %}
+{% from "_iconos.html" import subir, papelera %}
 {% block titulo %}Recibo 2593 {{ anio }}{% endblock %}
 {% block contenido %}
 <div class="encabezado">
   <div><h1>Recibo electrónico 2593 · {{ anio }}</h1>
     <p class="sub">Anticipo bimestral del impuesto unificado SIMPLE más el IVA del bimestre. Ingresos brutos por
-      {{ 'causación (fecha de factura)' if base == 'causacion' else 'caja (fecha de recaudo)' }}; se cambia en Configuración.
+      {{ 'causación (fecha de factura)' if base == 'causacion' else 'caja (fecha de recaudo)' }}.</p></div>
+  <div class="acciones">{% include "_anio.html" %}<a class="btn primario" href="/impuestos/recibos">{{ subir() }}Adjuntar formularios 2593 (PDF)</a></div>
+</div>
+{% include "impuestos/_ciclo.html" %}
+
+<div class="tarjeta tabla-scroll">
+  {% set ns_prox = namespace(b=None) %}
+  {% for r in recibos %}{% if ns_prox.b is none and r.total > 0 and r.pagado < r.total and (not r.vencimiento or r.vencimiento >= hoy) %}{% set ns_prox.b = r.bimestre %}{% endif %}{% endfor %}
+  <table class="recibos-2593">
+    <thead><tr><th>Bimestre</th><th>Vence</th><th class="n">Ingresos brutos</th><th class="n">Tarifa</th><th class="n">Anticipo SIMPLE</th>
+      <th class="n">IVA</th><th class="n">Total recibo</th><th class="n">Pagado</th><th>Estado</th></tr></thead>
+    {% for r in recibos %}
+    <tr{% if r.bimestre == ns_prox.b %} class="proximo" title="Próximo recibo por pagar"{% endif %}><td class="nowrap">{{ r.bimestre }}. {{ nombres(r.bimestre) }}</td><td class="f">{{ r.vencimiento|fecha }}</td>
+      <td class="n">{{ r.ingresos|monto }}</td><td class="n">{{ r.tarifa|pct }}</td>
+      <td class="n">{{ r.anticipo_simple|monto }}{% if r.aportes_pension %}<div class="nota">− {{ r.aportes_pension|pesos }} de aportes a pensión</div>{% endif %}</td><td class="n">{{ r.iva_a_pagar|monto }}</td>
+      <td class="n"><b>{{ r.total|monto }}</b></td>
+      <td class="n">{{ r.pagado|monto }}</td>
+      <td>{{ estado_pago(r.total, r.pagado, r.vencimiento, (r.pagos|map(attribute='fecha')|max) if r.pagos else None) }}</td></tr>
+    {% endfor %}
+    <tr class="total"><td colspan="2">Año</td><td class="n">{{ recibos|sum(attribute='ingresos')|pesos }}</td><td></td>
+      <td class="n">{{ recibos|sum(attribute='anticipo_simple')|pesos }}</td><td class="n">{{ recibos|sum(attribute='iva_a_pagar')|pesos }}</td>
+      <td class="n">{{ recibos|sum(attribute='total')|pesos }}</td><td class="n">{{ recibos|sum(attribute='pagado')|pesos }}</td><td></td></tr>
+  </table>
+  {% if pagos %}
+  <details class="nota pagos-2593"><summary>Pagos registrados ({{ pagos|length }})</summary>
+    <table>
+      <thead><tr><th>Bimestre</th><th>Fecha</th><th>Pagado desde</th><th>Formulario</th><th class="n">Valor</th><th class="acc"></th></tr></thead>
+      {% for p in pagos %}
+      <tr><td class="nowrap">{{ p.bimestre }}. {{ nombres(p.bimestre) }}</td><td class="f">{{ p.fecha|fecha }}</td><td class="nowrap">{{ p.banco.nombre if p.banco else '' }}</td>
+        <td>{% if p.archivo %}<a class="doc" href="/archivo/{{ p.archivo }}" target="_blank">{{ p.numero_formulario or 'ver PDF' }}</a>{% else %}<span class="doc">{{ p.numero_formulario or '' }}</span>{% endif %}</td>
+        <td class="n">{% if asientos.get(p.id) %}<a href="/contabilidad/asiento/{{ asientos[p.id] }}" title="Ver el asiento contable">{{ p.total|pesos }}</a>{% else %}{{ p.total|pesos }}{% endif %}</td>
+        <td class="acc"><form method="post" action="/impuestos/pago/{{ p.id }}/eliminar"><input type="hidden" name="volver" value="/impuestos/simple?anio={{ anio }}">
+          <button class="btn-icono" aria-label="Eliminar" title="Eliminar este pago" data-confirmar="¿Eliminar el pago de {{ p.total|pesos }} del {{ p.fecha|fecha }}?">{{ papelera() }}</button></form></td></tr>
+      {% endfor %}
+    </table>
+  </details>
+  {% endif %}
+  <details class="nota como"><summary>Cómo se calcula</summary>
+    <p>El anticipo es la tarifa bimestral sobre los ingresos brutos del bimestre, por
+      {{ 'causación (fecha de factura)' if base == 'causacion' else 'caja (fecha de recaudo)' }}; la base se cambia en Configuración.
+      El IVA es el valor del recibo según la pantalla IVA por bimestre.
       {% if base == 'caja' %}Los anticipos de clientes cuentan cuando se cruzan con la factura, no cuando se reciben
       (criterio del art. 27 E.T. para lo recibido por anticipado; confírmelo con su contador), y las certificaciones
       de cuentas en participación reconocidas desde un 2593, o que el 2593 registrado del bimestre ya incluyó sin
       estar pagadas, cuentan en el bimestre declarado, no cuando paga el gestor (las que importó una versión anterior
-      en años ya cerrados siguen contando con el pago).{% endif %}</p></div>
-  <div class="acciones"><a class="btn primario" href="/impuestos/recibos">Adjuntar formularios 2593 (PDF)</a><a class="btn" href="/impuestos/f260?anio={{ anio }}">Declaración anual SIMPLE</a></div>
-</div>
-<form class="filtros"><div><label>Año</label><input type="number" name="anio" value="{{ anio }}" style="width:90px"></div><button>Ver</button></form>
-
-<div class="tarjeta tabla-scroll">
-  <table>
-    <tr><th>Bimestre</th><th>Vence</th><th class="n">Ingresos brutos</th><th class="n">Tarifa</th><th class="n">Anticipo SIMPLE</th>
-      <th class="n">IVA</th><th class="n">Total recibo</th><th class="n">Pagado</th></tr>
-    {% for r in recibos %}
-    <tr><td>{{ r.bimestre }}. {{ nombres(r.bimestre) }}</td><td>{{ r.vencimiento|fecha }}</td>
-      <td class="n">{{ r.ingresos|pesos }}</td><td class="n">{{ r.tarifa|pct }}</td>
-      <td class="n">{{ r.anticipo_simple|pesos }}{% if r.aportes_pension %}<div class="nota">− {{ r.aportes_pension|pesos }} de aportes a pensión</div>{% endif %}</td><td class="n">{{ r.iva_a_pagar|pesos }}</td>
-      <td class="n"><b>{{ r.total|pesos }}</b></td>
-      <td class="n">{% for p in r.pagos %}<span class="etiqueta ok" title="{{ p.fecha|fecha }} · {{ p.banco.nombre }}">{{ p.total|pesos }}</span>
-        <form method="post" action="/impuestos/pago/{{ p.id }}/eliminar" style="display:inline"><input type="hidden" name="volver" value="/impuestos/simple?anio={{ anio }}">
-          <button class="peq peligro" data-confirmar="¿Eliminar este pago?">×</button></form>{% endfor %}</td></tr>
-    {% endfor %}
-    <tr class="total"><td colspan="2">Año</td><td class="n">{{ recibos|sum(attribute='ingresos')|pesos }}</td><td></td>
-      <td class="n">{{ recibos|sum(attribute='anticipo_simple')|pesos }}</td><td class="n">{{ recibos|sum(attribute='iva_a_pagar')|pesos }}</td>
-      <td class="n">{{ recibos|sum(attribute='total')|pesos }}</td><td class="n">{{ recibos|sum(attribute='pagado')|pesos }}</td></tr>
-  </table>
+      en años ya cerrados siguen contando con el pago).{% endif %}</p>
+  </details>
 </div>
 
 <div class="rejilla k2">
@@ -40,25 +62,25 @@
     <input type="hidden" name="formulario" value="2593"><input type="hidden" name="anio" value="{{ anio }}">
     <input type="hidden" name="volver" value="/impuestos/simple?anio={{ anio }}">
     <div class="campos">
-      <div><label>Bimestre</label><select name="bimestre" id="bim">{% for r in recibos %}<option value="{{ r.bimestre }}" data-simple="{{ r.anticipo_simple }}" data-iva="{{ r.iva_a_pagar }}">{{ r.bimestre }}. {{ nombres(r.bimestre) }}</option>{% endfor %}</select></div>
+      <div><label>Bimestre</label><select name="bimestre" id="bim">{% for r in recibos %}<option value="{{ r.bimestre }}" data-simple="{{ r.anticipo_simple }}" data-iva="{{ r.iva_a_pagar }}" {{ 'selected' if r.bimestre == ns_prox.b }}>{{ r.bimestre }}. {{ nombres(r.bimestre) }}</option>{% endfor %}</select></div>
       <div><label>Fecha de pago</label><input type="date" name="fecha" value="{{ hoy.isoformat() }}"></div>
-      <div><label>Valor anticipo SIMPLE</label><input class="n" name="valor_simple" id="vs"></div>
-      <div><label>Valor IVA</label><input class="n" name="valor_iva" id="vi"></div>
+      <div><label>Valor anticipo SIMPLE</label><div class="pesos"><input class="n" inputmode="decimal" name="valor_simple" id="vs"></div></div>
+      <div><label>Valor IVA</label><div class="pesos"><input class="n" inputmode="decimal" name="valor_iva" id="vi"></div></div>
       <div><label>Pagado desde</label><select name="banco_id">{% for b in bancos %}<option value="{{ b.id }}">{{ b.nombre }}</option>{% endfor %}</select></div>
       <div><label>Número del formulario</label><input name="numero_formulario"></div>
-      <div><label>Aportes a pensión descontados</label><input class="n" name="aportes_pension" placeholder="0"></div>
-      <div><label>ICA consolidado incluido (informativo)</label><input class="n" name="componente_ica" placeholder="0"></div>
-      <div><label>Ingresos declarados (informativo)</label><input class="n" name="ingresos_declarados"></div>
+      <div><label>Aportes a pensión descontados</label><div class="pesos"><input class="n" inputmode="decimal" name="aportes_pension" placeholder="0"></div></div>
+      <div><label>ICA consolidado incluido (informativo)</label><div class="pesos"><input class="n" inputmode="decimal" name="componente_ica" placeholder="0"></div></div>
+      <div><label>Ingresos declarados (informativo)</label><div class="pesos"><input class="n" inputmode="decimal" name="ingresos_declarados"></div></div>
       <div class="campo ancho"><label>Recibo (PDF)</label><input type="file" name="archivo" accept=".pdf"></div>
     </div>
-    <button class="primario">Registrar pago</button>
     <p class="nota">Ajuste los valores a lo que efectivamente pagó en el portal de la DIAN. Si el recibo descontó aportes a pensión (art. 903 par. 4 E.T.), el anticipo es lo pagado después del descuento y los aportes se indican aparte: el F260 los resta del impuesto del año.</p>
+    <div class="botonera"><button>Registrar pago</button></div>
   </form>
   <div class="tarjeta">
     <h2>Tarifas bimestrales · actividades profesionales y de consultoría</h2>
     <p class="nota">Art. 908 E.T. numeral 3, Ley 2155 de 2021 (vigente por la Sentencia C-540 de 2023). UVT {{ anio }}: {{ uvt|pesos }}.</p>
     <table>
-      <tr><th>Ingresos brutos del bimestre</th><th class="n">Tarifa</th></tr>
+      <thead><tr><th>Ingresos brutos del bimestre</th><th class="n">Tarifa</th></tr></thead>
       {% set ns = namespace(desde=0) %}
       {% for hasta, t in tabla %}<tr><td>{{ ns.desde|numero }} a {{ hasta|numero }} UVT ({{ (hasta * uvt)|pesos }})</td><td class="n">{{ t|pct }}</td></tr>{% set ns.desde = hasta %}{% endfor %}
     </table>
@@ -69,7 +91,8 @@
 {% block scripts %}
 <script>
 const bim = document.getElementById('bim');
-const llenar = () => { const o = bim.selectedOptions[0]; document.getElementById('vs').value = parseFloat(o.dataset.simple); document.getElementById('vi').value = parseFloat(o.dataset.iva); };
+const miles = v => { const n = parseFloat(v); return isNaN(n) ? '' : n.toLocaleString('es-CO', {maximumFractionDigits: 2}); };
+const llenar = () => { const o = bim.selectedOptions[0]; document.getElementById('vs').value = miles(o.dataset.simple); document.getElementById('vi').value = miles(o.dataset.iva); };
 bim.addEventListener('change', llenar); llenar();
 </script>
 {% endblock %}
