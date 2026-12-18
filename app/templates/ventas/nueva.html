@@ -1,9 +1,12 @@
 {% extends "base.html" %}
 {% block titulo %}Registro manual de venta{% endblock %}
+{% block migas %}<a href="/ventas">Facturas de venta</a>{% endblock %}
 {% block contenido %}
-<h1>Registrar factura sin XML</h1>
-<p class="sub">Úselo solo si no tiene el XML. Lo recomendado es <a href="/ventas/importar">importar el XML</a>, que trae el CUFE y evita errores.</p>
-<form class="tarjeta" method="post" enctype="multipart/form-data">
+<div class="encabezado">
+  <div><h1>Registrar factura sin XML</h1>
+    <p class="sub">Úselo solo si no tiene el XML. Lo recomendado es <a href="/ventas/importar">importar el XML</a>, que trae el CUFE y evita errores.</p></div>
+</div>
+<form class="tarjeta venta-nueva" method="post" enctype="multipart/form-data">
   <div class="campos">
     <div><label>Tipo</label><select name="tipo" id="tipo">
       {% for k, n in [('FV','Factura de venta'),('NC','Nota crédito'),('ND','Nota débito')] %}<option value="{{ k }}" {{ 'selected' if form.get('tipo') == k }}>{{ n }}</option>{% endfor %}</select></div>
@@ -18,24 +21,24 @@
       <option value="">—</option>{% for f in facturas %}<option value="{{ f.id }}" {{ 'selected' if form.get('referencia_id') == f.id|string }}>{{ f.numero }} · {{ f.cliente.nombre }} · {{ f.total|pesos }}</option>{% endfor %}</select></div>
     <div class="campo ancho"><label>Asunto / caso (opcional)</label><select name="asunto_id"><option value="">— ninguno —</option>{% for a in asuntos %}<option value="{{ a.id }}" data-cliente="{{ a.cliente_id }}" {{ 'selected' if form.get('asunto_id') == a.id|string }}>{{ a.cliente.nombre }} · {{ a.nombre }}</option>{% endfor %}</select></div>
     <div class="campo ancho"><label>Descripción del servicio</label><input name="descripcion" value="{{ form.get('descripcion') or 'Honorarios profesionales' }}"></div>
-    <div><label>Base (antes de IVA)</label><input class="n" name="base" id="base" value="{{ form.get('base', '') }}" required inputmode="decimal"></div>
-    <div><label>IVA {{ (tarifa_iva*100)|int }}%</label><input class="n" name="iva" id="iva" value="{{ form.get('iva', '') }}" inputmode="decimal"></div>
-    <div><label>Total</label><input class="n" id="total" disabled></div>
+    <div><label>Base (antes de IVA)</label><div class="pesos"><input class="n" name="base" id="base" value="{{ form.get('base', '') }}" required inputmode="decimal" placeholder="0"></div></div>
+    <div><label>IVA {{ (tarifa_iva*100)|int }}%</label><div class="pesos"><input class="n" name="iva" id="iva" value="{{ form.get('iva', '') }}" inputmode="decimal" placeholder="0"></div></div>
+    <div><label>Total</label><output id="total" class="total-venta">$ 0</output></div>
     <div><label>CUFE (opcional)</label><input name="cufe"></div>
     <div><label>PDF de la factura (opcional)</label><input type="file" name="pdf" accept=".pdf"></div>
     <div class="campo ancho"><label>Notas</label><textarea name="notas" rows="2"></textarea></div>
   </div>
-  <button class="primario">Guardar</button>
+  <div class="botonera"><button class="primario">Guardar</button><a class="btn" href="/ventas">Cancelar</a></div>
 </form>
 {% endblock %}
 {% block scripts %}
 <script>
-const num = v => { v = String(v || '').trim(); if (v.includes(',')) v = v.replace(/\./g, '').replace(',', '.'); else if ((v.match(/\./g) || []).length > 1 || /\.\d{3}$/.test(v)) v = v.replace(/\./g, ''); return parseFloat(v) || 0; };
 const fmt = v => v.toLocaleString('es-CO', {minimumFractionDigits: Number.isInteger(v) ? 0 : 2, maximumFractionDigits: 2});
 const base = document.getElementById('base'), iva = document.getElementById('iva'), total = document.getElementById('total');
 base.addEventListener('input', () => { iva.value = Math.round(num(base.value) * {{ tarifa_iva }}); calc(); });
 iva.addEventListener('input', calc);
-function calc() { total.value = fmt(num(base.value) + num(iva.value)); }
+function calc() { total.textContent = '$ ' + fmt(num(base.value) + num(iva.value)); }
+calc();
 document.getElementById('tipo').addEventListener('change', e => {
   document.getElementById('ref').style.display = e.target.value === 'NC' ? '' : 'none';
 });

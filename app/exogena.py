@@ -12,6 +12,7 @@ from sqlalchemy.orm import joinedload, selectinload
 from . import cartera, contab
 from .models import (CERO, Asiento, CertificacionParticipacion, ContratoParticipacion, DocumentoVenta, Gasto, Movimiento,
                      OtroIngreso, Tercero)
+from .formato import plural
 from .reportes import saldo_cuenta
 
 COL_TERCERO = ["Tipo de documento", "Número identificación", "DV", "Primer apellido", "Segundo apellido",
@@ -73,6 +74,13 @@ def generar(session, anio):
         clave = (g.categoria.concepto_exogena, g.proveedor_id)
         f1001[clave][0] += g.signo * (g.total - g.iva)
         f1001[clave][1] += g.signo * (g.iva - g.iva_desc_valor)
+    # PILA: aportes a seguridad social y parafiscales por administradora (sin los intereses de mora)
+    from .models import LineaPila, PlanillaPila
+    concepto_pila = {"pension": "5012", "salud": "5011", "arl": "5011", "ccf": "5010", "sena": "5010", "icbf": "5010"}
+    for l in (session.query(LineaPila).join(PlanillaPila).filter(PlanillaPila.fecha.between(inicio, fin),
+                                                                 LineaPila.tercero_id.isnot(None))):
+        if l.subsistema in concepto_pila:
+            f1001[(concepto_pila[l.subsistema], l.tercero_id)][0] += l.empleador + l.trabajador
     # El prevalidador no acepta valores negativos: una NC mayor que los pagos del año se trunca en cero y se avisa
     negativos_1001 = sorted({t for (_, t), v in f1001.items() if v[0] < 0 or v[1] < 0})
     for v in f1001.values():
@@ -181,12 +189,12 @@ def generar(session, anio):
     if sin_proveedor:
         from .formato import pesos
         total = sum((g.total for g in sin_proveedor), CERO)
-        incompletos.append(_aviso(f"{len(sin_proveedor)} gasto(s) por {pesos(total)} sin proveedor "
+        incompletos.append(_aviso(f"{plural(len(sin_proveedor), 'gasto')} por {pesos(total)} sin proveedor "
                                   "(indíquelo en cada gasto para incluirlos en el 1001)", f"/gastos?anio={anio}"))
     if nc_sueltas:
         from .formato import pesos
         total = sum((nc.total for nc in nc_sueltas), CERO)
-        incompletos.append(_aviso(f"{len(nc_sueltas)} nota(s) crédito de proveedor por {pesos(total)} sin factura "
+        incompletos.append(_aviso(f"{plural(len(nc_sueltas), 'nota crédito', 'notas crédito')} de proveedor por {pesos(total)} sin factura "
                                   "asociada (indíquela en cada nota para que el 1009 quede exacto)", f"/gastos?anio={anio}"))
     if saldo_socio > 0 and socio is None:
         from .formato import pesos
@@ -200,12 +208,12 @@ def generar(session, anio):
     if sin_tercero:
         from .formato import pesos
         total = sum((oi.valor for oi in sin_tercero), CERO)
-        incompletos.append(_aviso(f"{len(sin_tercero)} ingreso(s) sin factura por {pesos(total)} sin tercero "
+        incompletos.append(_aviso(f"{plural(len(sin_tercero), 'ingreso')} sin factura por {pesos(total)} sin tercero "
                                   "(indíquelo en Bancos → Ingresos sin factura)", f"/bancos/ingresos?anio={anio}"))
     if nc_otro_anio:
         from .formato import pesos
         total = sum((nc.total for nc in nc_otro_anio), CERO)
-        incompletos.append(_aviso(f"{len(nc_otro_anio)} nota(s) crédito de proveedor por {pesos(total)} sobre facturas "
+        incompletos.append(_aviso(f"{plural(len(nc_otro_anio), 'nota crédito', 'notas crédito')} de proveedor por {pesos(total)} sobre facturas "
                                   "de años anteriores: no se restan del 1001 de este año (revise con el contador si "
                                   "corresponde corregir el 1001 del año de la factura)", f"/gastos?anio={anio}", falta=()))
     for t in negativos_1001:

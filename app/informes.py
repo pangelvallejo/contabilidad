@@ -32,6 +32,7 @@ CONCEPTOS_FLUJO = [
     ("clientes", "Recaudos de clientes", "operacion"),
     ("otros_ingresos", "Otros ingresos recibidos (intereses, reintegros)", "operacion"),
     ("proveedores", "Pagos a proveedores y gastos (incluido su IVA)", "operacion"),
+    ("empleados", "Pagos a empleados, seguridad social y parafiscales", "operacion"),
     ("impuestos", "Impuestos pagados (recibos 2593, declaraciones)", "operacion"),
     ("activos", "Compra de activos fijos", "inversion"),
     ("socios", "Socios: aportes, préstamos y reembolsos", "financiacion"),
@@ -46,7 +47,8 @@ PREFIJOS_FLUJO = [("1355", "impuestos"), ("1330", "proveedores"), ("13", "client
 # Los asientos que genera el programa se clasifican por su origen (más fiable que la cuenta: el IVA de una
 # compra de contado es parte del pago al proveedor, no un impuesto pagado).
 ORIGEN_FLUJO = {"recaudo": "clientes", "otroingreso": "otros_ingresos", "gasto": "proveedores",
-                "pagogasto": "proveedores", "impuesto": "impuestos", "pagoparticipacion": "clientes"}
+                "pagogasto": "proveedores", "impuesto": "impuestos", "pagoparticipacion": "clientes", "pila": "empleados",
+                "pagonomina": "empleados"}
 ACTIVIDADES = [("operacion", "Actividades de operación"), ("inversion", "Actividades de inversión"),
                ("financiacion", "Actividades de financiación"), ("otros", "Otros movimientos")]
 
@@ -340,11 +342,13 @@ def indicadores(session, anio: int, corte: date | None = None):
          "formato": "pesos", "ayuda": f"Ingresos de {anio} divididos por los meses transcurridos."},
         {"grupo": "Rentabilidad", "nombre": "Punto de equilibrio mensual", "valor": gasto_mensual.quantize(Decimal("1")),
          "formato": "pesos", "ayuda": "Gasto promedio mensual: lo mínimo que hay que facturar al mes para no perder."},
-        {"grupo": "Liquidez", "nombre": "Razón corriente", "valor": (activo_corriente / pasivo_corriente).quantize(Decimal("0.01")) if pasivo_corriente else None,
+        {"grupo": "Liquidez y endeudamiento", "nombre": "Razón corriente", "valor": (activo_corriente / pasivo_corriente).quantize(Decimal("0.01")) if pasivo_corriente else None,
          "formato": "veces", "ayuda": "Activo corriente / pasivo corriente. Mayor que 1 significa que hay con qué pagar lo que vence pronto."},
-        {"grupo": "Liquidez", "nombre": "Efectivo disponible", "valor": efectivo, "formato": "pesos", "ayuda": "Caja y bancos a la fecha."},
-        {"grupo": "Liquidez", "nombre": "Meses de gastos cubiertos", "valor": (efectivo / gasto_mensual).quantize(Decimal("0.1")) if gasto_mensual else None,
+        {"grupo": "Liquidez y endeudamiento", "nombre": "Efectivo disponible", "valor": efectivo, "formato": "pesos", "ayuda": "Caja y bancos a la fecha."},
+        {"grupo": "Liquidez y endeudamiento", "nombre": "Meses de gastos cubiertos", "valor": (efectivo / gasto_mensual).quantize(Decimal("0.1")) if gasto_mensual else None,
          "formato": "veces", "ayuda": "Efectivo / gasto promedio mensual: cuántos meses aguanta el despacho sin facturar."},
+        {"grupo": "Liquidez y endeudamiento", "nombre": "Endeudamiento", "valor": _pct(bg["pasivo"], bg["activo"]), "formato": "pct",
+         "ayuda": "Pasivo / activo."},
         {"grupo": "Cartera", "nombre": "Días promedio de cobro (DSO)", "valor": dso, "formato": "dias",
          "ayuda": "Cartera pendiente (sin IVA) / ingreso diario promedio. Cuántos días tardan en pagarle en promedio."},
         {"grupo": "Cartera", "nombre": "Cartera vencida sobre total", "valor": _pct(vencida, cartera_total), "formato": "pct",
@@ -353,8 +357,6 @@ def indicadores(session, anio: int, corte: date | None = None):
          "formato": "pct", "ayuda": "Impuestos proyectados del año sobre los ingresos proyectados."},
         {"grupo": "Impuestos", "nombre": "Tarifa SIMPLE aplicable", "valor": (proy.tarifa * 100).quantize(Decimal("0.1")), "formato": "pct",
          "ayuda": "Según los ingresos proyectados del año (art. 908 E.T.)."},
-        {"grupo": "Estructura", "nombre": "Endeudamiento", "valor": _pct(bg["pasivo"], bg["activo"]), "formato": "pct",
-         "ayuda": "Pasivo / activo."},
     ]
 
 

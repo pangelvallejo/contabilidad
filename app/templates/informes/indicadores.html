@@ -1,18 +1,29 @@
 {% extends "base.html" %}
 {% block titulo %}Indicadores{% endblock %}
 {% block contenido %}
-<h1>Indicadores financieros</h1>
-<p class="sub">Año {{ anio }} al {{ corte|fecha_larga }}. Pase el cursor sobre cada indicador para ver cómo se calcula.</p>
-<form class="filtros"><div><label>Año</label><input type="number" name="anio" value="{{ anio }}" style="width:90px"></div><div><label>Corte</label><input type="date" name="corte" value="{{ corte }}"></div><button>Ver</button></form>
-{% for grupo, items in grupos %}
-<div class="tarjeta"><h2>{{ grupo }}</h2>
-  <div class="rejilla k4">
-    {% for i in items %}
-    <div class="kpi" title="{{ i.ayuda }}"><div class="etq">{{ i.nombre }}</div>
-      <div class="val">{% if i.valor is none %}—{% elif i.formato == 'pct' %}{{ i.valor|pct1 }}{% elif i.formato == 'pesos' %}{{ i.valor|pesos }}{% elif i.formato == 'dias' %}{{ i.valor }} días{% elif i.valor is number %}{{ i.valor|numero }}{% else %}{{ i.valor }}{% endif %}</div>
-      <div class="det">{{ i.ayuda }}</div></div>
-    {% endfor %}
-  </div>
+<div class="encabezado">
+  <div><h1>Indicadores financieros</h1><p class="sub">Año {{ anio }} al {{ corte|fecha_larga }}. Pase el cursor sobre cada indicador para ver cómo se calcula.</p></div>
+  <div class="acciones"><form class="filtros en-acciones">{% include "_anio.html" %}<label for="corte">Corte</label><input type="date" id="corte" name="corte" value="{{ corte }}"><button class="sutil">Filtrar</button></form></div>
 </div>
+{# Cada grupo en su franja, con tantas columnas como indicadores (máximo 4; 6 se reparten en dos filas de 3).
+   Los grupos de dos indicadores (Cartera, Impuestos) van lado a lado. #}
+{% macro franja(grupo, items) %}
+<h2 class="titulo-seccion">{{ grupo }}</h2>
+<div class="franja indicadores" style="--cols:{{ 3 if items|length > 4 else items|length }}">
+  {% for i in items %}
+  {% set sin_dato = 'Sin datos de ' ~ (anio - 1) ~ ' para comparar' if 'anterior' in (i.nombre ~ i.ayuda)|lower else 'Sin datos suficientes al corte' %}
+  <div class="kpi" title="{{ i.ayuda }}"><div class="etq">{{ i.nombre }}</div>
+    <div class="val{{ ' cero' if i.valor is none }}">{% if i.valor is none %}—{% elif i.formato == 'pct' %}{{ i.valor|pct1 }}{% elif i.formato == 'pesos' %}{{ i.valor|pesos }}{% elif i.formato == 'dias' %}{{ i.valor }} días{% elif i.valor is number %}{{ i.valor|numero }}{% else %}{{ i.valor }}{% endif %}</div>
+    <div class="det">{{ sin_dato if i.valor is none else i.ayuda }}</div></div>
+  {% endfor %}
+</div>
+{% endmacro %}
+{% set ns = namespace(pendiente=none) %}
+{% for grupo, items in grupos %}
+  {% if items|length == 2 %}
+    {% if ns.pendiente %}<div class="rejilla k2 indicadores"><div>{{ franja(ns.pendiente[0], ns.pendiente[1]) }}</div><div>{{ franja(grupo, items) }}</div></div>{% set ns.pendiente = none %}
+    {% elif loop.nextitem and loop.nextitem[1]|length == 2 %}{% set ns.pendiente = (grupo, items) %}
+    {% else %}{{ franja(grupo, items) }}{% endif %}
+  {% else %}{{ franja(grupo, items) }}{% endif %}
 {% endfor %}
 {% endblock %}

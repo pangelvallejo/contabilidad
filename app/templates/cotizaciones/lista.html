@@ -1,29 +1,44 @@
 {% extends "base.html" %}
+{% from "_iconos.html" import descargar %}
 {% block titulo %}Cotizaciones{% endblock %}
 {% block contenido %}
+{% set tonos = {'borrador': 'var(--texto-3)', 'enviada': 'var(--adv)', 'aceptada': 'var(--ok)', 'rechazada': 'var(--crit)', 'facturada': 'var(--acento-2)'} %}
 <div class="encabezado">
-  <div><h1>Cotizaciones y propuestas de honorarios {{ anio }}</h1><p class="sub">Prepare la propuesta, envíela en PDF y, cuando el cliente acepte, facture en el software de la DIAN y márquela como facturada.</p></div>
+  <div><h1>Cotizaciones y propuestas de honorarios {{ anio }}</h1><p class="sub">Prepare la propuesta, envíela en PDF y, cuando el cliente acepte, facture y márquela como facturada.</p></div>
   <div class="acciones"><a class="btn primario" href="/cotizaciones/nueva">Nueva cotización</a></div>
 </div>
-<div class="rejilla k4" style="margin-bottom:18px">
+<div class="franja de-ingresos" style="--cols:5">
   {% for k, n in estados.items() %}{% set r = resumen.get(k) %}
-  <a class="kpi" href="?anio={{ anio }}&estado={{ k }}" style="text-decoration:none;color:inherit"><div class="etq">{{ n }}</div><div class="val">{{ r[0] if r else 0 }}</div><div class="det">{{ r[1]|pesos if r else '' }}</div></a>
+  <a class="kpi{{ ' activo' if estado == k }}" style="--tono:{{ tonos[k] }}" href="{{ url_con(estado=None if estado == k else k) }}"
+     title="{{ 'Quitar el filtro' if estado == k else 'Ver solo las cotizaciones en estado ' ~ n|lower }}">
+    <div class="etq">{{ n }} · {{ r[0] if r else 0 }}</div>
+    <div class="val{{ ' cero' if not r }}">{{ (r[1] if r else 0)|pesos }}</div>
+    <div class="det">{{ 'Mostrando solo estas · quitar filtro' if estado == k else 'honorarios sin IVA' }}</div></a>
   {% endfor %}
 </div>
-<form class="filtros"><div><label>Año</label><input type="number" name="anio" value="{{ anio }}" style="width:90px"></div>
-  <div><label>Estado</label><select name="estado"><option value="">Todos</option>{% for k, n in estados.items() %}<option value="{{ k }}" {{ 'selected' if estado == k }}>{{ n }}</option>{% endfor %}</select></div><button>Ver</button></form>
 <div class="tarjeta tabla-scroll">
+  <form class="filtros">{% include "_anio.html" %}
+    <div><label>Estado</label><select name="estado"><option value="">Todos</option>{% for k, n in estados.items() %}<option value="{{ k }}" {{ 'selected' if estado == k }}>{{ n }}</option>{% endfor %}</select></div>
+    <button class="sutil">Filtrar</button></form>
   {% if cots %}
-  <table>
-    <tr><th>Número</th><th>Fecha</th><th>Cliente</th><th>Título</th><th>Estado</th><th>Vence</th><th class="n">Honorarios</th><th class="n">Total con IVA</th><th></th></tr>
+  <table class="cotizaciones">
+    <thead><tr><th>Número</th><th>Fecha</th><th>Cliente</th><th>Título</th><th>Estado</th><th>Vence</th><th class="n">Honorarios</th><th class="n">Total con IVA</th><th class="acc"></th></tr></thead>
     {% for c in cots %}
-    <tr><td><a href="/cotizaciones/{{ c.id }}">{{ c.numero }}</a></td><td>{{ c.fecha|fecha }}</td><td>{{ c.cliente.nombre }}</td><td>{{ c.titulo[:60] }}</td>
+    <tr><td><a href="/cotizaciones/{{ c.id }}">{{ c.numero }}</a></td><td class="f">{{ c.fecha|fecha }}</td>
+      <td class="nombre" title="{{ c.cliente.nombre }}">{{ c.cliente.nombre }}</td><td class="nombre titulo" title="{{ c.titulo }}">{{ c.titulo }}</td>
       <td><span class="etiqueta {{ {'borrador': 'Nota', 'enviada': 'adv', 'aceptada': 'ok', 'rechazada': 'crit', 'facturada': 'ok'}[c.estado] }}">{{ estados[c.estado] }}</span></td>
-      <td>{{ c.vence|fecha }}{% if c.estado == 'enviada' and c.vence < hoy %} <span class="etiqueta crit">vencida</span>{% endif %}</td>
-      <td class="n">{{ c.subtotal|pesos }}</td><td class="n">{{ c.total|pesos }}</td>
-      <td><a class="btn peq" href="/cotizaciones/{{ c.id }}/pdf">PDF</a></td></tr>
+      <td class="f">{% if c.estado == 'enviada' and c.vence < hoy %}<span class="vencida" title="La propuesta venció sin respuesta">{{ c.vence|fecha }}</span>{% else %}{{ c.vence|fecha }}{% endif %}</td>
+      <td class="n">{{ c.subtotal|monto }}</td><td class="n">{{ c.total|monto }}</td>
+      <td class="acc"><a class="btn peq" href="/cotizaciones/{{ c.id }}/pdf">{{ descargar() }}PDF</a></td></tr>
     {% endfor %}
+    <tr class="total"><td colspan="6">Total</td><td class="n">{{ cots|sum(attribute='subtotal')|pesos }}</td><td class="n">{{ cots|sum(attribute='total')|pesos }}</td><td></td></tr>
   </table>
-  {% else %}<p class="vacio">Sin cotizaciones en {{ anio }}.</p>{% endif %}
+  {% elif estado %}
+  <div class="vacio"><b>No hay cotizaciones en estado «{{ estados[estado]|lower }}» en {{ anio }}</b><span>Pruebe con otro año o estado.</span>
+    <a class="btn sutil" href="?anio={{ anio }}">Quitar filtros</a></div>
+  {% else %}
+  <div class="vacio"><b>No hay cotizaciones en {{ anio }}</b><span>Prepare una propuesta de honorarios y envíela al cliente en PDF.</span>
+    <a class="btn" href="/cotizaciones/nueva">Nueva cotización</a></div>
+  {% endif %}
 </div>
 {% endblock %}

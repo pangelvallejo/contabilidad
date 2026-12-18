@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% from "_iconos.html" import clip, papelera %}
+{% block titulo %}PILA {{ p.numero }}{% endblock %}
+{% block migas %}<a href="/pila/?anio={{ p.fecha.year }}">Seguridad social (PILA) {{ p.fecha.year }}</a> › {{ p.numero }}{% endblock %}
+{% block contenido %}
+<div class="encabezado">
+  <div><h1>Planilla {{ p.numero }}</h1>
+    <p class="sub">Salud {{ p.periodo_salud }} · pensión {{ p.periodo_pension }} · pagada el {{ p.fecha|fecha_larga }} desde {{ p.banco.nombre }}{% if p.exonerado %} · exonerada de salud del empleador y parafiscales (art. 114-1 E.T.){% endif %}</p></div>
+  <div class="acciones">{% if p.archivo %}<a class="btn" href="/archivo/{{ p.archivo }}" target="_blank">{{ clip() }}Planilla en PDF</a>{% endif %}{% if asiento %}<a class="btn" href="/contabilidad/diario?desde={{ p.fecha }}&hasta={{ p.fecha }}">Ver asiento</a>{% endif %}</div>
+</div>
+
+<div class="franja" style="--cols:4">
+  <div class="kpi"><div class="etq">Total pagado</div><div class="val">{{ p.total|pesos }}</div><div class="det">{{ p.empleados }} empleado(s) · nómina {{ p.total_nomina|pesos }}</div></div>
+  <div class="kpi" style="--tono: var(--crit)"><div class="etq">Aportes del empleador</div><div class="val">{{ p.empleador|pesos }}</div><div class="det">Pensión {{ p.pension_empleador|pesos }}</div></div>
+  <div class="kpi" style="--tono: var(--texto-3)"><div class="etq">Aportes del trabajador</div><div class="val">{{ p.trabajador|pesos }}</div><div class="det">Descontados del salario</div></div>
+  <div class="kpi" style="--tono: var(--adv)"><div class="etq">Intereses de mora</div><div class="val {{ 'cero' if not p.mora }}">{{ p.mora|pesos }}</div></div>
+</div>
+
+<div class="tarjeta tabla-scroll">
+  <h2>Aportes por administradora</h2>
+  <table>
+    <thead><tr><th>Subsistema</th><th>Administradora</th><th>Cuenta</th><th class="n">Empleador</th><th class="n">Trabajador</th><th class="n">Mora</th><th class="n">Total</th></tr></thead>
+    {% for l in p.lineas %}
+    <tr><td>{{ nombres.get(l.subsistema, l.subsistema) }}</td><td class="nombre" title="{{ l.nombre }}">{% if l.tercero %}<a href="/terceros/{{ l.tercero_id }}">{{ l.nombre }}</a>{% else %}{{ l.nombre }}{% endif %}</td>
+      <td class="nota">{{ cuentas.get(l.subsistema, '510595') }}</td>
+      <td class="n">{{ l.empleador|monto }}</td><td class="n">{{ l.trabajador|monto }}</td><td class="n">{{ l.mora|monto }}</td><td class="n">{{ l.total|pesos }}</td></tr>
+    {% endfor %}
+    <tr class="total"><td colspan="3">Total</td><td class="n">{{ p.empleador|pesos }}</td><td class="n">{{ p.trabajador|pesos }}</td><td class="n">{{ p.mora|pesos }}</td><td class="n">{{ p.total|pesos }}</td></tr>
+  </table>
+</div>
+
+{% if p.cotizantes %}
+<div class="tarjeta tabla-scroll">
+  <h2>Cotizantes</h2>
+  <table>
+    <thead><tr><th>Identificación</th><th>Nombre</th><th class="n">IBC</th><th class="n">Días</th><th class="n">Pensión</th><th class="n">Salud</th><th class="n">Riesgos</th><th class="n">Caja</th></tr></thead>
+    {% for c in p.cotizantes %}
+    <tr><td class="f">{{ c.documento }}</td><td class="nombre" title="{{ c.nombre }}">{{ c.nombre }}</td><td class="n">{{ c.ibc|pesos }}</td><td class="n">{{ c.dias }}</td>
+      <td class="n">{{ c.pension|monto }}</td><td class="n">{{ c.salud|monto }}</td><td class="n">{{ c.arl|monto }}</td><td class="n">{{ c.ccf|monto }}</td></tr>
+    {% endfor %}
+  </table>
+</div>
+{% endif %}
+
+<form method="post" action="/pila/{{ p.id }}/eliminar" class="botonera">
+  <a class="btn" href="/pila/?anio={{ p.fecha.year }}">Volver</a>
+  <button class="peligro" data-confirmar="¿Eliminar esta planilla y su asiento contable?">{{ papelera() }}Eliminar planilla</button>
+</form>
+{% endblock %}

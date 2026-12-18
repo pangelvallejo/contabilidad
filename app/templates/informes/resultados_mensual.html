@@ -1,16 +1,22 @@
 {% extends "base.html" %}
+{% from "_iconos.html" import descargar %}
+{% from "informes/_miles.html" import miles %}
 {% block titulo %}Resultados mes a mes{% endblock %}
 {% block contenido %}
-<h1>Estado de resultados mes a mes</h1>
-<p class="sub">Año {{ anio }}. Útil para ver la estacionalidad de los honorarios y los meses de más gasto.</p>
-<div class="acciones"><a class="btn" href="?anio={{ anio }}&xlsx=1">Excel</a></div>
-<form class="filtros"><div><label>Año</label><input type="number" name="anio" value="{{ anio }}" style="width:90px"></div><button>Ver</button></form>
+<div class="encabezado">
+  <div><h1>Estado de resultados mes a mes</h1><p class="sub">Año {{ anio }}. Útil para ver la estacionalidad de los honorarios y los meses de más gasto. Los meses en miles de pesos.</p></div>
+  <div class="acciones">{% include "_anio.html" %}<a class="btn" href="?anio={{ anio }}&xlsx=1">{{ descargar() }}Excel</a></div>
+</div>
 <div class="tarjeta tabla-scroll">
-  <table style="font-size:12.5px">
-    <tr><th>Concepto</th>{% for m in meses %}<th class="n">{{ m }}</th>{% endfor %}<th class="n">Total</th></tr>
+  <table class="matriz">
+    <thead><tr><th>Concepto</th>{% for m in meses %}<th class="n">{{ m }}</th>{% endfor %}<th class="n">Total</th></tr></thead>
+    <tbody>
     {% for f in filas %}
-    <tr class="{{ f.estilo }}"><td style="white-space:pre">{{ f.concepto }}</td>{% for v in f.meses %}<td class="n">{{ v|pesos if v else '' }}</td>{% endfor %}<td class="n">{{ f.total|pesos }}</td></tr>
+    {% set det = f.concepto.startswith(' ') %}
+    <tr class="{{ f.estilo }}"><td class="{{ 'sangria' if det }}" title="{{ f.concepto.strip() }}">{{ f.concepto.strip() }}</td>{% for v in f.meses %}<td class="n">{{ miles(v) }}</td>{% endfor %}<td class="n">{{ f.total|monto if det else f.total|pesos }}</td></tr>
     {% else %}<tr><td colspan="14" class="vacio">Sin movimientos en {{ anio }}.</td></tr>{% endfor %}
+    </tbody>
   </table>
+  <p class="nota">Los valores mensuales están en miles de pesos (pase el cursor para ver la cifra exacta); el total, en pesos.</p>
 </div>
 {% endblock %}

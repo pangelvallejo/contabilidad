@@ -15,7 +15,7 @@ warnings.filterwarnings("ignore", message=".*Decimal objects natively.*")
 # Si Windows bloquea Pillow, fpdf2 avisa que no podrá insertar imágenes: el programa no las usa.
 warnings.filterwarnings("ignore", message="Pillow could not be imported.*")
 
-VERSION = "1.6.1"
+VERSION = "1.7.0"
 
 
 def _reparaciones_al_actualizar(session):
@@ -76,6 +76,17 @@ def _marcar_nc_proveedor_mal_a_credito(session):
         print(f"[actualización] no se pudieron revisar las notas crédito de proveedor: {e}")
 
 
+def _pendientes_nav(s):
+    """Contadores del menú lateral: trabajo pendiente que no debe esperar a que el usuario lo busque."""
+    from .models import Gasto, MovimientoBanco
+    try:
+        with s.no_autoflush:  # no envía a la base lo que la ruta tenga a medio guardar
+            return {"revisar": s.query(Gasto).filter(Gasto.revisado.is_(False)).count(),
+                    "conciliar": s.query(MovimientoBanco).filter_by(estado="pendiente").count()}
+    except Exception:  # noqa: BLE001 — un contador nunca impide mostrar la pantalla
+        return {}
+
+
 def create_app(datos_dir=None, respaldo_automatico=False):
     if datos_dir is not None:
         from pathlib import Path
@@ -103,12 +114,16 @@ def create_app(datos_dir=None, respaldo_automatico=False):
 
     app.jinja_env.globals["SIMPLE_LIMITE_UVT"] = config.SIMPLE_LIMITE_UVT
     app.jinja_env.filters["pesos"] = formato.pesos
+    app.jinja_env.filters["monto"] = formato.monto  # celdas de detalle: 0 -> '—', negativos entre paréntesis
+    app.jinja_env.filters["mil"] = formato.mil  # formularios DIAN: redondeo a miles (art. 577 E.T.)
+    app.jinja_env.filters["plural"] = formato.plural
     app.jinja_env.filters["numero"] = formato.numero
     app.jinja_env.filters["fecha"] = formato.fecha
     app.jinja_env.filters["fecha_larga"] = formato.fecha_larga
     app.jinja_env.filters["entrada"] = formato.entrada
     app.jinja_env.filters["pct"] = lambda v: f"{float(v) * 100:.1f}".replace(".", ",") + " %"
     app.jinja_env.filters["pct1"] = lambda v: "—" if v is None else f"{float(v):.1f}".replace(".", ",") + " %"
+    app.jinja_env.filters["legible"] = formato.legible  # historial: fechas, pesos, Sí/No y nombres de campo
 
     @app.teardown_appcontext
     def _cerrar(_exc):
@@ -122,6 +137,9 @@ def create_app(datos_dir=None, respaldo_automatico=False):
         s = Session()
         return {"empresa_nombre": cfg(s, "empresa_nombre", ""), "hoy": date.today(), "version": VERSION,
                 "local": es_local(request.remote_addr or ""),
+                # ?anio=2025&cliente=3 -> url_con(anio=2026) conserva el cliente
+                "url_con": lambda **cambios: formato.url_con(request.args, **cambios),
+                "pendientes_nav": _pendientes_nav(s),
                 # Aviso permanente: lo que se registre antes de reiniciar no quedará en la base restaurada
                 "restauracion_pendiente": (config.DATOS_DIR / ARCHIVO_RESTAURAR).exists(),
                 "restaurado": app.config.get("RESTAURADO")}
@@ -225,9 +243,9 @@ def create_app(datos_dir=None, respaldo_automatico=False):
         return send_file(ruta, as_attachment=ruta.suffix.lower() in (".xml", ".zip", ".html", ".htm", ".svg"))
 
     from .routes import (ajustes, bancos, buscar, contabilidad, cotizaciones, gastos, impuestos, informes, inicio,
-                         participacion, planeacion, terceros, ventas)
+                         nomina, participacion, pila, planeacion, terceros, ventas)
     for bp in (inicio.bp, ventas.bp, gastos.bp, terceros.bp, impuestos.bp, contabilidad.bp, ajustes.bp, buscar.bp,
-               planeacion.bp, bancos.bp, informes.bp, cotizaciones.bp, participacion.bp):
+               planeacion.bp, bancos.bp, informes.bp, cotizaciones.bp, participacion.bp, pila.bp, nomina.bp):
         app.register_blueprint(bp)
 
     if respaldo_automatico:  # modo normal (no pruebas): depreciaciones del mes y tareas en segundo plano

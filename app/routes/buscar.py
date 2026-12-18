@@ -40,7 +40,10 @@ def buscar():
         res["terceros"] = (s.query(Tercero).filter(or_(Tercero.nombre.ilike(like), Tercero.nit.like(like),
                                                         Tercero.email.ilike(like)))
                            .order_by(Tercero.nombre).limit(50).all())
-    return render_template("buscar.html", q=q, **res)
+    from .. import cartera
+    saldos = cartera.saldos_en_lote(s, res["ventas"]) if res["ventas"] else {}
+    estados = {doc.id: cartera.estado_documento(s, doc, saldo=saldos[doc.id]) for doc in res["ventas"]}
+    return render_template("buscar.html", q=q, saldos=saldos, estados=estados, **res)
 
 
 @bp.route("/historial")

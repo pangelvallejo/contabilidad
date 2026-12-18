@@ -1,28 +1,34 @@
 {% extends "base.html" %}
+{% from "_iconos.html" import descargar %}
 {% block titulo %}Estado de cuenta {{ cliente.nombre }}{% endblock %}
+{% block migas %}<a href="/cartera?corte={{ corte.isoformat() }}">Cartera por cobrar</a> › <a href="/terceros/{{ cliente.id }}">{{ cliente.nombre }}</a>{% endblock %}
 {% block contenido %}
 <div class="encabezado">
   <div><h1>Estado de cuenta</h1><p class="sub">{{ cliente.nombre }} · NIT {{ cliente.nit_completo }} · corte {{ corte|fecha_larga }}</p></div>
   <div class="acciones">
-    <a class="btn primario" href="?corte={{ corte.isoformat() }}&pdf=1">Descargar PDF</a>
+    <a class="btn primario" href="/recaudos/nuevo?cliente_id={{ cliente.id }}">Registrar pago</a>
     {% if correo_activo and cliente.email and filas %}<form method="post" action="/cartera/{{ cliente.id }}/enviar?corte={{ corte.isoformat() }}" style="display:inline"><button class="btn" data-espera="Enviando…" data-confirmar="¿Enviar el estado de cuenta en PDF a {{ cliente.email }}?">Enviar por correo</button></form>
     {% else %}<a class="btn" href="{{ mailto }}" title="Abre su correo con el texto listo; adjunte el PDF descargado">Enviar por correo</a>{% endif %}
-    <a class="btn" href="/recaudos/nuevo?cliente_id={{ cliente.id }}">Registrar pago</a>
+    <a class="btn" href="?corte={{ corte.isoformat() }}&pdf=1">{{ descargar() }}PDF</a>
   </div>
 </div>
-<form class="filtros"><div><label>Fecha de corte</label><input type="date" name="corte" value="{{ corte.isoformat() }}"></div><button>Ver</button></form>
 <div class="tarjeta tabla-scroll">
+  <form class="filtros"><div><label>Fecha de corte</label><input type="date" name="corte" value="{{ corte.isoformat() }}"></div><button class="sutil">Filtrar</button></form>
   {% if filas %}
+  {% set con_rete = filas|selectattr('reteiva')|list|length > 0 %}
+  {% set con_notas = filas|selectattr('notas')|list|length > 0 %}
   <table>
-    <tr><th>Factura</th><th>Fecha</th><th>Vence</th><th class="n">Valor</th><th class="n">ReteIVA</th><th class="n">Notas crédito</th><th class="n">Abonos</th><th class="n">Saldo</th><th class="n">Días vencida</th></tr>
+    <thead><tr><th>Factura</th><th>Fecha</th><th>Vence</th><th class="n">Valor</th>{% if con_rete %}<th class="n">ReteIVA</th>{% endif %}{% if con_notas %}<th class="n">Notas crédito</th>{% endif %}<th class="n">Abonos</th><th class="n">Saldo</th><th class="n">Días vencida</th></tr></thead>
     {% for f in filas %}
-    <tr><td><a href="/ventas/{{ f.doc.id }}">{{ f.numero }}</a></td><td>{{ f.fecha|fecha }}</td><td>{{ f.vencimiento|fecha }}</td>
-      <td class="n">{{ f.total|pesos }}</td><td class="n">{{ f.reteiva|pesos }}</td><td class="n">{{ f.notas|pesos }}</td><td class="n">{{ f.abonos|pesos }}</td>
-      <td class="n">{{ f.saldo|pesos }}</td><td class="n">{% if f.dias > 0 %}<span class="etiqueta crit">{{ f.dias }}</span>{% else %}—{% endif %}</td></tr>
+    <tr><td><a href="/ventas/{{ f.doc.id }}">{{ f.numero }}</a></td><td class="f">{{ f.fecha|fecha }}</td><td class="f">{{ f.vencimiento|fecha }}</td>
+      <td class="n">{{ f.total|monto }}</td>{% if con_rete %}<td class="n">{{ f.reteiva|monto }}</td>{% endif %}{% if con_notas %}<td class="n">{{ f.notas|monto }}</td>{% endif %}<td class="n">{{ f.abonos|monto }}</td>
+      <td class="n">{{ f.saldo|monto }}</td><td class="n">{% if f.dias > 0 %}<span class="etiqueta {{ 'crit' if f.dias > 60 else 'adv' }}">{{ f.dias }}</span>{% else %}<span class="cero">—</span>{% endif %}</td></tr>
     {% endfor %}
-    <tr class="total"><td colspan="7">Total a pagar</td><td class="n">{{ total|pesos }}</td><td></td></tr>
+    <tr class="total"><td colspan="{{ 5 + (1 if con_rete else 0) + (1 if con_notas else 0) }}">Total a pagar</td><td class="n">{{ total|pesos }}</td><td></td></tr>
   </table>
-  {% else %}<p class="vacio">El cliente está al día.</p>{% endif %}
+  {% else %}
+  <div class="vacio"><b>El cliente está al día</b><span>No tiene facturas con saldo al {{ corte|fecha }}.</span></div>
+  {% endif %}
   {% if anticipo > 0 %}<p class="mensaje info">El cliente tiene anticipos sin aplicar por {{ anticipo|pesos }}.</p>{% endif %}
 </div>
 {% endblock %}

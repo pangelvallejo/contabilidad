@@ -1,21 +1,27 @@
 {% extends "base.html" %}
+{% from "_iconos.html" import descargar %}
 {% block titulo %}{{ prov.nombre }}{% endblock %}
+{% block migas %}<a href="/informes/cuentas-por-pagar">Cuentas por pagar</a>{% endblock %}
 {% block contenido %}
 <div class="encabezado">
   <div><h1>Estado de cuenta: {{ prov.nombre }}</h1><p class="sub">NIT {{ prov.nit_completo }} · facturas pendientes al {{ corte|fecha_larga }}</p></div>
-  <div class="acciones"><a class="btn" href="?corte={{ corte }}&pdf=1">PDF</a><a class="btn" href="/terceros/{{ prov.id }}">Datos del proveedor</a><a class="btn" href="/informes/cuentas-por-pagar">Volver</a></div>
+  <div class="acciones"><a class="btn" href="/terceros/{{ prov.id }}">Datos del proveedor</a><a class="btn" href="?corte={{ corte }}&pdf=1">{{ descargar() }}PDF</a></div>
 </div>
 <div class="rejilla k2">
   <div class="tarjeta tabla-scroll"><h2>Por pagar: {{ total|pesos }}</h2>
     {% if filas %}<table>
-      <tr><th>Factura</th><th>Fecha</th><th>Vence</th><th class="n">Valor</th><th class="n">Pagado / NC</th><th class="n">Saldo</th></tr>
-      {% for g, saldo in filas %}<tr><td><a href="/gastos/{{ g.id }}">{{ g.numero or '—' }}</a></td><td>{{ g.fecha|fecha }}</td><td>{{ g.vencimiento|fecha if g.vencimiento else '' }}</td><td class="n">{{ g.total|pesos }}</td><td class="n">{{ (g.total - saldo)|pesos }}</td><td class="n">{{ saldo|pesos }}</td></tr>{% endfor %}
+      <thead><tr><th>Factura</th><th>Fecha</th><th>Vence</th><th class="n">Valor</th><th class="n">Pagado / NC</th><th class="n">Saldo</th></tr></thead>
+      <tbody>
+      {% for g, saldo in filas %}<tr><td><a href="/gastos/{{ g.id }}">{{ g.numero or '—' }}</a></td><td class="f">{{ g.fecha|fecha }}</td><td class="f">{{ g.vencimiento|fecha if g.vencimiento else '' }}</td><td class="n">{{ g.total|monto }}</td><td class="n">{{ (g.total - saldo)|monto }}</td><td class="n">{{ saldo|monto }}</td></tr>{% endfor %}
       <tr class="total"><td colspan="5">Total</td><td class="n">{{ total|pesos }}</td></tr>
-    </table>{% else %}<p class="vacio">Nada pendiente con este proveedor.</p>{% endif %}
+      </tbody>
+    </table>{% else %}<div class="vacio"><b>Nada pendiente con este proveedor</b></div>{% endif %}
   </div>
   <div class="tarjeta tabla-scroll"><h2>Últimos documentos</h2>
-    <table><tr><th>Fecha</th><th>Tipo</th><th>Número</th><th>Descripción</th><th class="n">Total</th></tr>
-      {% for g in historico %}<tr><td>{{ g.fecha|fecha }}</td><td>{{ g.tipo_soporte }}</td><td><a href="/gastos/{{ g.id }}">{{ g.numero or '—' }}</a></td><td>{{ (g.descripcion or g.categoria.nombre)[:50] }}</td><td class="n">{{ (g.signo * g.total)|pesos }}</td></tr>{% endfor %}
+    <table><thead><tr><th>Fecha</th><th>Tipo</th><th>Número</th><th>Descripción</th><th class="n">Total</th></tr></thead>
+      <tbody>
+      {% for g in historico %}{% set d = g.descripcion or g.categoria.nombre %}<tr><td class="f">{{ g.fecha|fecha }}</td><td>{{ g.tipo_soporte }}</td><td><a href="/gastos/{{ g.id }}">{{ g.numero or '—' }}</a></td><td class="nombre" title="{{ d }}">{{ d }}</td><td class="n">{{ (g.signo * g.total)|monto }}</td></tr>{% endfor %}
+      </tbody>
     </table>
   </div>
 </div>

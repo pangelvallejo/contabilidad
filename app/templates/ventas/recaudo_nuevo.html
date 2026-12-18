@@ -1,22 +1,49 @@
 {% extends "base.html" %}
-{% block titulo %}Registrar recaudo{% endblock %}
+{% from "_iconos.html" import descargar %}
+{% block titulo %}{{ 'Editar recaudo' if rec else 'Registrar recaudo' }}{% endblock %}
+{% block migas %}{% set a_m = rec.fecha.year if rec else hoy.year %}<a href="/recaudos?anio={{ a_m }}">Recaudos {{ a_m }}</a>{% endblock %}
 {% block contenido %}
-<h1>{{ 'Editar recaudo' if rec else 'Registrar recaudo' }}</h1>
-<p class="sub">Un pago puede cubrir una o varias facturas, total o parcialmente. Lo que no se aplique queda como anticipo del cliente: cuando emita la factura, crúcelo desde ella («Cruzar anticipo»), con la fecha del cruce. Solo se muestran facturas con fecha hasta la del pago.</p>
-{% if rec %}<p class="sub">Cliente: <b>{{ rec.cliente.nombre }}</b></p>{% else %}
-<form class="tarjeta" method="get">
+<div class="encabezado">
+  <div><h1>{{ 'Editar recaudo' if rec else 'Registrar recaudo' }}</h1>
+    {% if rec %}<p class="sub">Pago de <b>{{ rec.cliente.nombre }}</b> recibido el {{ rec.fecha|fecha }}.</p>
+    {% else %}<p class="sub">Un pago puede cubrir una o varias facturas, total o parcialmente; lo que no se aplique queda como anticipo.</p>{% endif %}
+  </div>
+  {% if rec %}<div class="acciones"><a class="btn" href="/recaudos/{{ rec.id }}/pdf" title="Recibo de caja en PDF">{{ descargar() }}PDF</a></div>{% endif %}
+</div>
+{% if not rec %}
+<form class="tarjeta elegir-cliente" method="get">
   <div class="campos"><div class="campo ancho"><label>Cliente</label>
     <select name="cliente_id" onchange="this.form.submit()"><option value="">Seleccione…</option>
       {% for c in clientes %}<option value="{{ c.id }}" {{ 'selected' if c.id == cliente_id }}>{{ c.nombre }} — {{ c.nit }}</option>{% endfor %}</select></div></div>
-</form>{% endif %}
+</form>
+{% endif %}
 
-{% if cliente_id %}
+{% if not cliente_id %}
+<div class="tarjeta tabla-scroll">
+  <h2>Clientes con saldo pendiente</h2>
+  {% if con_saldo %}
+  <table>
+    <thead><tr><th>Cliente</th><th class="n">Facturas abiertas</th><th class="n">Saldo</th><th class="n">Vencido</th><th class="acc"></th></tr></thead>
+    {% for f in con_saldo %}
+    <tr><td class="nombre" title="{{ f.cliente.nombre }}"><a href="/cartera/{{ f.cliente.id }}">{{ f.cliente.nombre }}</a></td>
+      <td class="n">{{ f.facturas }}</td><td class="n">{{ f.saldo|monto }}</td>
+      <td class="n{{ ' vencido' if f.vencido }}">{{ f.vencido|monto }}</td>
+      <td class="acc"><a class="btn peq" href="/recaudos/nuevo?cliente_id={{ f.cliente.id }}">Registrar pago</a></td></tr>
+    {% endfor %}
+    <tr class="total"><td>Total</td><td class="n">{{ con_saldo|sum(attribute='facturas') }}</td>
+      <td class="n">{{ con_saldo|sum(attribute='saldo')|pesos }}</td><td class="n">{{ con_saldo|sum(attribute='vencido')|pesos }}</td><td></td></tr>
+  </table>
+  {% else %}
+  <div class="vacio"><b>Ningún cliente tiene facturas pendientes</b><span>Si recibe un pago por adelantado, elija el cliente arriba: quedará como anticipo.</span></div>
+  {% endif %}
+</div>
+{% else %}
 <form class="tarjeta" method="post" enctype="multipart/form-data">
   <input type="hidden" name="cliente_id" value="{{ cliente_id }}">
   <div class="campos">
     <div><label>Fecha del pago</label><input type="date" name="fecha" value="{{ form.get('fecha') or hoy.isoformat() }}" required></div>
     <div><label>Cuenta donde entró</label><select name="banco_id">{% for b in bancos %}<option value="{{ b.id }}" {{ 'selected' if form.get('banco_id') == b.id|string }}>{{ b.nombre }}</option>{% endfor %}</select></div>
-    <div><label>Valor recibido</label><input class="n" name="valor" id="valor" value="{{ form.get('valor', '') }}" required inputmode="decimal"></div>
+    <div><label>Valor recibido</label><div class="pesos"><input class="n" name="valor" id="valor" value="{{ form.get('valor', '') }}" required inputmode="decimal" placeholder="0"></div></div>
     <div><label>Referencia</label><input name="referencia" value="{{ form.get('referencia', '') }}"></div>
     <div class="campo ancho"><label class="check"><input type="checkbox" name="medio_electronico" {{ 'checked' if form.get('medio_electronico') }}> Recibido con tarjeta o pasarela de pagos (Bold, PSE con tarjeta, etc.). Da derecho al descuento del 0,5% en el SIMPLE (art. 912 E.T.).</label></div>
     <div><label>Soporte (opcional)</label><input type="file" name="soporte">{% if rec and rec.soporte_archivo %}<a href="/archivo/{{ rec.soporte_archivo }}" target="_blank">ver actual</a>{% endif %}</div>
@@ -26,32 +53,41 @@
   <h2>Facturas pendientes</h2>
   {% if abiertos %}
   <div class="tabla-scroll"><table>
-    <tr><th>Factura</th><th>Fecha</th><th>Vence</th><th class="n">Total</th><th class="n">ReteIVA</th><th class="n">Saldo</th><th class="n" style="width:170px">Aplicar</th></tr>
+    <thead><tr><th>Factura</th><th>Fecha</th><th>Vence</th><th class="n">Total</th><th class="n">ReteIVA</th><th class="n">Saldo</th><th class="n" style="width:190px">Aplicar</th></tr></thead>
     {% for doc, saldo in abiertos %}
-    <tr><td><a href="/ventas/{{ doc.id }}" target="_blank">{{ doc.numero }}</a></td><td>{{ doc.fecha|fecha }}</td><td>{{ doc.vencimiento|fecha }}</td>
-      <td class="n">{{ doc.total|pesos }}</td><td class="n">{{ (doc.reteiva_valor if doc.reteiva_aplica else 0)|pesos }}</td>
-      <td class="n">{{ saldo|pesos }}</td>
-      <td><input class="n aplicar" name="aplicar_{{ doc.id }}" data-saldo="{{ saldo }}" value="{{ form.get('aplicar_' ~ doc.id, '') }}"></td></tr>
+    <tr><td><a href="/ventas/{{ doc.id }}" target="_blank">{{ doc.numero }}</a></td><td class="f">{{ doc.fecha|fecha }}</td><td class="f">{{ doc.vencimiento|fecha }}</td>
+      <td class="n">{{ doc.total|monto }}</td><td class="n">{{ (doc.reteiva_valor if doc.reteiva_aplica else 0)|monto }}</td>
+      <td class="n">{{ saldo|monto }}</td>
+      <td><div class="pesos"><input class="n aplicar" name="aplicar_{{ doc.id }}" data-saldo="{{ saldo }}" value="{{ form.get('aplicar_' ~ doc.id, '') }}" inputmode="decimal" placeholder="0"></div></td></tr>
     {% endfor %}
-    <tr class="total"><td colspan="6">Total aplicado / sin aplicar</td><td class="n"><span id="aplicado">0</span> / <span id="resto">0</span></td></tr>
+    <tr class="total"><td colspan="6">Total aplicado</td><td class="n">$ <span id="aplicado-tabla">0</span></td></tr>
   </table></div>
   <p class="nota">Si el cliente le retuvo IVA y aún no lo ha marcado, hágalo en la factura antes de registrar el pago para que el saldo cuadre.</p>
   <button type="button" id="auto">Repartir automáticamente (más antiguas primero)</button>
-  {% else %}<p class="vacio">Este cliente no tiene facturas pendientes; el valor quedará como anticipo.</p>{% endif %}
-  <div style="margin-top:14px"><button class="primario" name="guardar" value="1">Guardar recaudo</button>{% if rec %} <a class="btn" href="/recaudos">Cancelar</a>{% endif %}</div>
+  {% else %}<div class="vacio"><b>Este cliente no tiene facturas pendientes</b><span>El valor quedará como anticipo y podrá cruzarlo desde la factura cuando la emita.</span></div>{% endif %}
+  <div class="botonera">
+    <button class="primario" name="guardar" value="1">Guardar recaudo</button>
+    {% if rec %}<a class="btn" href="/recaudos?anio={{ rec.fecha.year }}">Cancelar</a>{% endif %}
+    <div class="cuadre">Aplicado <b>$ <span id="aplicado">0</span></b> · Queda como anticipo <b>$ <span id="resto">0</span></b></div>
+    {% if rec %}<button class="peligro" formaction="/recaudos/{{ rec.id }}/eliminar" formmethod="post" formnovalidate
+      data-confirmar="¿Eliminar este recaudo? Las facturas volverán a quedar pendientes.">Eliminar recaudo</button>{% endif %}
+  </div>
+  <details class="nota como"><summary>Cómo se aplica un pago</summary>
+    <p>Un pago puede cubrir una o varias facturas, total o parcialmente. Lo que no se aplique queda como anticipo del cliente: cuando emita la factura, crúcelo desde ella («Cruzar anticipo»), con la fecha del cruce. Solo se muestran facturas con fecha hasta la del pago.</p>
+  </details>
 </form>
 {% endif %}
 {% endblock %}
 {% block scripts %}
 <script>
-const num = v => { v = String(v || '').trim(); if (v.includes(',')) v = v.replace(/\./g, '').replace(',', '.'); else if ((v.match(/\./g) || []).length > 1 || /\.\d{3}$/.test(v)) v = v.replace(/\./g, ''); return parseFloat(v) || 0; };
 const fmt = v => v.toLocaleString('es-CO', {minimumFractionDigits: Number.isInteger(v) ? 0 : 2, maximumFractionDigits: 2});
 const valor = document.getElementById('valor');
 const campos = Array.from(document.querySelectorAll('.aplicar'));
 function totales() {
   const ap = campos.reduce((s, c) => s + num(c.value), 0);
-  const a = document.getElementById('aplicado'), r = document.getElementById('resto');
+  const a = document.getElementById('aplicado'), r = document.getElementById('resto'), t = document.getElementById('aplicado-tabla');
   if (a) { a.textContent = fmt(ap); r.textContent = fmt(num(valor && valor.value) - ap); }
+  if (t) t.textContent = fmt(ap);
 }
 function repartir() {
   let resto = num(valor.value);
@@ -60,7 +96,10 @@ function repartir() {
 }
 const auto = document.getElementById('auto');
 if (auto) auto.addEventListener('click', repartir);
-if (valor) valor.addEventListener('change', () => { if (!campos.some(c => c.value)) repartir(); else totales(); });
+if (valor) {
+  valor.addEventListener('change', () => { if (!campos.some(c => c.value)) repartir(); else totales(); });
+  valor.addEventListener('input', totales);
+}
 campos.forEach(c => c.addEventListener('input', totales));
 totales();
 </script>

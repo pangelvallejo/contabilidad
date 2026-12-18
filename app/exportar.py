@@ -52,7 +52,7 @@ def excel(hojas: dict) -> bytes:
 
 
 def _latin1(texto):
-    texto = str(texto or "").replace("–", "-").replace("—", "-").replace("“", '"').replace("”", '"')
+    texto = str(texto or "").replace("–", "-").replace("\u2212", "-").replace("—", "-").replace("“", '"').replace("”", '"')
     return texto.encode("latin-1", "replace").decode("latin-1")
 
 

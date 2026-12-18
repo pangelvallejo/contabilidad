@@ -1,25 +1,38 @@
 {% extends "base.html" %}
+{% from "_iconos.html" import descargar %}
 {% block titulo %}Balance general{% endblock %}
 {% block contenido %}
-<h1>Estado de situación financiera</h1>
-<p class="sub">Al {{ corte|fecha_larga }}
-  {% if bg.cuadre == 0 %}<span class="etiqueta ok">Cuadrado</span>{% else %}<span class="etiqueta crit">Descuadre {{ bg.cuadre|pesos }}</span>{% endif %}</p>
-<div class="acciones"><a class="btn" href="?corte={{ corte.isoformat() }}&pdf=1">Descargar PDF</a></div>
-<form class="filtros"><div><label>Fecha de corte</label><input type="date" name="corte" value="{{ corte.isoformat() }}"></div><button>Ver</button></form>
-{% macro detalle(filas) %}{% for c, v in filas %}<tr><td style="padding-left:24px"><a href="/contabilidad/mayor?cuenta={{ c.codigo }}&hasta={{ corte.isoformat() }}">{{ c.codigo }}</a> {{ c.nombre }}</td><td class="n">{{ v|pesos }}</td></tr>{% endfor %}{% endmacro %}
-<div class="rejilla k2">
-  <div class="tarjeta"><table class="liquidacion">
-    <tr class="grupo"><td>ACTIVO</td><td class="n">{{ bg.activo|pesos }}</td></tr>
-    {{ detalle(bg.det_activo) }}
-  </table></div>
-  <div class="tarjeta"><table class="liquidacion">
-    <tr class="grupo"><td>PASIVO</td><td class="n">{{ bg.pasivo|pesos }}</td></tr>
-    {{ detalle(bg.det_pasivo) }}
-    <tr class="grupo"><td>PATRIMONIO</td><td class="n">{{ bg.total_patrimonio|pesos }}</td></tr>
-    {{ detalle(bg.det_patrimonio) }}
-    {% if bg.anteriores %}<tr><td style="padding-left:24px">Resultados de ejercicios anteriores</td><td class="n">{{ bg.anteriores|pesos }}</td></tr>{% endif %}
-    <tr><td style="padding-left:24px">Resultado del ejercicio</td><td class="n">{{ bg.resultado|pesos }}</td></tr>
-    <tr class="res"><td>Total pasivo y patrimonio</td><td class="n">{{ (bg.pasivo + bg.total_patrimonio)|pesos }}</td></tr>
-  </table></div>
+<div class="encabezado">
+  <div><h1>Estado de situación financiera</h1><p class="sub">Al {{ corte|fecha_larga }}</p></div>
+  <div class="acciones"><a class="btn" href="?corte={{ corte.isoformat() }}&pdf=1">{{ descargar() }}PDF</a></div>
+</div>
+{% include "contabilidad/_libros.html" %}
+{% macro detalle(filas) %}{% for c, v in filas %}<tr class="{{ 'cierra' if loop.last }}"><td class="sangria" title="{{ c.codigo }} {{ c.nombre }}"><a href="/contabilidad/mayor?cuenta={{ c.codigo }}&hasta={{ corte.isoformat() }}">{{ c.codigo }}</a> {{ c.nombre }}</td><td class="n det">{{ v|monto }}</td><td class="n"></td></tr>{% endfor %}{% endmacro %}
+{% macro grupo(nombre, total) %}<tr class="grupo"><td>{{ nombre }}</td><td class="n det"></td><td class="n">{{ total|pesos }}</td></tr>{% endmacro %}
+{# Una sola hoja en dos columnas: el total del activo queda a la misma altura que el de pasivo y patrimonio #}
+<div class="tarjeta hoja-balance">
+  <form class="filtros"><div><label>Fecha de corte</label><input type="date" name="corte" value="{{ corte.isoformat() }}"></div><button class="sutil">Filtrar</button></form>
+  <div class="columnas">
+    <div class="columna">
+      <table class="liquidacion estado">
+        {{ grupo('ACTIVO', bg.activo) }}
+        {{ detalle(bg.det_activo) }}
+      </table>
+      <table class="liquidacion estado pie"><tr class="final"><td colspan="2">Total activo</td><td class="n">{{ bg.activo|pesos }}</td></tr></table>
+    </div>
+    <div class="columna">
+      <table class="liquidacion estado">
+        {{ grupo('PASIVO', bg.pasivo) }}
+        {{ detalle(bg.det_pasivo) }}
+        {{ grupo('PATRIMONIO', bg.total_patrimonio) }}
+        {% for c, v in bg.det_patrimonio %}<tr><td class="sangria" title="{{ c.codigo }} {{ c.nombre }}"><a href="/contabilidad/mayor?cuenta={{ c.codigo }}&hasta={{ corte.isoformat() }}">{{ c.codigo }}</a> {{ c.nombre }}</td><td class="n det">{{ v|monto }}</td><td class="n"></td></tr>{% endfor %}
+        {% if bg.anteriores %}<tr><td class="sangria">Resultados de ejercicios anteriores</td><td class="n det">{{ bg.anteriores|monto }}</td><td class="n"></td></tr>{% endif %}
+        <tr class="cierra"><td class="sangria">Resultado del ejercicio</td><td class="n det">{{ bg.resultado|monto }}</td><td class="n"></td></tr>
+      </table>
+      <table class="liquidacion estado pie"><tr class="final"><td colspan="2">Total pasivo y patrimonio</td><td class="n">{{ (bg.pasivo + bg.total_patrimonio)|pesos }}</td></tr></table>
+    </div>
+  </div>
+  <p class="nota ecuacion">Activo {{ bg.activo|pesos }} = Pasivo {{ bg.pasivo|pesos }} + Patrimonio {{ bg.total_patrimonio|pesos }}
+    {% if bg.cuadre == 0 %}<span class="etiqueta ok">Cuadrado</span>{% else %}<span class="etiqueta crit">Descuadre {{ bg.cuadre|pesos }}</span>{% endif %}</p>
 </div>
 {% endblock %}

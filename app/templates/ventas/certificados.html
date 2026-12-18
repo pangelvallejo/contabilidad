@@ -1,20 +1,25 @@
 {% extends "base.html" %}
 {% block titulo %}Certificados de reteIVA{% endblock %}
 {% block contenido %}
-<h1>Certificados de reteIVA</h1>
-<p class="sub">Facturas en las que el cliente practicó la retención del 15% del IVA. Pendientes: {{ n_pendientes }} por {{ total_pendiente|pesos }}.</p>
+<div class="encabezado">
+  <div><h1>Certificados de reteIVA</h1><p class="sub">Facturas en las que el cliente practicó la retención del 15% del IVA. Pendientes: {{ n_pendientes }} por {{ total_pendiente|pesos }}.</p></div>
+</div>
 <div class="tarjeta tabla-scroll">
   {% if docs %}
   <table>
-    <tr><th>Factura</th><th>Cliente</th><th>Fecha retención</th><th>Bimestre</th><th class="n">ReteIVA</th><th>Certificado</th></tr>
+    <thead><tr><th>Factura</th><th>Cliente</th><th>Fecha retención</th><th>Bimestre</th><th class="n">ReteIVA</th><th>Certificado</th><th class="acc"></th></tr></thead>
     {% for d in docs %}
     {% set f = d.reteiva_fecha or d.fecha %}
-    <tr><td><a href="/ventas/{{ d.id }}">{{ d.numero }}</a></td><td>{{ d.cliente.nombre }}</td><td>{{ f|fecha }}</td>
-      <td>{{ (f.month + 1) // 2 }} de {{ f.year }}</td><td class="n">{{ netas[d.id]|pesos }}</td>
-      <td>{% if d.cert_recibido %}<span class="etiqueta ok">Recibido</span>{% if d.cert_archivo %} <a href="/archivo/{{ d.cert_archivo }}" target="_blank">ver</a>{% endif %}
-        {% else %}<span class="etiqueta adv">Pendiente</span> <a href="/ventas/{{ d.id }}">adjuntar</a>{% endif %}</td></tr>
+    <tr><td><a href="/ventas/{{ d.id }}">{{ d.numero }}</a></td><td class="nombre" title="{{ d.cliente.nombre }}">{{ d.cliente.nombre }}</td><td class="f">{{ f|fecha }}</td>
+      <td class="nowrap">{{ bimestres[d.id] }}</td><td class="n">{{ netas[d.id]|monto }}</td>
+      <td>{% if d.cert_recibido %}<span class="etiqueta ok">Recibido</span>{% else %}<span class="etiqueta adv">Pendiente</span>{% endif %}</td>
+      <td class="acc">{% if d.cert_recibido %}{% if d.cert_archivo %}<a class="btn peq sutil" href="/archivo/{{ d.cert_archivo }}" target="_blank">Ver certificado</a>{% endif %}
+        {% else %}<a class="btn peq" href="/ventas/{{ d.id }}#reteiva">Adjuntar certificado</a>{% endif %}</td></tr>
     {% endfor %}
+    <tr class="total"><td colspan="4">Total</td><td class="n">{{ total|pesos }}</td><td colspan="2"></td></tr>
   </table>
-  {% else %}<p class="vacio">No hay facturas con reteIVA.</p>{% endif %}
+  {% else %}
+  <div class="vacio"><b>No hay facturas con reteIVA</b><span>Cuando un cliente le retenga IVA, márquelo en la factura y aquí verá si llegó el certificado.</span></div>
+  {% endif %}
 </div>
 {% endblock %}

@@ -8,14 +8,17 @@
 <form method="post">
 {% for cliente, gastos in por_cliente.items() %}
 <div class="tarjeta tabla-scroll">
-  <h2>{{ cliente.nombre }} <small class="nota">{{ gastos|sum(attribute='total')|pesos }}</small></h2>
+  <h2 class="con-total">{{ cliente.nombre }} <span>{{ gastos|sum(attribute='total')|pesos }}</span></h2>
   <table>
-    <tr><th></th><th>Fecha</th><th>Asunto</th><th>Proveedor</th><th>Descripción</th><th class="n">Valor</th></tr>
-    {% for g in gastos %}<tr><td><input type="checkbox" name="id" value="{{ g.id }}"></td><td>{{ g.fecha|fecha }}</td><td>{{ g.asunto.nombre }}</td><td>{{ g.proveedor.nombre if g.proveedor else '' }}</td><td><a href="/gastos/{{ g.id }}">{{ g.descripcion or g.categoria.nombre }}</a></td><td class="n">{{ g.total|pesos }}</td></tr>{% endfor %}
+    <thead><tr><th class="sel"></th><th>Fecha</th><th>Asunto</th><th>Proveedor</th><th>Descripción</th><th class="n">Valor</th></tr></thead>
+    <tbody>
+    {% for g in gastos %}{% set prov = g.proveedor.nombre if g.proveedor else '' %}{% set d = g.descripcion or g.categoria.nombre %}
+    <tr><td class="sel"><input type="checkbox" name="id" value="{{ g.id }}" aria-label="Marcar {{ d }}"></td><td class="f">{{ g.fecha|fecha }}</td><td class="nombre" title="{{ g.asunto.nombre }}">{{ g.asunto.nombre }}</td><td class="nombre" title="{{ prov }}">{{ prov }}</td><td class="nombre" title="{{ d }}"><a href="/gastos/{{ g.id }}">{{ d }}</a></td><td class="n">{{ g.total|monto }}</td></tr>{% endfor %}
+    </tbody>
   </table>
 </div>
 {% endfor %}
-<button class="primario">Marcar los seleccionados como ya cobrados</button>
+<div class="botonera"><button class="primario">Marcar los seleccionados como ya cobrados</button></div>
 </form>
-{% else %}<div class="tarjeta"><p class="vacio">No hay gastos reembolsables pendientes. Al registrar un gasto, marque "Reembolsable al cliente" y elija el asunto.</p></div>{% endif %}
+{% else %}<div class="tarjeta"><div class="vacio"><b>No hay gastos reembolsables pendientes</b><span>Al registrar un gasto, marque «Reembolsable al cliente» y elija el asunto.</span><a class="btn sutil" href="/gastos/nuevo">Registrar gasto</a></div></div>{% endif %}
 {% endblock %}

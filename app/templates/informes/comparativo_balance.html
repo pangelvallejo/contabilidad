@@ -1,17 +1,23 @@
 {% extends "base.html" %}
+{% from "_iconos.html" import descargar %}
 {% block titulo %}Balance comparativo{% endblock %}
 {% block contenido %}
-<h1>Estado de situación financiera comparativo</h1>
-<p class="sub">Al {{ corte|fecha }} frente al {{ c.corte2|fecha }}. "% activo" es la participación de cada cuenta sobre el activo total.</p>
-<div class="acciones"><a class="btn" href="?corte={{ corte }}&modo={{ modo }}&pdf=1">PDF</a></div>
-<form class="filtros"><div><label>Fecha de corte</label><input type="date" name="corte" value="{{ corte }}"></div><button>Ver</button></form>
+<div class="encabezado">
+  <div><h1>Estado de situación financiera comparativo</h1><p class="sub">Al {{ corte|fecha }} frente al {{ c.corte2|fecha }}. «% activo» es la participación de cada cuenta sobre el activo total.</p></div>
+  <div class="acciones"><a class="btn" href="?corte={{ corte }}&modo={{ modo }}&pdf=1">{{ descargar() }}PDF</a></div>
+</div>
 <div class="tarjeta tabla-scroll">
-  <table>
-    <tr><th>Concepto</th><th class="n">Actual</th><th class="n">Anterior</th><th class="n">Variación</th><th class="n">Var. %</th><th class="n">% activo</th></tr>
+  <form class="filtros">{% if modo %}<input type="hidden" name="modo" value="{{ modo }}">{% endif %}<div><label>Fecha de corte</label><input type="date" name="corte" value="{{ corte }}"></div><button class="sutil">Filtrar</button></form>
+  <table class="comparativo">
+    <thead><tr><th>Concepto</th><th class="n">Actual</th><th class="n">Anterior</th><th class="n">Variación</th><th class="n">Var. %</th><th class="n">% activo</th></tr></thead>
+    <tbody>
     {% for f in c.filas %}
-    <tr class="{{ f.estilo }}"><td style="white-space:pre">{{ f.concepto }}</td><td class="n">{{ f.actual|pesos }}</td><td class="n">{{ f.anterior|pesos }}</td>
-      <td class="n">{{ f.variacion|pesos }}</td><td class="n">{{ f.variacion_pct|pct1 }}</td><td class="n">{{ f.vertical_actual|pct1 }}</td></tr>
+    {% set det = f.concepto.startswith(' ') %}
+    <tr class="{{ f.estilo }}"><td class="{{ 'sangria' if det }}">{{ f.concepto.strip() }}</td>
+      {% if det %}<td class="n">{{ f.actual|monto }}</td><td class="n">{{ f.anterior|monto }}</td>{% else %}<td class="n">{{ f.actual|pesos }}</td><td class="n">{{ f.anterior|pesos }}</td>{% endif %}
+      <td class="n">{{ f.variacion|monto }}</td><td class="n">{{ f.variacion_pct|pct1 }}</td><td class="n">{{ f.vertical_actual|pct1 }}</td></tr>
     {% endfor %}
+    </tbody>
   </table>
 </div>
 {% endblock %}
