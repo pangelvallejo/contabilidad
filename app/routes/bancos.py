@@ -3,6 +3,7 @@ from datetime import date
 
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 
+from sqlalchemy import func
 from sqlalchemy.orm import selectinload
 
 from .. import archivos, bancos, cartera, contab, reportes
@@ -59,10 +60,15 @@ def conciliacion():
     categorias = {m.id: bancos.sugerir_categoria_bancaria(m.descripcion) for m in movs if m.estado == "pendiente"}
     corte = fecha_arg("corte", date.today())
     pendientes = s.query(MovimientoBanco).filter_by(banco_id=banco.id, estado="pendiente").count()
+    # Contador de cada pestaña de banco y si el banco ya tiene algún extracto importado (para el estado vacío)
+    pendientes_por_banco = dict(s.query(MovimientoBanco.banco_id, func.count(MovimientoBanco.id))
+                                .filter(MovimientoBanco.estado == "pendiente").group_by(MovimientoBanco.banco_id).all())
+    con_extracto = s.query(MovimientoBanco.id).filter_by(banco_id=banco.id).first() is not None
     from .participacion import pendientes as participacion_pendientes
     return render_template(
         "bancos/conciliacion.html", banco=banco, movs=movs, sugerencias=sugerencias, categorias_sug=categorias,
         estado=estado, bancos=_bancos_para_elegir(s, banco.id), pendientes=pendientes, pagina=pagina, paginas=paginas,
+        pendientes_por_banco=pendientes_por_banco, con_extracto=con_extracto,
         saldo_libros=reportes.saldo_cuenta(s, banco.cuenta, corte), saldo_extracto=bancos.saldo_extracto(s, banco.id, corte),
         corte=corte, categorias=s.query(CategoriaGasto).filter_by(activa=True).order_by(CategoriaGasto.nombre).all(),
         clientes=s.query(Tercero).filter_by(es_cliente=True).order_by(Tercero.nombre).all(),
@@ -238,6 +244,7 @@ def inicio():
     for oi in ingresos:
         por_cuenta[oi.cuenta_rel.nombre] = por_cuenta.get(oi.cuenta_rel.nombre, CERO) + oi.valor
     return render_template("bancos/inicio.html", filas=filas, total=total, corte=corte, ingresos=ingresos[:10],
+                           n_ingresos=len(ingresos),
                            total_ingresos=sum((oi.valor for oi in ingresos), CERO), por_cuenta=sorted(por_cuenta.items()),
                            caja=reportes.saldo_cuenta(s, contab.CTA_CAJA, corte))
 
@@ -287,6 +294,8 @@ def otros_ingresos():
     pagina, num, paginas = paginar_lista(todos)
     return render_template("bancos/ingresos.html", ingresos=pagina, pagina=num, paginas=paginas, anio=anio,
                            total=sum((o.valor for o in todos), CERO), total_neto=sum((o.neto for o in todos), CERO),
+                           total_descuentos=sum((o.descuentos or CERO for o in todos), CERO),
+                           sin_tercero=sum(1 for o in todos if o.tercero_id is None),
                            bancos=s.query(Banco).order_by(Banco.id).all(), banco_id=banco_id)
 
 

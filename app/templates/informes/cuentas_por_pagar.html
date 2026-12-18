@@ -1,22 +1,38 @@
 {% extends "base.html" %}
+{% from "_iconos.html" import descargar %}
 {% block titulo %}Cuentas por pagar{% endblock %}
 {% block contenido %}
 <div class="encabezado">
   <div><h1>Cuentas por pagar por edades</h1><p class="sub">Facturas de proveedores a crédito pendientes al {{ corte|fecha_larga }}, según días de vencimiento.</p></div>
-  <div class="acciones"><a class="btn" href="?corte={{ corte }}&pdf=1">PDF</a><a class="btn" href="?corte={{ corte }}&xlsx=1">Excel</a></div>
+  <div class="acciones"><a class="btn" href="?corte={{ corte }}&xlsx=1">{{ descargar() }}Excel</a><a class="btn" href="?corte={{ corte }}&pdf=1">{{ descargar() }}PDF</a></div>
 </div>
-<form class="filtros"><div><label>Fecha de corte</label><input type="date" name="corte" value="{{ corte }}"></div><button>Ver</button></form>
+{% if filas %}
+{% set por_vencer = totales[edades[0][0]] %}
+{% set vencido = totales.total - por_vencer %}
+<div class="franja" style="--cols:3">
+  <div class="kpi" style="--tono:var(--adv)"><div class="etq">Total por pagar</div><div class="val">{{ totales.total|pesos }}</div>
+    <div class="det">{{ filas|length|plural('proveedor', 'proveedores') }}</div></div>
+  <div class="kpi" style="--tono:var(--crit)"><div class="etq">Vencido</div><div class="val {{ 'cero' if not vencido }}">{{ vencido|pesos }}</div>
+    <div class="det">{% set viejo = totales[edades[3][0]] + totales[edades[4][0]] %}{% if not vencido %}nada vencido al corte{% elif viejo %}{{ viejo|pesos }} con más de 60 días{% else %}todo con menos de 60 días de vencido{% endif %}</div></div>
+  <div class="kpi" style="--tono:var(--ok)"><div class="etq">Por vencer</div><div class="val {{ 'cero' if not por_vencer }}">{{ por_vencer|pesos }}</div>
+    <div class="det">facturas aún dentro del plazo</div></div>
+</div>
+{% endif %}
 <div class="tarjeta tabla-scroll">
+  <form class="filtros"><div><label>Fecha de corte</label><input type="date" name="corte" value="{{ corte }}"></div><button class="sutil">Filtrar</button></form>
   {% if filas %}
-  <table>
-    <tr><th>Proveedor</th>{% for e in edades %}<th class="n">{{ e[0] }}</th>{% endfor %}<th class="n">Total</th><th></th></tr>
+  <table class="cxp">
+    <thead><tr><th>Proveedor</th>{% for e in edades %}<th class="n">{{ e[0] }}</th>{% endfor %}<th class="n">Total</th></tr></thead>
+    <tbody>
     {% for f in filas %}
-    <tr><td>{{ f.proveedor.nombre if f.proveedor else 'Sin proveedor' }}</td>{% for e in edades %}<td class="n">{{ f[e[0]]|pesos if f[e[0]] else '' }}</td>{% endfor %}
-      <td class="n"><b>{{ f.total|pesos }}</b></td>
-      <td>{% if f.proveedor %}<a href="/informes/proveedor/{{ f.proveedor.id }}?corte={{ corte }}">Estado de cuenta</a>{% endif %}</td></tr>
+    {% set nombre = f.proveedor.nombre if f.proveedor else 'Sin proveedor' %}
+    <tr><td class="nombre" title="{{ nombre }}">{% if f.proveedor %}<a href="/informes/proveedor/{{ f.proveedor.id }}?corte={{ corte }}" title="Estado de cuenta de {{ nombre }}">{{ nombre }}</a>{% else %}{{ nombre }}{% endif %}</td>
+      {% for e in edades %}<td class="n edad-{{ loop.index0 }}">{{ f[e[0]]|monto }}</td>{% endfor %}
+      <td class="n">{{ f.total|monto }}</td></tr>
     {% endfor %}
-    <tr class="total"><td>Total</td>{% for e in edades %}<td class="n">{{ totales[e[0]]|pesos }}</td>{% endfor %}<td class="n">{{ totales.total|pesos }}</td><td></td></tr>
+    <tr class="total"><td>Total</td>{% for e in edades %}<td class="n">{{ totales[e[0]]|monto }}</td>{% endfor %}<td class="n">{{ totales.total|pesos }}</td></tr>
+    </tbody>
   </table>
-  {% else %}<p class="vacio">No hay facturas de proveedores pendientes a esta fecha.</p>{% endif %}
+  {% else %}<div class="vacio"><b>No hay facturas de proveedores pendientes a esta fecha</b><span>Las facturas registradas como «Por pagar (crédito)» aparecen aquí hasta que se pagan.</span><a class="btn sutil" href="/gastos?anio=todos&por_pagar=1">Ver gastos por pagar</a></div>{% endif %}
 </div>
 {% endblock %}

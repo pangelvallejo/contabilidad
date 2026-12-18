@@ -1,5 +1,6 @@
 """Gastos, IVA descontable y cuentas por pagar."""
 from datetime import date
+from itertools import groupby
 
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 
@@ -7,6 +8,7 @@ from .. import archivos, bancos, contab, exportar, importacion, planeacion
 from sqlalchemy.orm import selectinload
 
 from ..db import Session
+from ..formato import MESES
 from ..models import (CERO, TIPOS_SOPORTE, Asiento, Asunto, Banco, CategoriaGasto, Cuenta, Gasto, PagoGasto,
                       Tercero)
 from . import XLSX, anio_arg, check, descargar, dinero, entero_requerido, explicar, fecha_arg, paginar_lista
@@ -80,11 +82,36 @@ def lista():
         return descargar(exportar.excel({"Gastos": (enc, datos)}), f"gastos_{'todos' if todos else anio}.xlsx", XLSX)
     totales = {k: sum((g.signo * getattr(g, k) for g in gastos), CERO)
                for k in ("subtotal", "iva", "iva_desc_valor", "total")}
+    # Cortes por mes: las sumas de cada mes se calculan sobre toda la lista filtrada, no solo sobre la página
+    sumas_mes = {}
+    for g in gastos:
+        m = sumas_mes.setdefault((g.fecha.year, g.fecha.month), {"n": 0, "subtotal": CERO, "iva": CERO, "total": CERO})
+        m["n"] += 1
+        for k in ("subtotal", "iva", "total"):
+            m[k] += g.signo * getattr(g, k)
     gastos, pagina, paginas = paginar_lista(gastos)
-    return render_template("gastos/lista.html", gastos=gastos, totales=totales, anio=anio, todos=todos,
-                           pagina=pagina, paginas=paginas,
+    meses = [(f"{MESES[m - 1].capitalize()} {y}", list(filas), sumas_mes[(y, m)])
+             for (y, m), filas in groupby(gastos, key=lambda g: (g.fecha.year, g.fecha.month))]
+    return render_template("gastos/lista.html", gastos=gastos, meses=meses, totales=totales, anio=anio, todos=todos,
+                           pagina=pagina, paginas=paginas, resumen=_resumen_gastos(s, None if todos else anio),
                            categorias=s.query(CategoriaGasto).order_by(CategoriaGasto.nombre).all(),
                            categoria_id=categoria_id, tipos=TIPOS_SOPORTE)
+
+
+def _resumen_gastos(s, anio):
+    """Cifras de la franja de Gastos para el año (o todos los años), sin los demás filtros de la lista."""
+    q = s.query(Gasto).options(selectinload(Gasto.pagos), selectinload(Gasto.notas_credito))
+    if anio:
+        q = q.filter(Gasto.fecha.between(date(anio, 1, 1), date(anio, 12, 31)))
+    gastos = q.all()
+    por_pagar = [g for g in gastos if g.forma_pago == "credito" and g.tipo_soporte != "NC" and g.saldo > 0]
+    return {"n": len(gastos),
+            "subtotal": sum((g.signo * g.subtotal for g in gastos), CERO),
+            "iva": sum((g.signo * g.iva for g in gastos), CERO),
+            "iva_desc": sum((g.signo * g.iva_desc_valor for g in gastos), CERO),
+            "por_pagar": sum((g.saldo for g in por_pagar), CERO), "n_por_pagar": len(por_pagar),
+            "sin_soporte": sum(1 for g in gastos if not g.soporte_archivo and not g.xml_archivo),
+            "por_revisar": sum(1 for g in gastos if not g.revisado)}
 
 
 @bp.route("/gastos/importar", methods=["GET", "POST"])
