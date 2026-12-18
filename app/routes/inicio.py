@@ -4,6 +4,7 @@ from datetime import date, timedelta
 from flask import Blueprint, render_template
 
 from .. import bancos, cartera, impuestos, informes, reportes
+from ..formato import plural
 from ..db import Session
 from ..models import (CERO, CertificacionParticipacion, DocumentoVenta, Gasto, OtroIngreso, PagoParticipacion, Recaudo,
                       Tercero, Vencimiento)
@@ -17,14 +18,14 @@ def alertas(s, hoy):
                 if doc.vencimiento and doc.vencimiento < hoy]
     if vencidas:
         total = sum((x[1] for x in vencidas), CERO)
-        res.append(("critico", f"{len(vencidas)} factura(s) vencida(s) por cobrar", total, "/cartera"))
+        res.append(("critico", plural(len(vencidas), "factura vencida por cobrar", "facturas vencidas por cobrar"), total, "/cartera"))
     sin_cert = (s.query(DocumentoVenta).filter(DocumentoVenta.reteiva_aplica.is_(True),
                                                DocumentoVenta.cert_recibido.is_(False), DocumentoVenta.tipo != "NC",
                                                DocumentoVenta.anulada.is_(False)).all())
     reversada = cartera.reteiva_reversada_por_factura(s, [v.id for v in sin_cert])  # reteIVA anulada por NC
     netas = [n for n in (v.reteiva_valor - reversada.get(v.id, CERO) for v in sin_cert) if n > 0]
     if netas:
-        res.append(("advertencia", f"{len(netas)} certificado(s) de reteIVA pendiente(s)",
+        res.append(("advertencia", plural(len(netas), "certificado de reteIVA pendiente", "certificados de reteIVA pendientes"),
                     sum(netas, CERO), "/certificados"))
     # Notas crédito de versiones anteriores que no se pudieron completar (periodo bloqueado o año cerrado)
     sin_reversion = cartera.notas_sin_reversion(s)
@@ -45,7 +46,7 @@ def alertas(s, hoy):
                     "/gastos/revisar"))
     sin_soporte = s.query(Gasto).filter(Gasto.soporte_archivo.is_(None), Gasto.xml_archivo.is_(None)).count()
     if sin_soporte:
-        res.append(("info", f"{sin_soporte} gasto(s) sin soporte adjunto", None,
+        res.append(("info", plural(sin_soporte, "gasto sin soporte adjunto", "gastos sin soporte adjunto"), None,
                     "/gastos?sin_soporte=1&anio=todos"))
     # Gastos mensuales recurrentes que no se han registrado este mes
     inicio_mes = hoy.replace(day=1)
@@ -76,8 +77,8 @@ def alertas(s, hoy):
     from .participacion import pendientes as participacion_pendientes
     por_cobrar = [c for c in participacion_pendientes(s) if c.fecha <= hoy - timedelta(days=30)]
     if por_cobrar:
-        res.append(("advertencia", f"{len(por_cobrar)} certificación(es) de cuentas en participación sin pago del gestor "
-                    "hace más de 30 días", sum((c.saldo for c in por_cobrar), CERO), "/participacion/"))
+        res.append(("advertencia", plural(len(por_cobrar), "certificación", "certificaciones")
+                    + " de cuentas en participación sin pago del gestor hace más de 30 días", sum((c.saldo for c in por_cobrar), CERO), "/participacion/"))
     for v in (s.query(Vencimiento).filter(Vencimiento.cumplido.is_(False), Vencimiento.fecha <= hoy + timedelta(days=30))
               .order_by(Vencimiento.fecha)):
         nivel = "critico" if v.fecha < hoy else "advertencia"
@@ -114,12 +115,36 @@ def tablero():
     por_categoria = reportes.gastos_por_categoria(s, inicio_anio, hoy)
     gastos_mes = sum((v for _, v in reportes.gastos_por_categoria(s, inicio_mes, hoy)), CERO)
     saldos_bancos, total_bancos = bancos.saldos_bancos(s, hoy)
+    recaudado_anio = sum((r.valor for r in s.query(Recaudo).filter(Recaudo.fecha.between(inicio_anio, hoy))), CERO)
+    recaudado_anio += sum((p.valor for p in s.query(PagoParticipacion)
+                           .filter(PagoParticipacion.fecha.between(inicio_anio, hoy))), CERO)
+    serie = [x for x in serie if x[0] <= hoy.month]
+    filas_cartera.sort(key=lambda f: (-f["+90"], -f["61-90"], -f["total"]))
 
     return render_template(
         "tablero.html", ventas_mes=ventas_mes, ventas_anio=ventas_anio, recaudado_mes=recaudado_mes,
         part_mes=part_mes, part_anio=part_anio, otros_mes=otros_mes, otros_anio=otros_anio,
         filas_cartera=filas_cartera[:5], tot_cartera=tot_cartera, edades=cartera.EDADES, recibo=recibo,
-        serie=[x for x in serie if x[0] <= hoy.month], por_categoria=por_categoria[:8], gastos_mes=gastos_mes,
+        serie=serie, eje=_eje(serie), por_categoria=por_categoria[:8], gastos_mes=gastos_mes,
+        gastos_anio=sum((v for _, v in por_categoria), CERO), recaudado_anio=recaudado_anio,
         alertas=alertas(s, hoy), nombre_bimestre=impuestos.nombre_bimestre(bim),
         proyeccion=impuestos.proyeccion_anual(s, hoy.year, hoy),
         saldos_bancos=[f for f in saldos_bancos if f["banco"].activo], total_bancos=total_bancos)
+
+
+def _eje(serie):
+    """Tope del eje del gráfico con un paso redondo (1; 1,25; 1,5; 2; 2,5; 3; 4; 5 o 7,5 por potencia de 10) y sus
+    cinco etiquetas en millones (o miles): 50 M, 37,5 M, 25 M, 12,5 M, 0. Así no salen cortes como 50,5 M o 37,9 M."""
+    from math import floor, log10
+    tope = max([1] + [float(v) for _, ing, gas in serie for v in (ing, gas)])
+    bruto = tope / 4
+    mag = 10 ** floor(log10(bruto))
+    paso = next(m * mag for m in (1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 7.5, 10) if m * mag >= bruto)
+    def corto(v):
+        if not v:
+            return "0"
+        unidad, sufijo = (1_000_000, " M") if v >= 1_000_000 else (1_000, " mil") if v >= 1_000 else (1, "")
+        texto = f"{v / unidad:,.2f}".rstrip("0").rstrip(".")
+        return texto.replace(",", " ").replace(".", ",").replace(" ", ".") + sufijo
+    etiquetas = [corto(paso * (4 - i)) for i in range(5)]
+    return {"tope": paso * 4, "etiquetas": etiquetas}

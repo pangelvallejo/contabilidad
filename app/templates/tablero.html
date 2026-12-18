@@ -55,12 +55,14 @@
     <div class="det">{% if part_mes or otros_mes %}Facturado {{ ventas_mes.ingresos|pesos }}{% if part_mes %}, cuentas en participación {{ part_mes|pesos }}{% endif %}{% if otros_mes %}, otros ingresos {{ otros_mes|pesos }}{% endif %}{% else %}IVA generado {{ ventas_mes.iva_generado_neto|pesos }}{% endif %}</div></div>
   <div class="kpi" style="--tono: var(--serie-1)"><div class="etq">Ingresos del año, sin IVA</div><div class="val">{{ (ventas_anio.ingresos + part_anio + otros_anio)|pesos }}</div>
     <div class="det">{% if part_anio or otros_anio %}Facturado {{ ventas_anio.ingresos|pesos }}{% if part_anio %}, cuentas en participación {{ part_anio|pesos }}{% endif %}{% if otros_anio %}, otros ingresos {{ otros_anio|pesos }}{% endif %}{% else %}{{ ventas_anio.ventas|length }} documentos emitidos{% endif %}</div></div>
-  <div class="kpi" style="--tono: var(--ok)"><div class="etq">Recaudado este mes</div><div class="val">{{ recaudado_mes|pesos }}</div></div>
+  <div class="kpi" style="--tono: var(--ok)"><div class="etq">Recaudado este mes</div><div class="val{{ ' cero' if not recaudado_mes }}">{{ recaudado_mes|pesos }}</div>
+    <div class="det">Año {{ recaudado_anio|pesos }}</div></div>
   <div class="kpi" style="--tono: var(--sello)"><div class="etq">Cartera por cobrar</div><div class="val">{{ tot_cartera.total|pesos }}</div>
     <div class="det">Vencida {{ (tot_cartera.total - tot_cartera['Por vencer'])|pesos }}</div></div>
-  <div class="kpi" style="--tono: var(--ok)"><div class="etq">Saldo en bancos</div><div class="val {{ 'neg' if total_bancos < 0 }}">{{ total_bancos|pesos }}</div>
+  <div class="kpi" style="--tono: var(--ok)"><div class="etq">Saldo en bancos</div><div class="val{{ ' neg' if total_bancos < 0 }}">{{ total_bancos|pesos }}</div>
     <div class="det">{% for f in saldos_bancos %}{{ f.banco.nombre }} {{ f.saldo|pesos }}{{ ', ' if not loop.last }}{% endfor %}. <a href="/bancos/">Ver bancos</a></div></div>
-  <div class="kpi" style="--tono: var(--crit)"><div class="etq">Gastos del mes</div><div class="val">{{ gastos_mes|pesos }}</div></div>
+  <div class="kpi" style="--tono: var(--crit)"><div class="etq">Gastos del mes</div><div class="val{{ ' cero' if not gastos_mes }}">{{ gastos_mes|pesos }}</div>
+    <div class="det">Año {{ gastos_anio|pesos }}</div></div>
   <div class="kpi" style="--tono: var(--texto-3)"><div class="etq">Impuestos del año, estimado</div><div class="val">{{ proyeccion.carga_total|pesos }}</div>
     <div class="det">SIMPLE {{ proyeccion.simple_proyectado|pesos }}. <a href="/flujo-caja">Ver proyección</a></div></div>
 </div>
@@ -68,9 +70,8 @@
 <div class="rejilla k2">
   <div class="tarjeta grafico">
     <h2>Ingresos y gastos por mes, {{ hoy.year }}</h2>
-    {% set maxv = [1] + serie|map(attribute=1)|list + serie|map(attribute=2)|list %}
-    {% set tope = maxv|max %}
-    {% if tope > 1 %}
+    {% set tope = eje.tope %}
+    {% if serie|map(attribute=1)|select|list or serie|map(attribute=2)|select|list %}
     <div class="leyenda"><span class="l1">Ingresos</span><span class="l2">Gastos</span></div>
     {% set W = 640 %}{% set H = 230 %}{% set ml = 64 %}{% set mb = 24 %}{% set mt = 8 %}
     {% set ancho_mes = (W - ml - 8) / 12 %}{% set bw = (ancho_mes - 10) / 2 %}
@@ -78,12 +79,12 @@
       {% for i in range(5) %}
         {% set y = mt + (H - mt - mb) * i / 4 %}
         <line class="eje" x1="{{ ml }}" x2="{{ W - 8 }}" y1="{{ y }}" y2="{{ y }}"></line>
-        <text x="{{ ml - 6 }}" y="{{ y + 4 }}" text-anchor="end">{{ ((tope * (4 - i) / 4 / 1000000)|round(1)|string).replace('.', ',') }} M</text>
+        <text x="{{ ml - 6 }}" y="{{ y + 4 }}" text-anchor="end">{{ eje.etiquetas[i] }}</text>
       {% endfor %}
       {% for mes, ing, gas in serie %}
         {% set x0 = ml + ancho_mes * (mes - 1) + 4 %}
-        {% set h1 = (H - mt - mb) * (ing if ing > 0 else 0) / tope %}
-        {% set h2 = (H - mt - mb) * (gas if gas > 0 else 0) / tope %}
+        {% set h1 = (H - mt - mb) * (ing|float if ing > 0 else 0) / tope %}
+        {% set h2 = (H - mt - mb) * (gas|float if gas > 0 else 0) / tope %}
         <rect class="barra s1" x="{{ x0 }}" y="{{ H - mb - h1 }}" width="{{ bw }}" height="{{ h1 }}" rx="2"><title>{{ ['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'][mes-1] }} · Ingresos {{ ing|pesos }}</title></rect>
         <rect class="barra s2" x="{{ x0 + bw + 2 }}" y="{{ H - mb - h2 }}" width="{{ bw }}" height="{{ h2 }}" rx="2"><title>{{ ['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'][mes-1] }} · Gastos {{ gas|pesos }}</title></rect>
         <text x="{{ x0 + bw }}" y="{{ H - 6 }}" text-anchor="middle">{{ ['Ene','Feb','Mar','Abr','May','Jun','Jul','Ago','Sep','Oct','Nov','Dic'][mes-1] }}</text>
@@ -111,10 +112,10 @@
   <div class="encabezado" style="margin:0 0 8px"><h2 style="margin:0">Cartera por edades</h2><a href="/cartera">Ver cartera</a></div>
   {% if filas_cartera %}
   <div class="tabla-scroll"><table>
-    <tr><th>Cliente</th>{% for e in edades %}<th class="n">{{ e[0] }}</th>{% endfor %}<th class="n">Total</th></tr>
+    <thead><tr><th>Cliente</th>{% for e in edades %}<th class="n">{{ e[0] }}</th>{% endfor %}<th class="n">Total</th></tr></thead>
     {% for f in filas_cartera %}
-    <tr><td><a href="/cartera/{{ f.cliente.id }}">{{ f.cliente.nombre }}</a></td>
-      {% for e in edades %}<td class="n">{{ f[e[0]]|pesos if f[e[0]] else '' }}</td>{% endfor %}
+    <tr><td class="nombre" title="Estado de cuenta de {{ f.cliente.nombre }}"><a href="/cartera/{{ f.cliente.id }}">{{ f.cliente.nombre }}</a></td>
+      {% for e in edades %}<td class="n edad-{{ loop.index0 }}">{{ f[e[0]]|monto }}</td>{% endfor %}
       <td class="n"><b>{{ f.total|pesos }}</b></td></tr>
     {% endfor %}
     <tr class="total"><td>Total</td>{% for e in edades %}<td class="n">{{ tot_cartera[e[0]]|pesos }}</td>{% endfor %}<td class="n">{{ tot_cartera.total|pesos }}</td></tr>

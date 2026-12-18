@@ -555,6 +555,23 @@ table.pagos-gestor td.n { white-space: nowrap; }
 table.pagos-gestor form.borrar-pago { display: inline; margin-left: 6px; }
 table.pagos-gestor .btn-icono { vertical-align: middle; }
 form.registrar-pago { margin-top: 4px; }
+/* Ficha del tercero: grupos de campos con leyenda en versalitas */
+.form-tercero fieldset.seccion { border: 0; margin: 0 0 18px; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px 18px; align-items: end; }
+.form-tercero fieldset.seccion > legend { grid-column: 1 / -1; width: 100%; font-size: var(--t-xs); font-weight: 650; letter-spacing: .05em;
+  text-transform: uppercase; color: var(--texto-2); padding: 0 0 6px; margin-bottom: 14px; border-bottom: 1px solid var(--renglon); }
+.form-tercero .campo.medio { grid-column: span 2; }
+.form-tercero .personal[hidden] { display: none; }
+.form-tercero input.dv { max-width: 64px; }
+.form-tercero .casillas { display: flex; flex-direction: column; gap: 4px; align-self: center; }
+@media (max-width: 800px) { .form-tercero fieldset.seccion { grid-template-columns: 1fr 1fr; } }
+/* Lista de terceros: datos de exógena completos */
+.terceros .completo { color: var(--ok); }
+table.terceros td.nombre { max-width: 17rem; }
+/* Búsqueda: número de coincidencias junto al título de cada grupo */
+h2 .cuenta-grupo { font-size: var(--t-xs); font-weight: 600; color: var(--texto-2); background: var(--superficie-2);
+  border: 1px solid var(--renglon); border-radius: 999px; padding: 1px 8px; margin-left: 6px; vertical-align: 2px; }
+td.nombre.descripcion { max-width: 22rem; }
+.buscar-grande { max-width: 640px; }
 details.rete-plegada > summary { cursor: pointer; color: var(--acento-2); font-size: var(--t-s); margin-bottom: 8px; }
 @media (max-width: 800px) { .rejilla.detalle { grid-template-columns: 1fr; } }
 

@@ -1,28 +1,37 @@
 {% extends "base.html" %}
+{% from "_iconos.html" import check %}
 {% block titulo %}Clientes y proveedores{% endblock %}
 {% block contenido %}
 <div class="encabezado">
   <div><h1>Clientes y proveedores</h1><p class="sub">Se crean solos al importar XML. Complete dirección y municipio para la exógena.</p></div>
   <div class="acciones"><a class="btn primario" href="/terceros/nuevo?tipo=cliente">Nuevo cliente</a><a class="btn" href="/terceros/nuevo?tipo=proveedor">Nuevo proveedor</a></div>
 </div>
-<form class="filtros">
-  <div><label>Buscar</label><input name="q" value="{{ buscar }}" placeholder="Nombre o NIT"></div>
-  <div><label>Tipo</label><select name="tipo"><option value="">Todos</option>
-    <option value="clientes" {{ 'selected' if tipo == 'clientes' }}>Clientes</option>
-    <option value="proveedores" {{ 'selected' if tipo == 'proveedores' }}>Proveedores</option></select></div>
-  <button>Filtrar</button>
-</form>
 <div class="tarjeta tabla-scroll">
-  <table>
-    <tr><th>Nombre</th><th>NIT / CC</th><th>Tipo</th><th>Email</th><th>Ciudad</th><th>ReteIVA</th><th>Exógena</th></tr>
+  <form class="filtros">
+    <div><label>Buscar</label><input name="q" value="{{ buscar }}" placeholder="Nombre o NIT"></div>
+    <div><label>Tipo</label><select name="tipo"><option value="">Todos</option>
+      <option value="clientes" {{ 'selected' if tipo == 'clientes' }}>Clientes</option>
+      <option value="proveedores" {{ 'selected' if tipo == 'proveedores' }}>Proveedores</option></select></div>
+    <button class="sutil">Filtrar</button>
+  </form>
+  {% if terceros %}
+  <table class="terceros">
+    <thead><tr><th>Nombre</th><th>NIT / CC</th><th>Tipo</th><th>Email</th><th>Ciudad</th><th>ReteIVA</th><th>Exógena</th></tr></thead>
     {% for t in terceros %}
     {% set falta = faltantes(t) %}
-    <tr><td><a href="/terceros/{{ t.id }}">{{ t.nombre }}</a></td><td>{{ t.nit_completo }}</td>
-      <td>{{ 'Cliente' if t.es_cliente }}{{ ' · ' if t.es_cliente and t.es_proveedor }}{{ 'Proveedor' if t.es_proveedor }}</td>
-      <td>{{ t.email or '' }}</td><td>{{ t.ciudad or '' }}</td>
+    <tr><td class="nombre" title="{{ t.nombre }}"><a href="/terceros/{{ t.id }}">{{ t.nombre }}</a></td><td class="nowrap">{{ t.nit_completo }}</td>
+      <td class="nowrap">{{ 'Cliente' if t.es_cliente }}{{ ' · ' if t.es_cliente and t.es_proveedor }}{{ 'Proveedor' if t.es_proveedor }}</td>
+      <td class="nombre" title="{{ t.email or '' }}">{{ t.email or '' }}</td><td>{{ t.ciudad or '' }}</td>
       <td>{{ 'Practica' if t.aplica_reteiva else '' }}</td>
-      <td>{% if falta %}<span class="etiqueta adv" title="Falta: {{ falta|join(', ') }}">incompleto</span>{% else %}<span class="etiqueta ok">ok</span>{% endif %}</td></tr>
-    {% else %}<tr><td colspan="7" class="vacio">Sin resultados.</td></tr>{% endfor %}
+      <td>{% if falta %}<span class="nota">Falta {{ falta|join(', ') }}</span>{% else %}<span class="completo" title="Datos completos para la exógena">{{ check('Completo') }}</span>{% endif %}</td></tr>
+    {% endfor %}
   </table>
+  {% elif buscar or tipo %}
+  <div class="vacio"><b>Ningún tercero coincide con «{{ buscar or tipo }}»</b><span>Busque el NIT sin dígito de verificación o parte del nombre.</span>
+    <a class="btn sutil" href="/terceros">Quitar filtros</a></div>
+  {% else %}
+  <div class="vacio"><b>Aún no hay clientes ni proveedores</b><span>Se crean solos al importar el XML de una factura o de un gasto.</span>
+    <a class="btn" href="/terceros/nuevo?tipo=cliente">Nuevo cliente</a></div>
+  {% endif %}
 </div>
 {% endblock %}
