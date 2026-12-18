@@ -546,6 +546,7 @@ td.avance .relleno { height: 100%; background: var(--serie-1); }
 /* Barra de filtros bajo el título de la tarjeta (Cuentas en participación) */
 .tarjeta > h2:first-child + form.filtros { margin: 0 0 14px; }
 table.certificaciones td .nota { white-space: nowrap; }
+/* Nota «cómo se calcula» al pie de la tarjeta (ingresos e impuestos comparten la misma separación) */
 .tarjeta > details.como { margin-top: 12px; }
 /* Certificación de cuentas en participación: campos alineados abajo, fórmula viva y pagos como liquidación */
 .form-certificacion .campos { align-items: end; }
@@ -726,7 +727,6 @@ details.pagos-2593 summary { color: var(--acento-2); }
 details.pagos-2593[open] summary { margin-bottom: 8px; }
 details.pagos-2593 table { font-size: var(--t-s); color: var(--texto); }
 details.pagos-2593 td { vertical-align: middle; }
-.tarjeta > details.como { margin-top: 8px; }
 .tarjeta > details.como p { margin: 6px 0 0; max-width: 100ch; }
 /* F260 y F300: cifras copiables (el fondo de la liquidación no cambia al pasar sobre la fila, sí sobre la cifra) */
 .liquidacion.formulario td.n { width: 150px; }
