@@ -532,6 +532,9 @@ code { font-size: var(--t-xs); background: var(--superficie-2); padding: 1px 5px
 .hoja-balance table.pie tr.final td { border-top: 1px solid var(--texto); border-bottom: 3px double var(--texto); }
 .hoja-balance .ecuacion { margin: 14px 0 0; display: flex; gap: 10px; align-items: center; justify-content: flex-end; }
 @media (max-width: 800px) {
+  .pestanas.libros { overflow-x: auto; scrollbar-width: none; }
+  .pestanas.libros a { white-space: nowrap; }
+  .hoja-balance .estado td.sangria { max-width: none; width: auto; white-space: normal; }
   .hoja-balance .columnas { grid-template-columns: 1fr; }
   .hoja-balance .columna:first-child { padding-right: 0; margin-bottom: 18px; }
   .hoja-balance .columna + .columna { padding-left: 0; border-left: 0; }
@@ -629,6 +632,10 @@ h2.con-total span { font-size: var(--t-m); font-weight: 650; }
 th.sel, td.sel { width: 1%; }
 form.ica { display: flex; gap: 10px; align-items: flex-end; margin-top: 14px; }
 form.ica input { width: 110px; }
+
+/* Contabilización al pie de facturas, gastos y recaudos (contabilidad/_asientos.html) */
+.cabeza-comprobante { margin: 8px 0 4px; }
+.cabeza-comprobante + .tabla-scroll + .cabeza-comprobante { margin-top: 18px; }
 
 /* (fin contabilidad e informes) */
 

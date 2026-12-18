@@ -2,7 +2,7 @@
 <div class="tarjeta">
   <h2>Contabilización</h2>
   {% for a in asientos %}
-  <p class="nota" style="margin:8px 0 4px"><a href="/contabilidad/asiento/{{ a.id }}">{{ a.tipo }}-{{ a.numero }}</a> · {{ a.fecha|fecha }} · {{ a.descripcion }}</p>
+  <p class="nota cabeza-comprobante"><a href="/contabilidad/asiento/{{ a.id }}">{{ a.tipo }}-{{ a.numero }}</a> · {{ a.fecha|fecha }} · {{ a.descripcion }}</p>
   <div class="tabla-scroll"><table>
     <thead><tr><th>Cuenta</th><th>Nombre</th><th class="n">Débito</th><th class="n">Crédito</th></tr></thead>
     <tbody>

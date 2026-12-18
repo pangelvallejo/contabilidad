@@ -4,7 +4,7 @@
 {% set _lb_d = desde if desde is defined else _lb_h.replace(month=1, day=1) %}
 {% set _lb_p = 'desde=' ~ _lb_d ~ '&hasta=' ~ _lb_h %}
 {% set _lb_cta = ('cuenta=' ~ codigo ~ '&') if codigo is defined and request.path == '/contabilidad/mayor' else '' %}
-<nav class="pestanas" aria-label="Libros y estados financieros">
+<nav class="pestanas libros" aria-label="Libros y estados financieros">
   {% for url, nombre, q in [
       ('/contabilidad/resultados', 'Resultados', _lb_p),
       ('/contabilidad/balance', 'Balance', 'corte=' ~ _lb_h),

@@ -45,14 +45,14 @@
     {% for f in pr.filas %}
     {# Diferencia en verde o rojo solo si hay presupuesto para esa línea: más ingreso es bueno, más gasto no #}
     {% set color = ('ok' if (f.diferencia >= 0) == (f.clave == 'ingresos') else 'mal') if f.anual > 0 else '' %}
-    <tr class="{{ 'grupo' if f.clave == 'ingresos' }}"><td>{{ f.concepto }}{% if f.inversion %} <span class="etiqueta Nota">inversión</span>{% endif %}</td><td class="n">{{ f.anual|monto }}</td><td class="n">{{ f.esperado|monto }}</td><td class="n">{{ f.real|monto }}</td>
-      <td class="n dif {{ color }}">{{ f.diferencia|monto }}</td>
+    <tr class="{{ 'grupo' if f.clave == 'ingresos' }}"><td>{{ f.concepto }}{% if f.inversion %} <span class="etiqueta Nota">inversión</span>{% endif %}</td><td class="n">{{ f.anual|monto }}</td><td class="n">{{ f.esperado|round|monto }}</td><td class="n">{{ f.real|monto }}</td>
+      <td class="n dif {{ color }}">{{ f.diferencia|round|monto }}</td>
       <td class="n">{{ f.ejecucion|pct1 }}</td><td class="n">{{ f.ejecucion_anual|pct1 }}</td></tr>
     {% endfor %}
-    <tr class="total"><td>Total gastos{% if pr.total_inversion_anual or pr.total_inversion_real %} (sin activos fijos){% endif %}</td><td class="n">{{ pr.total_gastos_anual|pesos }}</td><td class="n">{{ pr.total_gastos_esperado|pesos }}</td><td class="n">{{ pr.total_gastos_real|pesos }}</td><td class="n">{{ (pr.total_gastos_real - pr.total_gastos_esperado)|pesos }}</td><td colspan="2"></td></tr>
+    <tr class="total"><td>Total gastos{% if pr.total_inversion_anual or pr.total_inversion_real %} (sin activos fijos){% endif %}</td><td class="n">{{ pr.total_gastos_anual|pesos }}</td><td class="n">{{ pr.total_gastos_esperado|round|pesos }}</td><td class="n">{{ pr.total_gastos_real|pesos }}</td><td class="n">{{ (pr.total_gastos_real - pr.total_gastos_esperado)|round|pesos }}</td><td colspan="2"></td></tr>
     <tr class="total"><td>Utilidad (ingresos − gastos)</td><td class="n">{{ pr.utilidad_presupuestada|pesos }}</td><td></td><td class="n">{{ pr.utilidad_real|pesos }}</td><td colspan="3"></td></tr>
     {% if pr.total_inversion_anual or pr.total_inversion_real %}
-    <tr><td>Inversión en activos fijos (va al balance; su gasto es la depreciación)</td><td class="n">{{ pr.total_inversion_anual|monto }}</td><td class="n">{{ pr.total_inversion_esperado|monto }}</td><td class="n">{{ pr.total_inversion_real|monto }}</td><td class="n">{{ (pr.total_inversion_real - pr.total_inversion_esperado)|monto }}</td><td colspan="2"></td></tr>
+    <tr><td>Inversión en activos fijos (va al balance; su gasto es la depreciación)</td><td class="n">{{ pr.total_inversion_anual|monto }}</td><td class="n">{{ pr.total_inversion_esperado|round|monto }}</td><td class="n">{{ pr.total_inversion_real|monto }}</td><td class="n">{{ (pr.total_inversion_real - pr.total_inversion_esperado)|round|monto }}</td><td colspan="2"></td></tr>
     {% endif %}
     </tbody>
   </table>
