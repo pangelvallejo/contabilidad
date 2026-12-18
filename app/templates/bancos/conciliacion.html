@@ -1,70 +1,110 @@
 {% extends "base.html" %}
+{% from "_iconos.html" import subir, check %}
 {% block titulo %}Conciliación bancaria{% endblock %}
 {% block contenido %}
 <div class="encabezado">
   <div><h1>Conciliación bancaria · {{ banco.nombre }}</h1>
-    <p class="sub">Importe el extracto (CSV o Excel descargado del banco). El programa cruza cada línea con los recaudos y pagos registrados; lo que no coincida lo registra aquí con un clic (4x1000, comisiones, pagos que faltaban).</p></div>
+    <p class="sub">Importe el extracto (CSV o Excel) del banco.</p></div>
+  <div class="acciones"><a class="btn" href="/bancos/movimientos?banco={{ banco.id }}">Movimientos en libros</a></div>
 </div>
-<div class="rejilla k4" style="margin-bottom:16px">
-  <div class="kpi"><div class="etq">Saldo según libros al {{ corte|fecha }}</div><div class="val">{{ saldo_libros|pesos }}</div></div>
-  <div class="kpi"><div class="etq">Suma de los movimientos importados</div><div class="val">{{ saldo_extracto|pesos }}</div><div class="det">No incluye el saldo inicial del extracto; el informe de conciliación calcula el saldo esperado.</div></div>
-  <div class="kpi"><div class="etq">Líneas pendientes</div><div class="val">{{ pendientes }}</div></div>
+{% if bancos|length > 1 %}
+<nav class="pestanas" aria-label="Bancos">
+  {% for b in bancos %}<a href="{{ url_con(banco=b.id, pagina=None) }}" class="{{ 'activo' if b.id == banco.id }}">{{ b.nombre }}{% if pendientes_por_banco.get(b.id) %} <span class="cuenta-pestana">{{ pendientes_por_banco[b.id] }}</span>{% endif %}</a>{% endfor %}
+</nav>
+{% endif %}
+
+<div class="franja" style="--cols:3">
+  <div class="kpi"><div class="etq">Saldo según libros al {{ corte|fecha }}</div><div class="val {{ 'cero' if not saldo_libros }}">{{ saldo_libros|pesos }}</div>
+    <div class="det">contabilidad de la cuenta {{ banco.cuenta }}</div></div>
+  <div class="kpi" style="--tono:var(--texto-3)"><div class="etq">Suma de los movimientos importados</div><div class="val {{ 'cero' if not saldo_extracto }}">{{ saldo_extracto|pesos }}</div>
+    <div class="det" title="No incluye el saldo inicial del extracto; el informe de conciliación calcula el saldo esperado.">sin saldo inicial</div></div>
+  <div class="kpi" style="--tono:{{ 'var(--sello)' if pendientes else 'var(--ok)' }}"><div class="etq">Líneas pendientes</div><div class="val {{ 'cero' if not pendientes }}">{{ pendientes }}</div>
+    <div class="det">{{ 'por vincular, registrar o ignorar' if pendientes else 'todo el extracto está conciliado' }}</div></div>
 </div>
-<form class="tarjeta filtros" method="post" enctype="multipart/form-data" action="/bancos/conciliacion?banco={{ banco.id }}">
-  <div><label>Banco</label><select name="banco" onchange="location='/bancos/conciliacion?banco='+this.value">{% for b in bancos %}<option value="{{ b.id }}" {{ 'selected' if b.id == banco.id }}>{{ b.nombre }}</option>{% endfor %}</select></div>
-  <div style="flex:1"><label>Extracto (CSV o Excel)</label><input type="file" name="extracto" accept=".csv,.xlsx,.txt"></div>
-  <button class="primario">Importar y conciliar</button>
-</form>
-<form class="filtros">
-  <input type="hidden" name="banco" value="{{ banco.id }}">
-  <div><label>Mostrar</label><select name="estado">{% for e, n in [('pendiente','Pendientes'),('conciliado','Conciliados'),('ignorado','Ignorados'),('todos','Todos')] %}<option value="{{ e }}" {{ 'selected' if e == estado }}>{{ n }}</option>{% endfor %}</select></div>
-  <div><label>Saldos al</label><input type="date" name="corte" value="{{ corte.isoformat() }}"></div>
-  <button>Ver</button>
-</form>
-<div class="tarjeta tabla-scroll">
+
+<div class="tarjeta barra-concil">
+  <form class="filtros importar-extracto" method="post" enctype="multipart/form-data" action="/bancos/conciliacion?banco={{ banco.id }}">
+    <input type="hidden" name="banco" value="{{ banco.id }}">
+    <div class="archivo"><label>Extracto de {{ banco.nombre }} (CSV o Excel)</label><input type="file" name="extracto" accept=".csv,.xlsx,.txt"></div>
+    <button class="primario">{{ subir() }}Importar y conciliar</button>
+  </form>
+  <form class="filtros corte">
+    <input type="hidden" name="banco" value="{{ banco.id }}"><input type="hidden" name="estado" value="{{ estado }}">
+    <div><label>Saldos al</label><input type="date" name="corte" value="{{ corte.isoformat() }}"></div>
+    <button class="sutil">Filtrar</button>
+  </form>
+</div>
+
+<div class="tarjeta tabla-scroll ancha">
+  <nav class="pestanas estados" aria-label="Estado de las líneas">
+    {% for e, n in [('pendiente', 'Pendientes'), ('conciliado', 'Conciliados'), ('ignorado', 'Ignorados'), ('todos', 'Todos')] %}<a href="{{ url_con(estado=e, pagina=None) }}" class="{{ 'activo' if e == estado }}">{{ n }}{% if e == 'pendiente' and pendientes %} <span class="cuenta-pestana">{{ pendientes }}</span>{% endif %}</a>{% endfor %}
+  </nav>
   {% if movs %}
+  {% set enlaces = {'gasto': '/gastos/', 'recaudo': '/recaudos/', 'otroingreso': '/bancos/ingresos/', 'asiento': '/contabilidad/asiento/'} %}
+  {% set nombres = {'gasto': 'Gasto', 'recaudo': 'Recaudo', 'otroingreso': 'Ingreso sin factura', 'asiento': 'Asiento', 'pagogasto': 'Pago a proveedor', 'pagoparticipacion': 'Pago cuentas en participación', 'impuesto': 'Pago de impuesto'} %}
   <table class="concil">
-    <tr><th>Fecha</th><th>Descripción</th><th class="n">Valor</th><th>Estado</th><th>Acción</th></tr>
+    <tr><th>Fecha</th><th>Descripción</th><th class="n">Entrada</th><th class="n">Salida</th><th>{{ 'Acción' if estado == 'pendiente' else 'Estado y acción' }}</th></tr>
     {% for m in movs %}
-    <tr><td>{{ m.fecha|fecha }}</td><td>{{ m.descripcion }}{% if m.referencia %} <span class="nota">{{ m.referencia }}</span>{% endif %}</td>
-      <td class="n">{{ m.valor|pesos }}</td>
-      <td>{% if m.estado == 'conciliado' %}<span class="etiqueta ok">conciliado</span> <span class="nota">{{ m.origen_tipo }} {{ m.origen_id }}</span>{% elif m.estado == 'ignorado' %}<span class="etiqueta Nota">ignorado</span>{% else %}<span class="etiqueta adv">pendiente</span>{% endif %}</td>
-      <td>
+    <tr><td class="f">{{ m.fecha|fecha }}</td>
+      <td class="descripcion">{{ m.descripcion }}{% if m.referencia %} <span class="nota">{{ m.referencia }}</span>{% endif %}</td>
+      <td class="n">{{ m.valor|monto if m.valor > 0 else '' }}</td>
+      <td class="n">{{ (-m.valor)|monto if m.valor < 0 else '' }}</td>
+      <td class="accion">
         {% if m.estado == 'pendiente' %}
         {% set sug = sugerencias.get(m.id, []) %}
-        <form method="post" action="/bancos/movimiento/{{ m.id }}" class="filtros" style="margin:0;gap:6px">
+        <form method="post" action="/bancos/movimiento/{{ m.id }}" class="filtros fila-accion">
           <input type="hidden" name="volver_estado" value="{{ estado }}">
+          {# Una sola acción sugerida a la vista; las demás en «Otras opciones» #}
           {% if sug %}
-          <select name="origen">{% for tipo, oid, texto, valor in sug %}<option value="{{ tipo }}:{{ oid }}">{{ texto }} · {{ valor|pesos }}</option>{% endfor %}</select>
+          <select name="origen" aria-label="Movimiento registrado que corresponde">{% for tipo, oid, texto, valor in sug %}<option value="{{ tipo }}:{{ oid }}">{{ texto }} · {{ valor|pesos }}</option>{% endfor %}</select>
           <button class="peq primario" name="accion" value="vincular">Vincular</button>
-          {% endif %}
-          {% if m.valor < 0 %}
-          <select name="categoria_id" class="sel-cat" data-sug="{{ categorias_sug.get(m.id) or '' }}"></select>
-          <button class="peq" name="accion" value="gasto" title="Registra un gasto pagado desde este banco">Crear gasto</button>
-          <select name="gasto_id" class="sel-fact" data-mov="{{ m.id }}"><option value="">Pago de factura de proveedor…</option></select>
-          <select name="proveedor_id" class="sel-prov" data-mov="{{ m.id }}"><option value="">(proveedor)</option></select>
-          <button class="peq" name="accion" value="pago_proveedor">Aplicar pago</button>
+          {% elif m.valor < 0 %}
+          <select name="categoria_id" class="sel-cat" data-sug="{{ categorias_sug.get(m.id) or '' }}" aria-label="Categoría del gasto"></select>
+          <button class="peq primario" name="accion" value="gasto" title="Registra un gasto pagado desde este banco">Crear gasto</button>
           {% else %}
-          <select name="cliente_id" class="sel-cli"><option value="">Cliente…</option></select>
+          <select name="cliente_id" class="sel-cli" aria-label="Cliente que pagó"><option value="">Cliente…</option></select>
           <label class="check" title="Tarjeta o pasarela"><input type="checkbox" name="medio_electronico"> electrónico</label>
-          <button class="peq" name="accion" value="recaudo" title="Crea el recaudo y lo aplica a las facturas más antiguas">Crear recaudo</button>
-          <select name="cuenta"><option value="421005">Intereses / rendimientos</option><option value="425050">Reintegro de gastos</option><option value="429595">Otros ingresos diversos</option><option value="235505">Dinero prestado por el socio (por pagar)</option></select>
-          <button class="peq" name="accion" value="ingreso" title="Registra un ingreso sin factura (intereses, reintegros) o un préstamo del socio">Otro ingreso</button>
-          {% if certificaciones %}
-          <select name="certificacion_id"><option value="">Certificación por cobrar…</option>{% for c in certificaciones %}<option value="{{ c.id }}">{{ c.contrato.gestor.nombre[:30] }} {{ c.fecha|fecha }} · saldo {{ c.saldo|pesos }}</option>{% endfor %}</select>
-          <button class="peq" name="accion" value="participacion" title="Pago del socio gestor de una certificación de cuentas en participación">Pago cuentas en participación</button>
+          <button class="peq primario" name="accion" value="recaudo" title="Crea el recaudo y lo aplica a las facturas más antiguas">Crear recaudo</button>
           {% endif %}
-          {% endif %}
-          <button class="peq" name="accion" value="ignorar" title="No corresponde a la contabilidad">Ignorar</button>
+          <details class="mas-acciones"><summary>Otras opciones</summary>
+            {% if m.valor < 0 %}
+            {% if sug %}<div class="opcion"><select name="categoria_id" class="sel-cat" data-sug="{{ categorias_sug.get(m.id) or '' }}" aria-label="Categoría del gasto"></select>
+              <button class="peq" name="accion" value="gasto" title="Registra un gasto pagado desde este banco">Crear gasto</button></div>{% endif %}
+            <div class="opcion"><select name="proveedor_id" class="sel-prov" data-mov="{{ m.id }}" aria-label="Proveedor"><option value="">(proveedor)</option></select>
+              <select name="gasto_id" class="sel-fact" data-mov="{{ m.id }}" aria-label="Factura del proveedor"><option value="">Pago de factura de proveedor…</option></select>
+              <button class="peq" name="accion" value="pago_proveedor">Aplicar pago</button></div>
+            {% else %}
+            {% if sug %}<div class="opcion"><select name="cliente_id" class="sel-cli" aria-label="Cliente que pagó"><option value="">Cliente…</option></select>
+              <label class="check" title="Tarjeta o pasarela"><input type="checkbox" name="medio_electronico"> electrónico</label>
+              <button class="peq" name="accion" value="recaudo" title="Crea el recaudo y lo aplica a las facturas más antiguas">Crear recaudo</button></div>{% endif %}
+            <div class="opcion"><select name="cuenta" aria-label="Cuenta del ingreso"><option value="421005">Intereses / rendimientos</option><option value="425050">Reintegro de gastos</option><option value="429595">Otros ingresos diversos</option><option value="235505">Dinero prestado por el socio (por pagar)</option></select>
+              <button class="peq" name="accion" value="ingreso" title="Registra un ingreso sin factura (intereses, reintegros) o un préstamo del socio">Otro ingreso</button></div>
+            {% if certificaciones %}
+            <div class="opcion"><select name="certificacion_id" aria-label="Certificación de cuentas en participación"><option value="">Certificación por cobrar…</option>{% for c in certificaciones %}<option value="{{ c.id }}">{{ c.contrato.gestor.nombre[:30] }} {{ c.fecha|fecha }} · saldo {{ c.saldo|pesos }}</option>{% endfor %}</select>
+              <button class="peq" name="accion" value="participacion" title="Pago del socio gestor de una certificación de cuentas en participación">Pago cuentas en participación</button></div>
+            {% endif %}
+            {% endif %}
+          </details>
+          <button class="peq sutil ignorar" name="accion" value="ignorar" title="No corresponde a la contabilidad">Ignorar</button>
         </form>
         {% else %}
-        <form method="post" action="/bancos/movimiento/{{ m.id }}"><input type="hidden" name="volver_estado" value="{{ estado }}"><button class="peq" name="accion" value="pendiente">Deshacer</button></form>
+        <div class="estado-linea">{% if m.estado == 'conciliado' %}<span class="etiqueta ok">conciliado</span>
+          {% if m.origen_tipo in enlaces %}<a class="nota" href="{{ enlaces[m.origen_tipo] }}{{ m.origen_id }}">{{ nombres[m.origen_tipo] }}</a>{% else %}<span class="nota">{{ nombres.get(m.origen_tipo, m.origen_tipo) }}</span>{% endif %}
+          {% else %}<span class="etiqueta Nota">ignorado</span>{% endif %}
+          <form method="post" action="/bancos/movimiento/{{ m.id }}"><input type="hidden" name="volver_estado" value="{{ estado }}"><button class="peq sutil" name="accion" value="pendiente" title="Devolver la línea a pendiente">Deshacer</button></form></div>
         {% endif %}
       </td></tr>
     {% endfor %}
   </table>
   {% include '_paginacion.html' %}
-  {% else %}<p class="vacio">No hay movimientos {{ estado if estado != 'todos' else '' }}. Importe un extracto para empezar.</p>{% endif %}
+  {% elif estado == 'pendiente' and con_extracto %}
+  <div class="vacio todo-revisado">{{ check() }}<b>Todo conciliado</b><span>No quedan líneas pendientes en el extracto de {{ banco.nombre }}. Importe el siguiente extracto cuando lo descargue del banco.</span></div>
+  {% elif con_extracto %}
+  <div class="vacio"><b>No hay movimientos {{ {'conciliado': 'conciliados', 'ignorado': 'ignorados'}.get(estado, '') }}</b><span>Pruebe con otro estado.</span><a class="btn sutil" href="{{ url_con(estado='todos', pagina=None) }}">Ver todos</a></div>
+  {% else %}
+  <div class="vacio"><b>Aún no hay extractos de {{ banco.nombre }}</b><span>Descargue el extracto del banco en CSV o Excel e impórtelo arriba para empezar.</span></div>
+  {% endif %}
+  <details class="nota como"><summary>Cómo funciona la conciliación</summary>El programa cruza cada línea del extracto con los recaudos y pagos registrados; lo que no coincida lo registra aquí con un clic (4x1000, comisiones, pagos que faltaban). «Vincular» une la línea con un movimiento ya registrado; «Crear gasto» y «Crear recaudo» lo registran y lo concilian de una vez; «Ignorar» la deja fuera de la contabilidad.</details>
 </div>
 {# Las listas de terceros y categorías viajan una sola vez; cada fila las clona al cargar la página #}
 <noscript><p class="mensaje adv">La conciliación necesita JavaScript activo para mostrar las listas de clientes, proveedores y categorías.</p></noscript>

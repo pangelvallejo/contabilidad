@@ -588,7 +588,129 @@ details.rete-plegada > summary { cursor: pointer; color: var(--acento-2); font-s
 
 /* === Pantallas: gastos y bancos === */
 
+/* Gastos: lista con cortes por mes, una fila por gasto */
+table.gastos td.nombre { max-width: 200px; }
+table.gastos td.n .etiqueta { padding: 1px 6px; }
+table.gastos td.nombre .nota { overflow: hidden; text-overflow: ellipsis; }
+table.gastos tr.grupo td { color: var(--texto-2); font-weight: 600; font-size: var(--t-xs); padding-top: 9px; }
+table.gastos tr.grupo td:first-child { color: var(--texto); }
+table.gastos td.n .etiqueta { margin-right: 4px; }
+table.gastos td.acc a { color: var(--texto-2); display: inline-flex; padding: 2px; }
+table.gastos td.acc a:hover { color: var(--acento-2); }
+.etiqueta.revisar { background: var(--info-fondo); color: var(--acento-2); }
+a.etiqueta:hover { text-decoration: none; filter: brightness(.96); }
+.franja .val.conteos { display: flex; gap: 10px; align-items: baseline; }
+.franja .val.conteos a { color: var(--texto); }
+.franja .val.conteos a.cero { color: var(--texto-3); }
+.franja .val.conteos a:hover { color: var(--acento-2); text-decoration: none; }
+.franja .val.conteos .sep { color: var(--texto-3); font-weight: 400; }
 
+/* Registrar gasto: grupos con <fieldset class="seccion"> en cuatro columnas */
+fieldset.seccion {
+  border: 0; margin: 0 0 22px; padding: 0; min-width: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px 18px; align-items: end;
+}
+fieldset.seccion > legend {
+  float: left; grid-column: 1 / -1; width: 100%; padding: 0 0 6px; font-size: var(--t-xs); font-weight: 650;
+  letter-spacing: .05em; text-transform: uppercase; color: var(--texto-2); border-bottom: 1px solid var(--renglon);
+}
+fieldset.seccion .medio { grid-column: span 2; }
+fieldset.seccion .nuevo-prov { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px 18px; padding: 12px 14px;
+  background: var(--superficie-2); border-radius: var(--radio-peq); }
+fieldset.seccion .nuevo-prov[style*="none"] { display: none; }
+fieldset.seccion .check.debajo { margin-top: 8px; }
+fieldset.seccion .nota { margin: 4px 0 0; }
+fieldset.seccion textarea { min-height: var(--alto-control); height: var(--alto-control); resize: vertical; }
+/* Total del gasto en vivo, con el mismo doble filete de tr.total */
+.total-vivo {
+  display: block; text-align: right; font-weight: 700; font-size: var(--t-l); padding: 7px 10px; min-height: var(--alto-control);
+  box-sizing: border-box; border-top: 1px solid var(--texto-3); border-bottom: 3px double var(--texto-3); font-variant-numeric: tabular-nums;
+}
+/* Cifra grande en las acciones del encabezado (total del gasto) */
+.encabezado .cifra { text-align: right; font-size: var(--t-xl); font-weight: 750; line-height: 1.1; margin-left: 10px; font-variant-numeric: tabular-nums; }
+.encabezado .cifra small { display: block; font-size: var(--t-xs); color: var(--texto-2); font-weight: 500; }
+.encabezado .sub .etiqueta { margin-left: 6px; }
+form.pago-gasto { margin: 14px 0 0; padding-top: 14px; border-top: 1px solid var(--renglon); }
+@media (max-width: 800px) {
+  fieldset.seccion, fieldset.seccion .nuevo-prov { grid-template-columns: 1fr 1fr; }
+}
+
+/* Revisar gastos importados */
+table.revisar td { vertical-align: middle; }
+table.revisar td.nombre { max-width: 190px; }
+table.revisar td.nombre > a { color: inherit; }
+table.revisar td.nombre > a:hover { color: var(--acento-2); }
+table.revisar th.centro { text-align: center; }
+table.revisar td.nombre .nota { overflow: hidden; text-overflow: ellipsis; }
+table.revisar td.centro { text-align: center; }
+table.revisar select { width: auto; max-width: 160px; padding: 5px 8px; min-height: 32px; }
+table.revisar .pago-fila { display: flex; gap: 6px; }
+table.revisar .pago-fila select + select { max-width: 150px; }
+.vacio.todo-revisado > svg { color: var(--ok); width: 36px; height: 36px; margin-bottom: 4px; }
+.vacio .btn svg { width: 14px; height: 14px; }
+.vacio .botones { display: flex; gap: 8px; margin-top: 8px; }
+
+/* Cuentas por pagar por edades: columnas fijas y la edad se lee por el color */
+table.cxp th:first-child { width: 32%; }
+table.cxp th.n { width: 11%; }
+table.cxp td.nombre { max-width: none; }
+table.cxp td.edad-2 { color: var(--adv); }
+table.cxp td.edad-3, table.cxp td.edad-4 { color: var(--crit); font-weight: 600; }
+table.cxp td.n:last-child { font-weight: 600; }
+
+/* Bancos y saldos */
+.rejilla.k2.bancos { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); align-items: start; }
+.cabeza-tarjeta { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding-bottom: 10px; margin-bottom: 12px; border-bottom: 1px solid var(--renglon); }
+.cabeza-tarjeta h2 { margin: 0; padding: 0; border: 0; }
+form.filtros.en-linea { margin: 0; gap: 8px; align-items: center; flex-wrap: nowrap; }
+form.filtros.en-linea label { margin: 0; white-space: nowrap; }
+form.filtros.en-linea input[type=date] { width: 150px; }
+.rejilla.bancos h2 small { font-weight: 500; margin-left: 6px; }
+table.bancos tr.inactivo > td { opacity: .6; }
+table.ingresos-inicio td.nombre { max-width: 17rem; }
+@media (max-width: 800px) { .rejilla.k2.bancos { grid-template-columns: 1fr; } }
+
+/* Ingresos sin factura */
+table.ingresos-sf td.nombre { max-width: 17rem; }
+table.ingresos-sf td.n a.soporte { color: var(--texto-3); margin-right: 4px; vertical-align: -2px; }
+table.ingresos-sf td.n a.soporte:hover { color: var(--acento-2); }
+table.ingresos-sf + .paginacion + .nota, table.ingresos-sf ~ .nota { margin: 14px 0 0; }
+
+/* Movimientos de un banco (libro auxiliar) */
+table.movimientos td.nombre.desc { max-width: 19rem; }
+table.movimientos td.nombre { max-width: 11rem; }
+table.movimientos td.saldo { font-weight: 600; background: var(--superficie-2); }
+
+/* Conciliación bancaria: una acción sugerida por línea, el resto plegado en «Otras opciones» */
+.pestanas .cuenta-pestana { display: inline-block; margin-left: 6px; padding: 0 7px; border-radius: 999px; font-size: var(--t-xs); font-weight: 700;
+  line-height: 18px; background: var(--sello-fondo); color: var(--sello-texto); }
+.tarjeta > .pestanas.estados:first-child { margin: -6px 0 12px; }
+.barra-concil { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; padding: 16px 22px; }
+.barra-concil form.filtros, .barra-concil > form.filtros:first-child { margin: 0; padding: 0; border: 0; flex-wrap: nowrap; }
+.barra-concil .importar-extracto { flex: 1 1 auto; }
+.barra-concil .importar-extracto .archivo { flex: 1 1 auto; max-width: 520px; }
+.barra-concil .corte { padding-left: 24px; border-left: 1px solid var(--renglon); }
+table.concil td { vertical-align: middle; }
+table.concil td.descripcion { min-width: 180px; }
+table.concil td.accion { min-width: 590px; }
+table.concil form.fila-accion { flex-wrap: wrap; gap: 6px; }
+table.concil form.fila-accion > select { width: auto; max-width: 280px; min-height: 32px; }
+table.concil form.fila-accion > select.sel-cli { max-width: 170px; }
+table.concil + details.como, table.concil + .paginacion + details.como { margin-top: 12px; }
+table.concil form.fila-accion .check { min-height: 0; font-size: var(--t-xs); white-space: nowrap; }
+table.concil .mas-acciones summary { font-size: var(--t-xs); color: var(--acento-2); cursor: pointer; white-space: nowrap; padding: 4px 2px; }
+table.concil .mas-acciones[open] { flex-basis: 100%; order: 10; padding: 6px 0 2px; }
+table.concil .mas-acciones .opcion { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
+table.concil .mas-acciones select { width: auto; max-width: 260px; padding: 5px 8px; min-height: 32px; }
+table.concil td form:not(.filtros) { margin: 0; }
+table.concil .estado-linea { display: flex; gap: 8px; align-items: center; }
+@media (max-width: 800px) {
+  .barra-concil, .barra-concil form.filtros { flex-wrap: wrap; }
+  .barra-concil .corte { padding-left: 0; border-left: 0; }
+  table.concil td.accion, table.concil td.descripcion { min-width: 0; }
+  .cabeza-tarjeta, form.filtros.en-linea { flex-wrap: wrap; }
+  .encabezado .cifra { text-align: left; margin-left: 0; }
+}
 
 /* (fin gastos y bancos) */
 

@@ -1,33 +1,39 @@
 {% extends "base.html" %}
+{% from "_iconos.html" import descargar %}
 {% block titulo %}Movimientos de {{ banco.nombre }}{% endblock %}
+{% block migas %}<a href="/bancos/">Bancos y saldos</a>{% endblock %}
 {% block contenido %}
 <div class="encabezado">
   <div><h1>Movimientos: {{ banco.nombre }}</h1><p class="sub">Libro auxiliar de la cuenta {{ banco.cuenta }} del {{ desde|fecha }} al {{ hasta|fecha }}.</p></div>
-  <div class="acciones"><a class="btn" href="/bancos/movimientos?banco={{ banco.id }}&desde={{ desde }}&hasta={{ hasta }}&xlsx=1">Excel</a><a class="btn" href="/bancos/">Volver a bancos</a></div>
+  <div class="acciones"><a class="btn" href="/bancos/conciliacion?banco={{ banco.id }}">Conciliar extracto</a><a class="btn" href="/bancos/movimientos?banco={{ banco.id }}&desde={{ desde }}&hasta={{ hasta }}&xlsx=1">{{ descargar() }}Excel</a></div>
 </div>
-<form class="filtros">
-  <div><label>Banco</label><select name="banco">{% for b in bancos %}<option value="{{ b.id }}" {{ 'selected' if b.id == banco.id }}>{{ b.nombre }}</option>{% endfor %}</select></div>
-  <div><label>Desde</label><input type="date" name="desde" value="{{ desde }}"></div>
-  <div><label>Hasta</label><input type="date" name="hasta" value="{{ hasta }}"></div>
-  <button>Ver</button>
-</form>
-<div class="rejilla k4" style="margin-bottom:18px">
-  <div class="kpi"><div class="etq">Saldo inicial</div><div class="val">{{ inicial|pesos }}</div></div>
-  <div class="kpi"><div class="etq">Entradas</div><div class="val">{{ entradas|pesos }}</div></div>
-  <div class="kpi"><div class="etq">Salidas</div><div class="val">{{ salidas|pesos }}</div></div>
-  <div class="kpi"><div class="etq">Saldo final</div><div class="val">{{ final|pesos }}</div></div>
+<div class="franja" style="--cols:4">
+  <div class="kpi" style="--tono:var(--texto-3)"><div class="etq">Saldo inicial</div><div class="val {{ 'cero' if not inicial }}">{{ inicial|pesos }}</div><div class="det">al {{ desde|fecha }}</div></div>
+  <div class="kpi" style="--tono:var(--ok)"><div class="etq">Entradas</div><div class="val {{ 'cero' if not entradas }}">{{ entradas|pesos }}</div><div class="det">débitos a la cuenta</div></div>
+  <div class="kpi" style="--tono:var(--crit)"><div class="etq">Salidas</div><div class="val {{ 'cero' if not salidas }}">{{ salidas|pesos }}</div><div class="det">créditos a la cuenta</div></div>
+  <div class="kpi"><div class="etq">Saldo final</div><div class="val {{ 'cero' if not final }}">{{ final|pesos }}</div><div class="det">al {{ hasta|fecha }}</div></div>
 </div>
 <div class="tarjeta tabla-scroll">
+  <form class="filtros">
+    <div><label>Banco</label><select name="banco">{% for b in bancos %}<option value="{{ b.id }}" {{ 'selected' if b.id == banco.id }}>{{ b.nombre }}</option>{% endfor %}</select></div>
+    <div><label>Desde</label><input type="date" name="desde" value="{{ desde }}"></div>
+    <div><label>Hasta</label><input type="date" name="hasta" value="{{ hasta }}"></div>
+    <button class="sutil">Filtrar</button>
+  </form>
   {% if filas %}
-  <table>
-    <tr><th>Fecha</th><th>Comprobante</th><th>Descripción</th><th>Tercero</th><th class="n">Entradas</th><th class="n">Salidas</th><th class="n">Saldo</th></tr>
-    <tr><td>{{ desde|fecha }}</td><td></td><td>Saldo inicial</td><td></td><td></td><td></td><td class="n">{{ inicial|pesos }}</td></tr>
+  <table class="movimientos">
+    <thead><tr><th>Fecha</th><th>Comprobante</th><th>Descripción</th><th>Tercero</th><th class="n">Entradas</th><th class="n">Salidas</th><th class="n">Saldo</th></tr></thead>
+    <tbody>
+    <tr class="grupo"><td class="f">{{ desde|fecha }}</td><td></td><td colspan="4">Saldo inicial</td><td class="n">{{ inicial|pesos }}</td></tr>
     {% for m, saldo in filas %}
-    <tr><td>{{ m.asiento.fecha|fecha }}</td><td><a href="/contabilidad/asiento/{{ m.asiento.id }}">{{ m.asiento.tipo }}-{{ m.asiento.numero }}</a></td>
-      <td>{{ m.descripcion or m.asiento.descripcion }}</td><td>{{ m.tercero.nombre if m.tercero else '' }}</td>
-      <td class="n">{{ m.debito|pesos if m.debito else '' }}</td><td class="n">{{ m.credito|pesos if m.credito else '' }}</td><td class="n">{{ saldo|pesos }}</td></tr>
+    {% set desc = m.descripcion or m.asiento.descripcion %}
+    <tr><td class="f">{{ m.asiento.fecha|fecha }}</td><td class="f"><a href="/contabilidad/asiento/{{ m.asiento.id }}">{{ m.asiento.tipo }}-{{ m.asiento.numero }}</a></td>
+      <td class="nombre desc" title="{{ desc }}">{{ desc }}</td><td class="nombre" title="{{ m.tercero.nombre if m.tercero else '' }}">{{ m.tercero.nombre if m.tercero else '' }}</td>
+      <td class="n">{{ m.debito|monto if m.debito else '' }}</td><td class="n">{{ m.credito|monto if m.credito else '' }}</td><td class="n saldo">{{ saldo|monto }}</td></tr>
     {% endfor %}
+    <tr class="total"><td colspan="4">Saldo final</td><td class="n">{{ entradas|pesos }}</td><td class="n">{{ salidas|pesos }}</td><td class="n">{{ final|pesos }}</td></tr>
+    </tbody>
   </table>
-  {% else %}<p class="vacio">Sin movimientos en el periodo. Saldo: {{ inicial|pesos }}.</p>{% endif %}
+  {% else %}<div class="vacio"><b>Sin movimientos entre el {{ desde|fecha }} y el {{ hasta|fecha }}</b><span>Saldo de la cuenta: {{ inicial|pesos }}. Pruebe con un periodo más amplio.</span><a class="btn sutil" href="/bancos/movimientos?banco={{ banco.id }}&desde={{ desde.replace(month=1, day=1) }}&hasta={{ hasta }}">Ver desde el 1 de enero</a></div>{% endif %}
 </div>
 {% endblock %}

@@ -1,30 +1,40 @@
 {% extends "base.html" %}
+{% from "_iconos.html" import descargar, clip %}
 {% block titulo %}Ingresos sin factura{% endblock %}
 {% block contenido %}
 <div class="encabezado">
   <div><h1>Ingresos sin factura {{ anio }}</h1><p class="sub">Intereses de las cuentas, reintegros y otros ingresos que no tienen factura de venta.</p></div>
-  <div class="acciones"><a class="btn primario" href="/bancos/ingresos/nuevo">Registrar ingreso</a><a class="btn" href="/bancos/ingresos?anio={{ anio }}&xlsx=1">Excel</a></div>
+  <div class="acciones"><a class="btn primario" href="/bancos/ingresos/nuevo">Registrar ingreso</a><a class="btn" href="{{ url_con(xlsx=1, pagina=None) }}">{{ descargar() }}Excel</a></div>
 </div>
-<form class="filtros">
-  <div><label>Año</label><input type="number" name="anio" value="{{ anio }}" style="width:90px"></div>
-  <div><label>Banco</label><select name="banco"><option value="">Todos</option>{% for b in bancos %}<option value="{{ b.id }}" {{ 'selected' if b.id == banco_id }}>{{ b.nombre }}</option>{% endfor %}</select></div>
-  <button>Ver</button>
-</form>
+{% if sin_tercero %}<p class="mensaje adv">{{ sin_tercero|plural('ingreso no tiene', 'ingresos no tienen') }} tercero; la exógena (formato 1007) lo exige. Ábralos desde el concepto y elija quién pagó.</p>{% endif %}
 <div class="tarjeta tabla-scroll">
+  <form class="filtros">
+    {% include "_anio.html" %}
+    <div><label>Banco</label><select name="banco"><option value="">Todos</option>{% for b in bancos %}<option value="{{ b.id }}" {{ 'selected' if b.id == banco_id }}>{{ b.nombre }}</option>{% endfor %}</select></div>
+    <button class="sutil">Filtrar</button>
+  </form>
   {% if ingresos %}
-  <table>
-    <tr><th>Fecha</th><th>Concepto</th><th>Cuenta</th><th>Banco</th><th>Tercero</th><th class="n">Valor</th><th class="n">Descuentos</th><th class="n">Neto al banco</th><th></th></tr>
+  {% set con_descuentos = total_descuentos != 0 %}
+  <table class="ingresos-sf">
+    <thead><tr><th>Fecha</th><th>Concepto</th><th>Cuenta</th><th>Banco</th><th>Tercero</th><th class="n">Valor</th>{% if con_descuentos %}<th class="n">Descuentos</th><th class="n">Neto al banco</th>{% endif %}</tr></thead>
+    <tbody>
     {% for o in ingresos %}
-    <tr><td>{{ o.fecha|fecha }}</td><td>{{ o.concepto }}{% if o.referencia %} <span class="nota">{{ o.referencia }}</span>{% endif %}{% if o.soporte_archivo %} <a href="/archivo/{{ o.soporte_archivo }}" target="_blank">soporte</a>{% endif %}</td>
-      <td>{{ o.cuenta_rel.nombre }}</td><td>{{ o.banco.nombre }}</td>
-      <td>{{ o.tercero.nombre if o.tercero else '' }}{% if not o.tercero %}<span class="etiqueta adv" title="La exógena necesita el tercero que pagó">sin tercero</span>{% endif %}</td>
-      <td class="n">{{ o.valor|pesos }}</td><td class="n">{{ o.descuentos|pesos if o.descuentos else '' }}</td><td class="n">{{ o.neto|pesos }}</td>
-      <td><a class="btn peq" href="/bancos/ingresos/{{ o.id }}">Editar</a></td></tr>
+    <tr><td class="f">{{ o.fecha|fecha }}</td>
+      <td class="nombre" title="{{ o.concepto }}{{ ' · ' ~ o.referencia if o.referencia }}"><a href="/bancos/ingresos/{{ o.id }}">{{ o.concepto }}</a>{% if o.referencia %} <span class="nota">{{ o.referencia }}</span>{% endif %}</td>
+      <td class="f">{{ o.cuenta_rel.nombre }}</td><td class="f">{{ o.banco.nombre }}</td>
+      <td class="nombre" title="{{ o.tercero.nombre if o.tercero else 'Sin tercero: la exógena necesita el tercero que pagó' }}">{% if o.tercero %}{{ o.tercero.nombre }}{% else %}<span class="punto advertencia" role="img" aria-label="Sin tercero"></span>{% endif %}</td>
+      <td class="n">{% if o.soporte_archivo %}<a class="soporte" href="/archivo/{{ o.soporte_archivo }}" target="_blank" title="Ver soporte">{{ clip('Ver soporte') }}</a> {% endif %}{{ o.valor|monto }}</td>
+      {% if con_descuentos %}<td class="n">{{ o.descuentos|monto }}</td><td class="n">{{ o.neto|monto }}</td>{% endif %}</tr>
     {% endfor %}
-    <tr class="total"><td colspan="5">Total</td><td class="n">{{ total|pesos }}</td><td></td><td class="n">{{ total_neto|pesos }}</td><td></td></tr>
+    <tr class="total"><td colspan="5">Total{% if paginas > 1 %} de todas las páginas{% endif %}</td><td class="n">{{ total|pesos }}</td>{% if con_descuentos %}<td class="n">{{ total_descuentos|pesos }}</td><td class="n">{{ total_neto|pesos }}</td>{% endif %}</tr>
+    </tbody>
   </table>
   {% include "_paginacion.html" %}
-  {% else %}<p class="vacio">No hay ingresos sin factura en {{ anio }}.</p>{% endif %}
+  {% elif banco_id %}
+  <div class="vacio"><b>No hay ingresos sin factura de este banco en {{ anio }}</b><span>Pruebe con otro año o con todos los bancos.</span><a class="btn sutil" href="/bancos/ingresos?anio={{ anio }}">Quitar filtros</a></div>
+  {% else %}
+  <div class="vacio"><b>No hay ingresos sin factura en {{ anio }}</b><span>Por ejemplo, los intereses que abona el banco a la cuenta de ahorros.</span><a class="btn sutil" href="/bancos/ingresos/nuevo">Registrar ingreso</a></div>
+  {% endif %}
+  <p class="nota">Estos ingresos entran en los ingresos brutos del SIMPLE (recibo 2593 y F260), no generan IVA y van a la exógena (formato 1007, conceptos 4003 intereses / 4002 otros). Para la exógena indique el tercero que pagó (el banco).</p>
 </div>
-<p class="nota">Estos ingresos entran en los ingresos brutos del SIMPLE (recibo 2593 y F260), no generan IVA y van a la exógena (formato 1007, conceptos 4003 intereses / 4002 otros). Para la exógena indique el tercero que pagó (el banco).</p>
 {% endblock %}
