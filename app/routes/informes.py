@@ -167,6 +167,8 @@ def indicadores():
     s = Session()
     anio = anio_arg()
     corte = fecha_arg("corte", date.today())
+    if corte.year != anio:  # el cálculo usa el 31 de diciembre del año pedido: la pantalla muestra la misma fecha
+        corte = date(anio, 12, 31)
     datos = informes.indicadores(s, anio, corte)
     grupos = []
     for d in datos:
