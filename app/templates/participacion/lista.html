@@ -12,7 +12,7 @@
   </div>
 </div>
 
-<div class="franja" style="--cols:3">
+<div class="franja de-ingresos" style="--cols:3">
   <div class="kpi" style="--tono: var(--serie-1)"><div class="etq">Ingreso reconocido en {{ anio }}</div><div class="val{{ ' cero' if not tot.reconocido }}">{{ tot.reconocido|pesos }}</div><div class="det">Hace parte de los ingresos brutos del SIMPLE</div></div>
   <div class="kpi" style="--tono: var(--ok)"><div class="etq">Transferido por el gestor en {{ anio }}</div><div class="val{{ ' cero' if not tot.cobrado }}">{{ tot.cobrado|pesos }}</div><div class="det">Pagos recibidos del socio gestor</div></div>
   <div class="kpi" style="--tono: var(--sello)"><div class="etq">Por cobrar al gestor (31/12/{{ anio }})</div><div class="val{{ ' cero' if not tot.por_cobrar }}">{{ tot.por_cobrar|pesos }}</div><div class="det">Cuenta 138010</div></div>

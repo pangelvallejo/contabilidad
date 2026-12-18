@@ -11,7 +11,7 @@
   </div>{% endif %}
 </div>
 {% if resumen %}
-<div class="franja" style="--cols:4">
+<div class="franja de-ingresos" style="--cols:4">
   <div class="kpi" style="--tono: var(--serie-1)"><div class="etq">Facturado {{ resumen.anio }}</div>
     <div class="val{{ ' cero' if not resumen.facturado }}">{{ resumen.facturado|pesos }}</div>
     <div class="det">{{ resumen.n_facturas|plural('factura') }} · base sin IVA</div></div>

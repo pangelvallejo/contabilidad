@@ -1,15 +1,17 @@
 {% extends "base.html" %}
 {% block titulo %}{{ cot.numero if cot else 'Nueva cotización' }}{% endblock %}
+{% block migas %}<a href="/cotizaciones/{{ '?anio=%d'|format(cot.fecha.year) if cot }}">Cotizaciones{{ ' %d'|format(cot.fecha.year) if cot }}</a>{% endblock %}
 {% block contenido %}
+{% from "_iconos.html" import descargar, papelera %}
 {% set v = form if form else {} %}
 <div class="encabezado">
-  <div><h1>{{ 'Cotización ' ~ cot.numero if cot else 'Nueva cotización' }}</h1>
-    <p class="sub">{% if cot %}{{ cot.cliente.nombre }} · <span class="etiqueta {{ {'borrador': 'Nota', 'enviada': 'adv', 'aceptada': 'ok', 'rechazada': 'crit', 'facturada': 'ok'}[cot.estado] }}">{{ estados[cot.estado] }}</span>{% if cot.enviada_el %} · enviada el {{ cot.enviada_el.strftime('%d/%m/%Y') }}{% endif %}{% else %}Propuesta de honorarios para un cliente. Puede tener varias líneas (etapas, servicios).{% endif %}</p></div>
-  <div class="acciones">{% if cot %}<a class="btn" href="/cotizaciones/{{ cot.id }}/pdf">Descargar PDF</a>{% endif %}<a class="btn" href="/cotizaciones/">Volver</a></div>
+  <div><h1>{{ 'Cotización ' ~ cot.numero if cot else 'Nueva cotización' }}{% if cot %} <span class="etiqueta {{ {'borrador': 'Nota', 'enviada': 'adv', 'aceptada': 'ok', 'rechazada': 'crit', 'facturada': 'ok'}[cot.estado] }}">{{ estados[cot.estado] }}</span>{% endif %}</h1>
+    <p class="sub">{% if cot %}{{ cot.cliente.nombre }}{% if cot.enviada_el %} · enviada el {{ cot.enviada_el.strftime('%d/%m/%Y') }}{% endif %}{% else %}Propuesta de honorarios para un cliente. Puede tener varias líneas (etapas, servicios).{% endif %}</p></div>
+  {% if cot %}<div class="acciones"><a class="btn" href="/cotizaciones/{{ cot.id }}/pdf">{{ descargar() }}PDF</a></div>{% endif %}
 </div>
 {% if cot %}
-<form method="post" class="tarjeta filtros" style="align-items:center">
-  <b>Estado:</b>
+<form method="post" class="tarjeta accion-rapida estado-cot">
+  <b>Estado de la propuesta</b>
   {% if cot.estado == 'borrador' or cot.estado == 'rechazada' %}
     {% if correo_activo %}<button name="accion" value="enviar" class="primario" data-espera="Enviando…" data-confirmar="¿Enviar la propuesta en PDF al correo del cliente?">Enviar por correo</button>{% endif %}
     <button name="accion" value="enviada">Marcar como enviada</button>
@@ -33,22 +35,26 @@
   </div>
   <h2>Honorarios</h2>
   <div class="tabla-scroll"><table id="lineas">
-    <tr><th>Descripción del servicio o etapa</th><th class="n" style="width:160px">Honorarios (sin IVA)</th><th class="n" style="width:90px">% IVA</th><th></th></tr>
+    <tr><th>Descripción del servicio o etapa</th><th class="n" style="width:190px">Honorarios (sin IVA)</th><th class="n" style="width:90px">% IVA</th><th class="acc"></th></tr>
     {% set lineas = cot.lineas if cot else [] %}
     {% for i in range(lineas|length if lineas else 1) %}{% set l = lineas[i] if lineas else none %}
-    <tr><td><input name="descripcion" value="{{ l.descripcion if l else '' }}"></td><td><input class="n val" name="valor" value="{{ l.valor|entrada if l else '' }}"></td><td><input class="n" name="iva_pct" value="{{ l.iva_pct|entrada if l else 19 }}"></td><td><button type="button" class="peq quitar">×</button></td></tr>
+    <tr><td><input name="descripcion" value="{{ l.descripcion if l else '' }}"></td><td><div class="pesos"><input class="n val" name="valor" inputmode="decimal" placeholder="0" value="{{ l.valor|entrada if l else '' }}"></div></td><td><input class="n" name="iva_pct" data-sin-miles value="{{ l.iva_pct|entrada if l else 19 }}"></td><td><button type="button" class="btn-icono quitar" aria-label="Quitar la línea" title="Quitar la línea">{{ papelera() }}</button></td></tr>
     {% endfor %}
   </table></div>
-  <p><button type="button" class="peq" id="agregar">+ Agregar línea</button> <span class="nota">Subtotal: <b id="subtotal">0</b> · IVA: <b id="iva">0</b> · Total: <b id="total">0</b></span></p>
+  <p><button type="button" class="peq" id="agregar">+ Agregar línea</button> <span class="nota">Subtotal: <b>$ <span id="subtotal">0</span></b> · IVA: <b>$ <span id="iva">0</span></b> · Total: <b>$ <span id="total">0</span></b></span></p>
   <div class="campos">
     <div class="campo ancho"><label>Condiciones (aparecen en el PDF)</label><textarea name="condiciones" rows="4">{{ v.get('condiciones') or ((cot.condiciones or '') if cot else condiciones_defecto) }}</textarea></div>
     <div class="campo ancho"><label>Notas internas (no aparecen en el PDF)</label><textarea name="notas" rows="2">{{ v.get('notas') or (cot.notas or '' if cot else '') }}</textarea></div>
   </div>
-  <button class="primario" name="accion" value="guardar">Guardar</button>
-  {% if cot %}<button class="peligro" name="accion" value="borrar" data-confirmar="¿Eliminar esta cotización?">Eliminar</button>{% endif %}
+  <div class="botonera">
+    <button class="primario" name="accion" value="guardar">Guardar</button>
+    <a class="btn" href="/cotizaciones/">Cancelar</a>
+    {% if cot %}<button class="peligro" name="accion" value="borrar" data-confirmar="¿Eliminar esta cotización?">Eliminar</button>{% endif %}
+  </div>
 </form>
+{% endblock %}
+{% block scripts %}
 <script>
-const num = v => { v = String(v || '').trim(); if (v.includes(',')) v = v.replace(/\./g, '').replace(',', '.'); else if ((v.match(/\./g) || []).length > 1 || /\.\d{3}$/.test(v)) v = v.replace(/\./g, ''); return parseFloat(v) || 0; };
 const fmt = v => v.toLocaleString('es-CO', {maximumFractionDigits: 0});
 const tabla = document.getElementById('lineas');
 function calc() {
@@ -57,7 +63,7 @@ function calc() {
   document.getElementById('subtotal').textContent = fmt(sub); document.getElementById('iva').textContent = fmt(iva); document.getElementById('total').textContent = fmt(sub + iva);
 }
 tabla.addEventListener('input', calc);
-tabla.addEventListener('click', e => { if (e.target.classList.contains('quitar') && tabla.querySelectorAll('tr').length > 2) { e.target.closest('tr').remove(); calc(); } });
+tabla.addEventListener('click', e => { if (e.target.closest('.quitar') && tabla.querySelectorAll('tr').length > 2) { e.target.closest('.quitar').closest('tr').remove(); calc(); } });
 document.getElementById('agregar').addEventListener('click', () => { const tr = tabla.querySelector('tr:last-child').cloneNode(true); tr.querySelectorAll('input').forEach(i => i.value = i.name === 'iva_pct' ? '19' : ''); tabla.appendChild(tr); });
 const cli = document.getElementById('cliente'), asu = document.getElementById('asunto');
 const filtrar = () => { Array.from(asu.options).forEach(o => { if (o.value) o.hidden = o.dataset.cliente !== cli.value; }); if (asu.selectedOptions[0] && asu.selectedOptions[0].hidden) asu.value = ''; };

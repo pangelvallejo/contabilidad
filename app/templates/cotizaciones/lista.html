@@ -7,7 +7,7 @@
   <div><h1>Cotizaciones y propuestas de honorarios {{ anio }}</h1><p class="sub">Prepare la propuesta, envíela en PDF y, cuando el cliente acepte, facture y márquela como facturada.</p></div>
   <div class="acciones"><a class="btn primario" href="/cotizaciones/nueva">Nueva cotización</a></div>
 </div>
-<div class="franja" style="--cols:5">
+<div class="franja de-ingresos" style="--cols:5">
   {% for k, n in estados.items() %}{% set r = resumen.get(k) %}
   <a class="kpi{{ ' activo' if estado == k }}" style="--tono:{{ tonos[k] }}" href="{{ url_con(estado=None if estado == k else k) }}"
      title="{{ 'Quitar el filtro' if estado == k else 'Ver solo las cotizaciones en estado ' ~ n|lower }}">

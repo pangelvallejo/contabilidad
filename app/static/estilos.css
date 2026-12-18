@@ -498,7 +498,7 @@ code { font-size: var(--t-xs); background: var(--superficie-2); padding: 1px 5px
    ================================================================================================ */
 
 /* === Pantallas: ingresos === */
-/* Facturas de venta: estado con su plazo en la misma línea; el punto del certificado no corre la cifra */
+/* Facturas de venta: el plazo va debajo del estado; el punto del certificado no corre la cifra */
 td.estado .nota { margin-top: 1px; line-height: 1.2; }
 td.n .punto { margin-right: 4px; vertical-align: 1px; }
 /* Registrar recaudo: selector de cliente angosto, saldo vencido en ocre y cuadre junto a Guardar */
@@ -563,7 +563,11 @@ form.registrar-pago { margin-top: 4px; }
 .form-tercero .personal[hidden] { display: none; }
 .form-tercero input.dv { max-width: 64px; }
 .form-tercero .casillas { display: flex; flex-direction: column; gap: 4px; align-self: center; }
-@media (max-width: 800px) { .form-tercero fieldset.seccion { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 800px) {
+  .form-tercero fieldset.seccion { grid-template-columns: 1fr 1fr; }
+  .franja.de-ingresos { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  #reteiva .campos { grid-template-columns: 1fr; }
+}
 /* Lista de terceros: datos de exógena completos */
 .terceros .completo { color: var(--ok); }
 table.terceros td.nombre { max-width: 17rem; }
@@ -572,6 +576,9 @@ h2 .cuenta-grupo { font-size: var(--t-xs); font-weight: 600; color: var(--texto-
   border: 1px solid var(--renglon); border-radius: 999px; padding: 1px 8px; margin-left: 6px; vertical-align: 2px; }
 td.nombre.descripcion { max-width: 22rem; }
 .buscar-grande { max-width: 640px; }
+/* Cotización: barra de estado como acción rápida */
+.tarjeta.estado-cot { align-items: center; }
+.tarjeta.estado-cot > b { margin-right: 4px; }
 details.rete-plegada > summary { cursor: pointer; color: var(--acento-2); font-size: var(--t-s); margin-bottom: 8px; }
 @media (max-width: 800px) { .rejilla.detalle { grid-template-columns: 1fr; } }
 
