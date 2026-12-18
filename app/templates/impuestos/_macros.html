@@ -1,0 +1,21 @@
+{# Piezas comunes de las pantallas de impuestos.
+   {% from "impuestos/_macros.html" import estado_pago, copiable %} #}
+
+{# Estado real de una obligación bimestral: pagado, parcial, vencido, por vencer o pendiente.
+   total: lo que se debe pagar; pagado: lo pagado; vence: fecha límite (o None); ultimo: fecha del último pago. #}
+{% macro estado_pago(total, pagado, vence=None, ultimo=None) -%}
+{%- if total <= 0 and pagado <= 0 -%}<span class="nota">Sin valor a pagar</span>
+{%- elif pagado >= total -%}<span class="etiqueta ok">Pagado{% if ultimo %} {{ ultimo|fecha }}{% endif %}</span>
+{%- elif pagado > 0 -%}<span class="etiqueta adv">Parcial · falta {{ (total - pagado)|pesos }}</span>
+{%- elif vence and vence < hoy -%}<span class="etiqueta crit">Vencido</span>
+{%- elif vence and (vence - hoy).days <= 30 -%}{% set n = (vence - hoy).days %}<span class="etiqueta adv">{{ 'Vence hoy' if n == 0 else ('Vence mañana' if n == 1 else 'Vence en %d días' % n) }}</span>
+{%- else -%}<span class="nota">Pendiente</span>
+{%- endif -%}
+{%- endmacro %}
+
+{# Cifra de un formulario DIAN (F260, F300): redondeada a miles (art. 577 E.T.), con el valor exacto en el title y
+   copiable sin puntos con un clic. abs=True muestra el valor absoluto (saldo a pagar o a favor). #}
+{% macro copiable(v, abs=False) -%}
+{%- set x = (v if not abs or v >= 0 else -v) -%}
+<td class="n" data-copiar="{{ x|mil|int }}" title="Valor exacto {{ x|pesos }}">{{ x|mil|numero }}</td>
+{%- endmacro %}

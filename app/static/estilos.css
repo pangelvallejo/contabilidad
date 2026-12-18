@@ -715,8 +715,64 @@ table.concil .estado-linea { display: flex; gap: 8px; align-items: center; }
 /* (fin gastos y bancos) */
 
 /* === Pantallas: impuestos === */
-
-
+/* Recibo 2593: nueve columnas en el ancho de la tarjeta; la fila del próximo recibo por pagar con el sello */
+.recibos-2593 th, .recibos-2593 td { padding-left: 8px; padding-right: 8px; }
+tr.proximo > td { background: var(--sello-fondo); }
+tr.proximo > td:first-child { box-shadow: inset 3px 0 0 var(--sello); font-weight: 650; }
+table tr.proximo:nth-child(even) > td, table tr.proximo:hover > td { background: var(--sello-fondo); }
+details.pagos-2593 { margin-top: 14px; }
+details.pagos-2593 summary, details.como summary { cursor: pointer; font-size: var(--t-xs); }
+details.pagos-2593 summary { color: var(--acento-2); }
+details.pagos-2593[open] summary { margin-bottom: 8px; }
+details.pagos-2593 table { font-size: var(--t-s); color: var(--texto); }
+details.pagos-2593 td { vertical-align: middle; }
+.tarjeta > details.como { margin-top: 8px; }
+.tarjeta > details.como p { margin: 6px 0 0; max-width: 100ch; }
+/* F260 y F300: cifras copiables (el fondo de la liquidación no cambia al pasar sobre la fila, sí sobre la cifra) */
+.liquidacion.formulario td.n { width: 150px; }
+.liquidacion td[data-copiar]:hover { background: var(--info-fondo); }
+.liquidacion tr.final.saldo td[data-copiar]:hover { background: color-mix(in srgb, var(--sello) 30%, var(--sello-fondo)); }
+.liquidacion.formulario tr.seccion:first-child td { padding-top: 4px; }
+/* Contabilizar y pagar en pasos */
+.paso h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: var(--t-m); font-weight: 650; margin: 0 0 12px; }
+.paso + .paso { border-top: 1px solid var(--renglon); margin-top: 16px; padding-top: 16px; }
+.tarjeta > table + .paso { border-top: 1px solid var(--renglon); margin-top: 18px; padding-top: 16px; }
+.paso form + details.como, .paso details.como { margin-top: 10px; }
+.paso details.como p { margin: 6px 0 0; }
+/* Exógena: tablas anchas con desplazamiento propio, filas de una línea y encabezados en dos líneas como máximo */
+table.exogena td { white-space: nowrap; }
+table.exogena th { min-width: 7ch; max-width: 20ch; white-space: normal; vertical-align: bottom; line-height: 1.25; }
+details.exogena-como { margin: -6px 0 16px; }
+details.exogena-como p { margin: 6px 0 0; max-width: 100ch; }
+ul.exogena-avisos { columns: 2; column-gap: 32px; margin: 0; padding-left: 18px; }
+ul.exogena-avisos li { break-inside: avoid; padding: 2px 0; }
+/* Calendario: lo cumplido atenuado; agregar plegado en una fila */
+table.calendario tr.cumplido > td { color: var(--texto-3); }
+table.calendario tr.cumplido input[type=date] { color: var(--texto-3); }
+table.calendario td { vertical-align: middle; }
+table.calendario .centro { text-align: center; }
+table.calendario td.nota { max-width: 34ch; }
+details.agregar-vencimiento > summary { cursor: pointer; font-weight: 600; color: var(--acento-2); list-style: none; }
+details.agregar-vencimiento > summary::-webkit-details-marker { display: none; }
+details.agregar-vencimiento[open] > summary { margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid var(--renglon); }
+.campos.fila-vencimiento { grid-template-columns: 2fr 1fr 180px; }
+.campos.fila-vencimiento + .botonera { margin-top: 4px; }
+@media (max-width: 800px) { .campos.fila-vencimiento { grid-template-columns: 1fr; } }
+/* Adjuntar formularios 2593 */
+input.archivo-2593 { width: 100%; max-width: 560px; }
+input.fecha-2593 { width: 150px; }
+.pesos.ingreso-2593 { width: 150px; margin-top: 4px; }
+.campos.registro-2593 { margin-top: 16px; }
+table.propuestas-2593 td { vertical-align: top; }
+table.propuestas-2593 td:first-child { min-width: 210px; }
+table.propuestas-2593 td.n .nota { white-space: normal; min-width: 22ch; }
+table.propuestas-2593 td:first-child b { white-space: nowrap; }
+table.propuestas-2593 .nota.adv { color: var(--adv); }
+/* Pestañas del ciclo tributario en pantallas angostas: se desplazan en lugar de ensanchar la página */
+@media (max-width: 800px) {
+  nav.pestanas[aria-label="Ciclo tributario"] { overflow-x: auto; }
+  nav.pestanas[aria-label="Ciclo tributario"] a { white-space: nowrap; }
+}
 
 /* (fin impuestos) */
 
