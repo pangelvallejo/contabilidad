@@ -522,7 +522,61 @@ code { font-size: var(--t-xs); background: var(--superficie-2); padding: 1px 5px
 /* (fin contabilidad e informes) */
 
 /* === Pantallas: configuración e historial === */
+/* Paginación común: ← Anterior · Página 1 de 2 · Siguiente → */
+.paginacion { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--renglon); }
+.paginacion .pagina-actual { color: var(--texto-2); font-size: var(--t-xs); }
+.paginacion .inactivo { visibility: hidden; }
 
+/* Configuración: secciones separadas, campos que no se cortan y «Guardar» por fila solo al editarla */
+#simple { scroll-margin-top: 60px; margin-top: 26px; padding: 18px 0 12px; border-top: 1px solid var(--renglon); border-bottom: 1px solid var(--renglon); }
+.campo.doble { grid-column: span 2; }
+input[name=empresa_dv] { max-width: 64px; }
+.filas-editables > .nota { margin: -4px 0 12px; }
+.filas-editables th.c, .filas-editables td.c { text-align: center; width: 1%; }
+.filas-editables td { vertical-align: middle; padding-top: 4px; padding-bottom: 4px; }
+.filas-editables td.doc { color: var(--texto-2); }
+#banco table, #categoria table { min-width: 0; }
+#banco table input[name="nombre"] { min-width: 200px; }
+#categoria table input[name="nombre"] { min-width: 190px; }
+#categoria table input[name="palabras_clave"] { min-width: 220px; }
+#categoria table select[name="cuenta"] { min-width: 270px; max-width: 300px; }
+.carpeta-datos { font-size: var(--t-xs); color: var(--texto-3); }
+#categoria table input.concepto { width: 64px; text-align: center; }
+#categoria tr:not(.sucio) button.peq:not(.primario), #banco tr:not(.sucio) button.peq:not(.primario) { visibility: hidden; }
+.filas-editables tr.sucio > td { background: var(--sello-fondo); }
+.respaldo-ahora { display: flex; align-items: flex-start; justify-content: space-between; gap: 20px; padding-bottom: 16px; margin-bottom: 16px; border-bottom: 1px solid var(--renglon); }
+.respaldo-ahora p { margin: 0 0 6px; }
+.respaldo-ahora button { flex-shrink: 0; }
+.acciones-sistema { display: flex; gap: 10px; flex-wrap: wrap; margin: 0 0 18px; }
 
+/* Historial: agrupado por día, la hora en una columna estrecha y el detalle legible */
+.historial th.hora, .historial td.hora { width: 64px; white-space: nowrap; color: var(--texto-2); }
+.historial td.tipo { white-space: nowrap; }
+.historial td.registro a { color: var(--texto); text-decoration: underline dotted var(--texto-3); text-underline-offset: 3px; }
+.historial td.registro a:hover { color: var(--acento-2); }
+.historial td.detalle { color: var(--texto-2); font-size: var(--t-xs); max-width: 38rem; }
+.historial tr.grupo td { font-size: var(--t-xs); text-transform: uppercase; letter-spacing: .04em; color: var(--texto-2); padding-top: 10px; }
+.etiqueta.info { background: var(--info-fondo); color: var(--acento-2); }
+.historial td { vertical-align: middle; }
+
+/* Páginas sueltas, sin menú: acceso desde la red y espera al reiniciar o cerrar */
+body.pagina-sola main { max-width: 420px; margin: 72px auto; padding: 0 16px; }
+body.pagina-sola main.espera { max-width: 560px; }
+body.pagina-sola .tarjeta { border-top: 4px solid var(--tinta); }
+body.pagina-sola h1 { font-size: var(--t-xl); }
+body.pagina-sola .encabezado { margin-bottom: 16px; }
+body.pagina-sola .tarjeta > .encabezado:last-child { margin-bottom: 0; }
+body.pagina-sola .tarjeta > .nota:last-child { margin: 14px 0 0; }
+.girando {
+  display: inline-block; width: 18px; height: 18px; margin-right: 10px; vertical-align: -2px; border-radius: 50%;
+  border: 2px solid var(--renglon); border-top-color: var(--acento-2); animation: girar 0.9s linear infinite;
+}
+@keyframes girar { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .girando { animation: none; } }
+@media (max-width: 800px) {
+  .campo.doble { grid-column: auto; }
+  .respaldo-ahora { flex-direction: column; }
+  #banco table, #categoria table { min-width: 720px; }
+}
 
 /* (fin configuración e historial) */

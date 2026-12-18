@@ -1,6 +1,10 @@
+{# Paginación común (Historial, Gastos, Facturas, Recaudos, Diario, Conciliación): conserva los filtros de la URL #}
 {% if paginas > 1 %}
-{% set args = request.args.to_dict() %}
-<p class="nota" style="margin-top:10px">Página {{ pagina }} de {{ paginas }}
-  {% if pagina > 1 %}{% set _ = args.update({'pagina': pagina - 1}) %} · <a href="?{{ args|urlencode }}">← anterior</a>{% endif %}
-  {% if pagina < paginas %}{% set _ = args.update({'pagina': pagina + 1}) %} · <a href="?{{ args|urlencode }}">siguiente →</a>{% endif %}</p>
+<nav class="paginacion" aria-label="Paginación">
+  {% if pagina > 1 %}<a class="btn peq" href="{{ url_con(pagina=pagina - 1) }}" rel="prev">← Anterior</a>
+  {% else %}<span class="btn peq inactivo" aria-disabled="true">← Anterior</span>{% endif %}
+  <span class="pagina-actual">Página {{ pagina }} de {{ paginas }}</span>
+  {% if pagina < paginas %}<a class="btn peq" href="{{ url_con(pagina=pagina + 1) }}" rel="next">Siguiente →</a>
+  {% else %}<span class="btn peq inactivo" aria-disabled="true">Siguiente →</span>{% endif %}
+</nav>
 {% endif %}

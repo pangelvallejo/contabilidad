@@ -1,8 +1,16 @@
 {% extends "base.html" %}
 {% block titulo %}Configuración{% endblock %}
 {% block contenido %}
-<h1>Configuración</h1>
-<p class="sub">Datos guardados en <code>{{ datos_dir }}</code></p>
+<div class="encabezado"><div>
+  <h1>Configuración</h1>
+  <p class="sub">Datos de la firma, parámetros tributarios, bancos, categorías, correo y respaldos.<br>
+    <span class="carpeta-datos">Carpeta de datos: <code>{{ datos_dir }}</code></span></p>
+</div></div>
+<nav class="indice-local" aria-label="Secciones de la configuración">
+  <a href="#empresa">Firma</a><a href="#simple">SIMPLE e IVA</a><a href="#banco">Bancos</a><a href="#categoria">Categorías</a>
+  <a href="#correo">Correo</a><a href="#carpeta">Carpeta vigilada</a><a href="#respaldo">Respaldos</a><a href="#restaurar">Restaurar</a>
+  <a href="#sistema">Versión</a><a href="#red">Acceso en red</a>
+</nav>
 
 <form class="tarjeta" method="post" id="empresa">
   <h2>Datos de la firma</h2>
@@ -10,7 +18,7 @@
   <div class="campos">
     <div class="campo ancho"><label>Razón social</label><input name="empresa_nombre" value="{{ v.empresa_nombre }}"></div>
     <div><label>NIT (sin DV)</label><input name="empresa_nit" value="{{ v.empresa_nit }}"></div>
-    <div><label>DV</label><input name="empresa_dv" value="{{ v.empresa_dv }}" maxlength="1"></div>
+    <div><label>DV</label><input class="dv" name="empresa_dv" value="{{ v.empresa_dv }}" maxlength="1"></div>
     <div><label>CIIU</label><input name="empresa_ciiu" value="{{ v.empresa_ciiu }}"></div>
     <div class="campo ancho"><label>Dirección</label><input name="empresa_direccion" value="{{ v.empresa_direccion }}"></div>
     <div><label>Ciudad</label><input name="empresa_ciudad" value="{{ v.empresa_ciudad }}"></div>
@@ -22,62 +30,67 @@
         {% for t in terceros %}<option value="{{ t.id }}" {{ 'selected' if v.socio_tercero_id == t.id|string }}>{{ t.nombre }} ({{ t.nit }})</option>{% endfor %}</select>
       <p class="nota">Los gastos «Pagado por el socio (reembolsable)» y sus préstamos (235505) quedan a su nombre en la contabilidad y en el formato 1009. Créelo antes en Terceros.</p></div>
   </div>
-  <h2>Parámetros del SIMPLE</h2>
+  <h2 id="simple">Parámetros del SIMPLE</h2>
   <div class="campos">
     <div class="campo ancho"><label>Ingresos brutos para anticipos y declaración</label>
       <select name="simple_base">
         <option value="causacion" {{ 'selected' if v.simple_base != 'caja' }}>Causación: según la fecha de la factura</option>
         <option value="caja" {{ 'selected' if v.simple_base == 'caja' }}>Caja: según la fecha en que se recibe el pago</option>
       </select></div>
-    <div><label>IVA: saldo a favor de un bimestre</label><select name="iva_arrastre_saldo_favor">
+    <div class="campo doble"><label>IVA: saldo a favor de un bimestre</label><select name="iva_arrastre_saldo_favor">
       <option value="no" {{ 'selected' if v.iva_arrastre_saldo_favor != 'si' }}>Se recupera en la declaración anual (F300)</option>
       <option value="si" {{ 'selected' if v.iva_arrastre_saldo_favor == 'si' }}>Se arrastra al recibo 2593 del bimestre siguiente</option></select></div>
     <div><label>Contabilidad bloqueada hasta</label><input type="date" name="periodo_bloqueado_hasta" value="{{ v.periodo_bloqueado_hasta }}">
       <p class="nota">Se fija sola al pagar un 2593 o cerrar el año. Hasta esa fecha no se pueden crear, editar ni borrar documentos. Bórrela para corregir algo ya declarado.</p></div>
-    <div><label>UVT: año</label><select name="uvt_anio">{% for a, v, propio in uvts %}<option value="{{ a }}">{{ a }} (actual {{ v|pesos }}{{ ', fija del programa' if not propio }})</option>{% endfor %}</select></div>
+    <div class="campo doble"><label>UVT: año</label><select name="uvt_anio">{% for a, v, propio in uvts %}<option value="{{ a }}">{{ a }} (actual {{ v|pesos }}{{ ', fija del programa' if not propio }})</option>{% endfor %}</select></div>
     <div><label>UVT: valor</label><input name="uvt_valor" placeholder="Solo si cambia; p. ej. la UVT 2027"></div>
   </div>
-  <button class="primario">Guardar</button>
+  <div class="botonera"><button class="primario">Guardar</button></div>
 </form>
 
-<div class="tarjeta tabla-scroll" id="banco">
+<div class="tarjeta tabla-scroll filas-editables" id="banco">
   <h2>Cuentas bancarias</h2>
   {% for b in bancos %}<form method="post" id="fb{{ b.id }}"><input type="hidden" name="accion" value="banco"><input type="hidden" name="id" value="{{ b.id }}"></form>{% endfor %}
   <form method="post" id="fb-nuevo"><input type="hidden" name="accion" value="banco"></form>
+  <p class="nota">Cambie un dato y pulse <b>Guardar</b> en esa fila. La cuenta PUC (subcuenta de 112005) se crea sola al agregar el banco.</p>
   <table>
-    <tr><th>Nombre</th><th>Número</th><th>Tipo</th><th>Cuenta PUC</th><th>Activa</th><th></th></tr>
+    <thead><tr><th>Nombre</th><th>Número</th><th>Tipo</th><th>Cuenta PUC</th><th class="c">Activa</th><th class="acc"></th></tr></thead>
+    <tbody>
     {% for b in bancos %}{% set f = 'fb' ~ b.id %}
     <tr><td><input form="{{ f }}" name="nombre" value="{{ b.nombre }}"></td><td><input form="{{ f }}" name="numero" value="{{ b.numero or '' }}"></td>
-      <td><input form="{{ f }}" name="tipo" value="{{ b.tipo or '' }}"></td><td>{{ b.cuenta }}</td>
-      <td><input form="{{ f }}" type="checkbox" name="activo" {{ 'checked' if b.activo }}></td><td><button form="{{ f }}" class="peq">Guardar</button></td></tr>
+      <td><input form="{{ f }}" name="tipo" value="{{ b.tipo or '' }}"></td><td class="doc">{{ b.cuenta }}</td>
+      <td class="c"><input form="{{ f }}" type="checkbox" name="activo" aria-label="Activa" {{ 'checked' if b.activo }}></td><td class="acc"><button form="{{ f }}" class="peq">Guardar</button></td></tr>
     {% endfor %}
     <tr><td><input form="fb-nuevo" name="nombre" placeholder="Nueva cuenta" required></td><td><input form="fb-nuevo" name="numero"></td>
       <td><input form="fb-nuevo" name="tipo" placeholder="Ahorros"></td><td class="nota">se crea</td><td></td>
-      <td><button form="fb-nuevo" class="peq primario">Agregar</button></td></tr>
+      <td class="acc"><button form="fb-nuevo" class="peq primario">Agregar</button></td></tr>
+    </tbody>
   </table>
 </div>
 
-<div class="tarjeta tabla-scroll" id="categoria">
+<div class="tarjeta tabla-scroll filas-editables" id="categoria">
   <h2>Categorías de gasto</h2>
   <p class="nota">Las palabras clave (separadas por coma) sirven para clasificar solos los XML importados. Si un proveedor ya tiene gastos revisados, se usa su última categoría.</p>
   {% for c in categorias %}<form method="post" id="fc{{ c.id }}"><input type="hidden" name="accion" value="categoria"><input type="hidden" name="id" value="{{ c.id }}"></form>{% endfor %}
   <form method="post" id="fc-nuevo"><input type="hidden" name="accion" value="categoria"></form>
   <table>
-    <tr><th>Nombre</th><th>Cuenta</th><th>Concepto 1001</th><th>Palabras clave</th><th>IVA desc.</th><th>Activa</th><th></th></tr>
+    <thead><tr><th>Nombre</th><th>Cuenta</th><th title="Concepto del formato 1001 de exógena">Concepto 1001</th><th>Palabras clave</th><th class="c" title="IVA descontable por defecto">IVA desc.</th><th class="c">Activa</th><th class="acc"></th></tr></thead>
+    <tbody>
     {% for c in categorias %}{% set f = 'fc' ~ c.id %}
-    <tr><td><input form="{{ f }}" name="nombre" value="{{ c.nombre }}"></td>
+    <tr><td><input form="{{ f }}" name="nombre" value="{{ c.nombre }}" title="{{ c.nombre }}"></td>
       <td><select form="{{ f }}" name="cuenta">{% for cta in cuentas_gasto %}<option value="{{ cta.codigo }}" {{ 'selected' if cta.codigo == c.cuenta }}>{{ cta.codigo }} {{ cta.nombre }}</option>{% endfor %}</select></td>
-      <td><input form="{{ f }}" name="concepto_exogena" value="{{ c.concepto_exogena }}" style="width:70px"></td>
-      <td><input form="{{ f }}" name="palabras_clave" value="{{ c.palabras_clave or '' }}"></td>
-      <td><input form="{{ f }}" type="checkbox" name="iva_descontable_def" {{ 'checked' if c.iva_descontable_def }}></td>
-      <td><input form="{{ f }}" type="checkbox" name="activa" {{ 'checked' if c.activa }}></td>
-      <td><button form="{{ f }}" class="peq">Guardar</button></td></tr>
+      <td><input form="{{ f }}" class="concepto" name="concepto_exogena" value="{{ c.concepto_exogena }}" inputmode="numeric"></td>
+      <td><input form="{{ f }}" name="palabras_clave" value="{{ c.palabras_clave or '' }}" title="{{ c.palabras_clave or '' }}"></td>
+      <td class="c"><input form="{{ f }}" type="checkbox" name="iva_descontable_def" aria-label="IVA descontable" {{ 'checked' if c.iva_descontable_def }}></td>
+      <td class="c"><input form="{{ f }}" type="checkbox" name="activa" aria-label="Activa" {{ 'checked' if c.activa }}></td>
+      <td class="acc"><button form="{{ f }}" class="peq">Guardar</button></td></tr>
     {% endfor %}
     <tr><td><input form="fc-nuevo" name="nombre" placeholder="Nueva categoría" required></td>
       <td><select form="fc-nuevo" name="cuenta">{% for cta in cuentas_gasto %}<option value="{{ cta.codigo }}">{{ cta.codigo }} {{ cta.nombre }}</option>{% endfor %}</select></td>
-      <td><input form="fc-nuevo" name="concepto_exogena" value="5016" style="width:70px"></td><td><input form="fc-nuevo" name="palabras_clave"></td>
-      <td><input form="fc-nuevo" type="checkbox" name="iva_descontable_def" checked></td><td></td>
-      <td><button form="fc-nuevo" class="peq primario">Agregar</button></td></tr>
+      <td><input form="fc-nuevo" class="concepto" name="concepto_exogena" value="5016" inputmode="numeric"></td><td><input form="fc-nuevo" name="palabras_clave" placeholder="palabra, otra palabra"></td>
+      <td class="c"><input form="fc-nuevo" type="checkbox" name="iva_descontable_def" aria-label="IVA descontable" checked></td><td></td>
+      <td class="acc"><button form="fc-nuevo" class="peq primario">Agregar</button></td></tr>
+    </tbody>
   </table>
 </div>
 
@@ -99,10 +112,10 @@
       <div><label>Enviar el resumen a</label><input name="resumen_correo" value="{{ v.resumen_correo }}" placeholder="{{ v.empresa_email or 'mi correo' }}"></div>
     </div>
     <p class="nota">Con el correo configurado el programa también puede <b>enviar</b>: estados de cuenta y recordatorios de cobro a los clientes, propuestas de honorarios y el resumen mensual del despacho.</p>
-    <button class="primario">Guardar</button>
-    <button name="accion" value="probar_correo" data-espera="Probando…">Probar conexión</button>
-    <button name="accion" value="revisar_correo" data-espera="Revisando…">Revisar correo ahora</button>
-    <button name="accion" value="enviar_resumen" data-espera="Enviando…" title="Envía el resumen del mes anterior al correo indicado">Enviar resumen del mes ahora</button>
+    <div class="botonera"><button class="primario">Guardar</button>
+      <button name="accion" value="probar_correo" data-espera="Probando…">Probar conexión</button>
+      <button name="accion" value="revisar_correo" data-espera="Revisando…">Revisar correo ahora</button>
+      <button name="accion" value="enviar_resumen" data-espera="Enviando…" title="Envía el resumen del mes anterior al correo indicado">Enviar resumen del mes ahora</button></div>
   </form>
   {% if estado_tareas.ultimo_correo %}<p class="nota">Última revisión automática: {{ estado_tareas.ultimo_correo[0].strftime('%d/%m %H:%M') }} · {{ estado_tareas.ultimo_correo[1].importados }} importado(s){% if estado_tareas.ultimo_correo[1].error %} · {{ estado_tareas.ultimo_correo[1].error }}{% endif %}</p>{% endif %}
 </div>
@@ -113,19 +126,29 @@
     Los procesados pasan a <code>importados\</code>; los que fallan a <code>errores\</code> con un archivo de texto que explica por qué.</p>
   <form method="post"><input type="hidden" name="accion" value="empresa"><input type="hidden" name="seccion" value="carpeta">
     <div class="campos"><div class="campo ancho"><label>Ruta de la carpeta</label><input name="carpeta_vigilada" value="{{ v.carpeta_vigilada }}" placeholder="C:\Users\usuario\Downloads\Facturas"></div></div>
-    <button class="primario">Guardar</button>
-    <button name="accion" value="revisar_carpeta">Revisar carpeta ahora</button>
+    <div class="botonera"><button class="primario">Guardar</button>
+      <button name="accion" value="revisar_carpeta" data-espera="Revisando…">Revisar carpeta ahora</button></div>
   </form>
   {% if estado_tareas.errores %}<p class="nota">Avisos recientes: {{ estado_tareas.errores|join(' · ') }}</p>{% endif %}
 </div>
 
-<form class="tarjeta" method="post" id="respaldo">
+<div class="tarjeta" id="respaldo">
   <h2>Respaldos</h2>
-  <p>Se crea una copia automática cada 24 horas mientras el programa está abierto (base de datos y todos los soportes) en:<br>
-    <code>{{ carpeta_respaldo }}</code></p>
-  <p class="nota">Último respaldo: {{ v.ultimo_respaldo or 'nunca' }}. Se conservan los últimos {{ v.respaldos_a_conservar or 30 }}.</p>
-  <button class="primario" name="accion" value="respaldo" data-espera="Creando respaldo…">Crear respaldo ahora</button>
-</form>
+  <form method="post" class="respaldo-ahora">
+    <div><p>Se crea una copia automática cada 24 horas mientras el programa está abierto (base de datos y todos los soportes) en:<br>
+      <code>{{ carpeta_respaldo }}</code></p>
+      <p class="nota">Último respaldo: {{ v.ultimo_respaldo or 'nunca' }}. Se conservan los últimos {{ v.respaldos_a_conservar or 30 }}.</p></div>
+    <button name="accion" value="respaldo" data-espera="Creando respaldo…">Crear respaldo ahora</button>
+  </form>
+  <form method="post">
+    <input type="hidden" name="accion" value="empresa"><input type="hidden" name="seccion" value="respaldo">
+    <div class="campos">
+      <div class="campo doble"><label>Carpeta de respaldo (vacío = OneDrive automático)</label><input name="carpeta_respaldo" value="{{ v.carpeta_respaldo }}"></div>
+      <div><label>Respaldos a conservar</label><input type="number" name="respaldos_a_conservar" min="1" value="{{ v.respaldos_a_conservar or 30 }}"></div>
+    </div>
+    <div class="botonera"><button class="primario">Guardar</button></div>
+  </form>
+</div>
 <div class="tarjeta" id="restaurar">
   <h2>Restaurar un respaldo</h2>
   {% if restaurado %}<p class="mensaje ok">Se restauró un respaldo al arrancar. La base anterior quedó guardada como contabilidad_antes_de_restaurar_{{ restaurado }}.db en la carpeta de datos.</p>{% endif %}
@@ -135,23 +158,23 @@
       <div><label>Respaldo guardado</label><select name="respaldo_existente"><option value="">—</option>{% for r in respaldos %}<option value="{{ r.name }}">{{ r.name }}</option>{% endfor %}</select></div>
       <div><label>O suba un archivo .zip</label><input type="file" name="archivo_respaldo" accept=".zip"></div>
     </div>
-    <button class="peligro" data-confirmar="¿Reemplazar los datos actuales por los del respaldo?">Preparar restauración</button>
+    <div class="botonera"><button class="peligro" data-confirmar="¿Reemplazar los datos actuales por los del respaldo?">Preparar restauración</button></div>
   </form>
 </div>
 
 <div class="tarjeta" id="sistema">
   <h2>Versión y actualizaciones</h2>
   <p>Versión instalada: <b>{{ version }}</b>.{% if actualizacion %} <span class="etiqueta adv">Disponible {{ actualizacion }}</span>{% endif %}</p>
-  <form method="post" class="filtros">
+  <form method="post" class="acciones-sistema">
     <button name="accion" value="buscar_actualizacion" data-espera="Consultando…">Buscar actualizaciones</button>
     {% if actualizacion %}<button class="primario" name="accion" value="aplicar_actualizacion" data-confirmar="Se hará un respaldo, se descargará la versión {{ actualizacion }} y el programa se reiniciará. ¿Continuar?">Actualizar a {{ actualizacion }}</button>{% endif %}
     <button name="accion" value="reiniciar" data-confirmar="¿Reiniciar el programa ahora?">Reiniciar el programa</button>
   </form>
-  <form method="post" style="margin-top:10px"><input type="hidden" name="accion" value="empresa"><input type="hidden" name="seccion" value="sistema">
+  <form method="post"><input type="hidden" name="accion" value="empresa"><input type="hidden" name="seccion" value="sistema">
     <div class="campos">
       <div><label>Repositorio de actualizaciones</label><input name="actualizaciones_repo" value="{{ v.actualizaciones_repo or 'pangelvallejo/contabilidad' }}"></div>
       <div><label>Token de GitHub (solo si el repositorio es privado)</label><input type="password" name="github_token" autocomplete="new-password" placeholder="{{ 'Guardado (deje vacío para conservarlo)' if guardados.github_token else 'Sin configurar' }}"></div>
-    </div><button>Guardar</button></form>
+    </div><div class="botonera"><button class="primario">Guardar</button></div></form>
 </div>
 
 <div class="tarjeta" id="red">
@@ -161,15 +184,14 @@
     <div class="campos">
       <div><label>Permitir acceso desde la red</label><select name="acceso_red"><option value="no" {{ 'selected' if v.acceso_red != 'si' }}>No</option><option value="si" {{ 'selected' if v.acceso_red == 'si' }}>Sí</option></select></div>
       <div><label>Contraseña de acceso</label><input type="password" name="clave_acceso" autocomplete="new-password" placeholder="{{ 'Guardada (deje vacío para conservarla)' if guardados.clave_acceso else 'Sin configurar' }}"></div>
-    </div><button class="primario">Guardar</button></form>
+    </div><div class="botonera"><button class="primario">Guardar</button></div></form>
 </div>
-
-<form class="tarjeta" method="post">
-  <input type="hidden" name="accion" value="empresa">
-  <div class="campos">
-    <div class="campo ancho"><label>Carpeta de respaldo (vacío = OneDrive automático)</label><input name="carpeta_respaldo" value="{{ v.carpeta_respaldo }}"></div>
-    <div><label>Respaldos a conservar</label><input type="number" name="respaldos_a_conservar" value="{{ v.respaldos_a_conservar or 30 }}"></div>
-  </div>
-  <button>Guardar carpeta</button>
-</form>
 {% endblock %}
+{% block scripts %}<script>
+  // Bancos y categorías: el «Guardar» de cada fila aparece solo cuando se edita esa fila
+  document.querySelectorAll('.filas-editables tbody').forEach(t => {
+    const marcar = e => { const tr = e.target.closest('tr'); if (tr) tr.classList.add('sucio'); };
+    t.addEventListener('input', marcar);
+    t.addEventListener('change', marcar);
+  });
+</script>{% endblock %}
