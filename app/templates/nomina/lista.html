@@ -3,14 +3,14 @@
 {% block contenido %}
 <div class="encabezado">
   <div><h1>Nómina {{ anio }}</h1>
-    <p class="sub">El salario de cada empleado sale de la PILA del mes; agregue en cada mes los pagos adicionales (subsidio de transporte, vacaciones, prima, cesantías…) y registre el pago.</p></div>
+    <p class="sub">El salario de cada empleado sale de la PILA del mes; agregue en cada mes los pagos adicionales (subsidio de transporte, prima, cesantías…) y registre el pago.</p></div>
   <div class="acciones">{% include "_anio.html" %}<a class="btn" href="/nomina/empleados">Empleados</a><a class="btn" href="/pila/?anio={{ anio }}">Seguridad social (PILA)</a></div>
 </div>
 
 <div class="franja" style="--cols:4">
   <div class="kpi" style="--tono: var(--serie-1)"><div class="etq">Salarios {{ anio }}</div><div class="val {{ 'cero' if not tot.salario }}">{{ tot.salario|pesos }}</div><div class="det">{{ empleados }} empleado(s) activo(s)</div></div>
-  <div class="kpi" style="--tono: var(--serie-2)"><div class="etq">Pagos adicionales</div><div class="val {{ 'cero' if not tot.adicionales }}">{{ tot.adicionales|pesos }}</div><div class="det">Transporte, vacaciones, prima, cesantías…</div></div>
-  <div class="kpi" style="--tono: var(--texto-3)"><div class="etq">Descuentos del trabajador</div><div class="val {{ 'cero' if not tot.deducciones }}">{{ tot.deducciones|pesos }}</div><div class="det">Salud y pensión, pagados en la PILA</div></div>
+  <div class="kpi" style="--tono: var(--serie-2)"><div class="etq">Pagos adicionales</div><div class="val {{ 'cero' if not tot.adicionales }}">{{ tot.adicionales|pesos }}</div><div class="det">Transporte, prima, cesantías…</div></div>
+  <div class="kpi" style="--tono: var(--texto-3)"><div class="etq">Descuentos del trabajador</div><div class="val {{ 'cero' if not tot.deducciones }}">{{ tot.deducciones|pesos }}</div><div class="det">Salud, pensión y otros descuentos</div></div>
   <div class="kpi" style="--tono: var(--ok)"><div class="etq">Neto pagado a empleados</div><div class="val {{ 'cero' if not tot.pagado }}">{{ tot.pagado|pesos }}</div><div class="det">De {{ tot.neto|pesos }} por pagar</div></div>
 </div>
 
@@ -22,26 +22,26 @@
     {% for m in filas %}
     <tr><td><a href="/nomina/{{ m.periodo }}">{{ m.nombre }}</a>{% if m.sin_pila %}<div class="nota">{{ m.sin_pila }} sin PILA (descuentos estimados)</div>{% endif %}</td><td class="n">{{ m.empleados }}</td>
       <td class="n">{{ m.salario|monto }}</td><td class="n">{{ m.adicionales|monto }}</td><td class="n">{{ m.deducciones|monto }}</td><td class="n">{{ m.neto|pesos }}</td><td class="n">{{ m.pagado|monto }}</td>
-      <td>{% if m.sin_pagar %}<span class="etiqueta adv">{{ m.sin_pagar }} sin pagar</span>{% else %}<span class="etiqueta ok">Pagada</span>{% endif %}</td></tr>
+      <td>{% if m.sin_pagar %}<span class="etiqueta adv">{{ m.sin_pagar }} sin pagar</span>{% endif %}{% if m.saldo %} <span class="etiqueta adv" title="El neto cambió después de registrar el pago">{% if m.saldo > 0 %}Saldo por pagar {{ m.saldo|pesos }}{% else %}Pagado de más {{ (-m.saldo)|pesos }}{% endif %}</span>{% elif not m.sin_pagar %}<span class="etiqueta ok">Pagada</span>{% endif %}</td></tr>
     {% endfor %}
     <tr class="total"><td colspan="2">Total</td><td class="n">{{ tot.salario|pesos }}</td><td class="n">{{ tot.adicionales|pesos }}</td><td class="n">{{ tot.deducciones|pesos }}</td><td class="n">{{ tot.neto|pesos }}</td><td class="n">{{ tot.pagado|pesos }}</td><td></td></tr>
   </table>
   {% else %}<div class="vacio"><b>No hay nómina registrada en {{ anio }}</b><span>Se arma sola al registrar la PILA de cada mes, o créela para un mes que aún no tiene planilla.</span><a class="btn" href="/pila/?anio={{ anio }}">Ir a Seguridad social (PILA)</a></div>{% endif %}
 </div>
 
-<form method="post" action="/nomina/nuevo" class="tarjeta">
+<div class="tarjeta">
   <h2>Nómina de un mes sin PILA</h2>
-  <p class="nota">Para pagar el salario antes de liquidar la planilla: toma el salario base de los empleados activos y estima los descuentos (4 % salud, 4 % pensión). Al registrar la PILA de ese mes, el salario y los descuentos se ajustan a lo liquidado.</p>
-  <div class="filtros" style="margin:0"><div><label>Mes trabajado</label><input type="month" name="periodo" value="{{ periodo_sugerido }}" required style="width:200px"></div>
+  <p class="nota">Para pagar el salario antes de liquidar la planilla: toma el salario base de los empleados activos y estima los descuentos (4 % salud, 4 % pensión y fondo de solidaridad desde cuatro salarios mínimos), aproximados como en la PILA. En el mes de ingreso calcula solo los días desde la fecha de ingreso. Al registrar la PILA de ese mes, el salario y los descuentos se ajustan a lo liquidado.</p>
+  <form method="post" action="/nomina/nuevo" class="filtros" style="margin:0"><div><label>Mes trabajado</label><input type="month" name="periodo" value="{{ periodo_sugerido }}" required style="width:200px"></div>
     <label class="check"><input type="checkbox" name="mover_bloqueo"> Permitir meses bloqueados</label>
-    <button class="primario">Crear nómina del mes</button></div>
-</form>
-<form method="post" action="/nomina/valores" class="tarjeta">
+    <button class="primario">Crear nómina del mes</button></form>
+</div>
+<div class="tarjeta">
   <h2>Salario mínimo y subsidio de transporte {{ anio }}</h2>
   <p class="nota">El subsidio de transporte lo reciben quienes devengan hasta dos salarios mínimos (Ley 15 de 1959). Valores de 2026: decretos 1469 y 1470 de 2025. Cámbielos cuando salga el decreto del año.</p>
-  <input type="hidden" name="anio" value="{{ anio }}">
-  <div class="filtros" style="margin:0"><div><label>Salario mínimo {{ anio }}</label><div class="pesos"><input class="n" name="smmlv" value="{{ smmlv|entrada }}" style="width:160px"></div></div>
+  {% if provisional %}<div class="mensaje adv">Valores provisionales: son los de {{ provisional }}. Escriba los de {{ anio }} y guárdelos.</div>{% endif %}
+  <form method="post" action="/nomina/valores" class="filtros" style="margin:0"><input type="hidden" name="anio" value="{{ anio }}"><div><label>Salario mínimo {{ anio }}</label><div class="pesos"><input class="n" name="smmlv" value="{{ smmlv|entrada }}" style="width:160px"></div></div>
     <div><label>Subsidio de transporte {{ anio }}</label><div class="pesos"><input class="n" name="auxilio_transporte" value="{{ auxilio|entrada }}" style="width:160px"></div></div>
-    <button>Guardar valores</button></div>
-</form>
+    <button>Guardar valores</button></form>
+</div>
 {% endblock %}

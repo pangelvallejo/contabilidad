@@ -10,6 +10,7 @@
   <div class="campos">
     <div class="campo ancho"><label>Nombre completo</label><input name="nombre" value="{{ e.nombre }}"></div>
     <div><label>Salario mensual</label><div class="pesos"><input class="n" name="salario" value="{{ e.salario|entrada }}"></div></div>
+    <div><label class="check"><input type="checkbox" name="salario_integral" {{ 'checked' if e.salario_integral }}> Salario integral</label><p class="nota">Los aportes se liquidan sobre el 70 % (art. 132 CST): el IBC de la PILA no es el salario.</p></div>
     <div><label>Cargo</label><input name="cargo" value="{{ e.cargo or '' }}"></div>
     <div><label>Fecha de ingreso</label><input type="date" name="fecha_ingreso" value="{{ e.fecha_ingreso or '' }}"></div>
     <div><label class="check"><input type="checkbox" name="activo" {{ 'checked' if e.activo }}> Activo</label></div>
@@ -25,7 +26,7 @@
     <tr><td><a href="/nomina/{{ n.periodo }}">{{ nombre_periodo(n.periodo) }}</a></td><td class="n">{{ n.dias }}</td><td class="n">{{ n.salario|monto }}</td>
       <td>{% for l in n.lineas %}<span class="nowrap">{{ l.nombre }} {{ l.valor|pesos }}</span>{{ ', ' if not loop.last }}{% endfor %}</td>
       <td class="n">{{ n.deducciones|monto }}</td><td class="n">{{ n.neto|pesos }}</td>
-      <td>{% if n.pago_fecha %}<span class="etiqueta ok">{{ n.pago_fecha|fecha }}</span>{% else %}<span class="etiqueta adv">Sin pagar</span>{% endif %}</td></tr>
+      <td>{% if n.pago_fecha %}<span class="etiqueta {{ 'ok' if n.pago_valor == n.neto else 'adv' }}">{{ n.pago_fecha|fecha }}</span>{% else %}<span class="etiqueta adv">Sin pagar</span>{% endif %}</td></tr>
     {% endfor %}
     <tr class="total"><td colspan="2">Total</td><td class="n">{{ tot.salario|pesos }}</td><td>{{ tot.adicionales|pesos }}</td><td class="n">{{ tot.deducciones|pesos }}</td><td class="n">{{ tot.neto|pesos }}</td><td></td></tr>
   </table>

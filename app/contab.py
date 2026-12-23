@@ -114,9 +114,14 @@ def verificar_periodo(session, fecha, forzar=False, incluso_anio_cerrado=False):
             "Para corregirlo cambie la fecha de bloqueo en Configuración.")
     if incluso_anio_cerrado:
         return
-    if session.query(Asiento.id).filter_by(origen=f"cierre:{fecha.year}").first() is not None:
+    if anio_cerrado(session, fecha.year):
         raise ErrorContable(f"El año {fecha.year} ya está cerrado: su asiento de cierre quedaría incompleto. "
                             "Reábralo en Contabilidad → Cierre del ejercicio, registre el movimiento y vuelva a cerrarlo.")
+
+
+def anio_cerrado(session, anio) -> bool:
+    """¿El año ya tiene su asiento de cierre?"""
+    return session.query(Asiento.id).filter_by(origen=f"cierre:{anio}").first() is not None
 
 
 def _siguiente_numero(session, tipo):
@@ -268,45 +273,116 @@ def contabilizar_pago_participacion(session, p):
                     tercero_id=t, lineas=lineas)
 
 
-# Aportes de la PILA a cargo del empleador, por subsistema. La parte del trabajador (salud y pensión que se le
-# descuentan del salario) cancela lo que la nómina del mes dejó en retenciones de nómina (237005 y 238030).
+# Aportes de la PILA: el gasto del empleador, por subsistema, se causa el último día del mes trabajado contra el pasivo
+# con cada administradora; ese pasivo también recibe lo que la nómina le descuenta al trabajador, y el pago de la
+# planilla lo cancela.
 CUENTAS_PILA = {"pension": "510570", "salud": "510569", "arl": "510568", "ccf": "510572", "icbf": "510575",
                 "sena": "510578", "esap": "510595", "men": "510595"}
 CTA_SUELDOS = "510506"
 CTA_INTERESES = "530520"
 CTA_SALUD_TRABAJADOR = "237005"
+CTA_ARL_POR_PAGAR = "237006"
+CTA_PARAFISCALES_POR_PAGAR = "237010"
 CTA_PENSION_TRABAJADOR = "238030"
 CTA_SALARIOS_POR_PAGAR = "250505"
+CUENTAS_PASIVO_PILA = {"salud": CTA_SALUD_TRABAJADOR, "arl": CTA_ARL_POR_PAGAR, "pension": CTA_PENSION_TRABAJADOR}
 CUENTA_TRABAJADOR = {"salud": CTA_SALUD_TRABAJADOR, "pension": CTA_PENSION_TRABAJADOR}
 
 
+def cuenta_pasivo_pila(subsistema):
+    return CUENTAS_PASIVO_PILA.get(subsistema, CTA_PARAFISCALES_POR_PAGAR)
+
+
 def contabilizar_pila(session, p):
-    """Pago de la PILA: Dr aportes del empleador (5105xx), Dr la parte del trabajador (retenciones de nómina),
-    Dr intereses de mora (530520), Cr banco. Cada línea va a nombre de su administradora."""
+    """Dos asientos por planilla, con cada línea a nombre de su administradora:
+    - causación (`pilacausa:<id>`), el último día del mes trabajado: Dr aportes del empleador (5105xx), Cr el pasivo
+      con la administradora (237005, 237006, 237010, 238030);
+    - pago (`pila:<id>`), en su fecha: Dr esos pasivos por la parte del empleador y la del trabajador (que acreditó la
+      nómina), Dr intereses de mora (530520), Cr banco.
+    Si el año del mes trabajado ya estaba cerrado al registrarla, no se toca: ver _pago_pila_anio_cerrado."""
     desc = f"PILA {p.numero} salud {p.periodo_salud} pensión {p.periodo_pension}"
-    lineas = []
+    if p.causacion is None:
+        p.causacion = "pago" if anio_cerrado(session, p.fecha_causacion.year) else "mes"
+    causa, pago = [], []
+    if p.causacion == "mes":
+        for l in p.lineas:
+            nombre, pasivo = l.nombre[:60], cuenta_pasivo_pila(l.subsistema)
+            causa.append((CUENTAS_PILA.get(l.subsistema, "510595"), l.empleador, 0, l.tercero_id,
+                          f"Aporte empleador {nombre}"))
+            causa.append((pasivo, 0, l.empleador, l.tercero_id, f"Aporte empleador {nombre}"))
+            pago.append((pasivo, l.empleador + l.trabajador, 0, l.tercero_id, f"Aportes {nombre}"))
+        guardar_asiento(session, origen=f"pilacausa:{p.id}", tipo="SS", fecha=p.fecha_causacion,
+                        descripcion=f"Aportes del empleador {p.periodo_pension} (PILA {p.numero})", tercero_id=None,
+                        lineas=causa)
+    else:
+        pago = _pago_pila_anio_cerrado(session, p)
     for l in p.lineas:
-        nombre = l.nombre[:60]
-        lineas.append((CUENTAS_PILA.get(l.subsistema, "510595"), l.empleador, 0, l.tercero_id, f"Aporte empleador {nombre}"))
-        lineas.append((CUENTA_TRABAJADOR.get(l.subsistema, CTA_SUELDOS), l.trabajador, 0, l.tercero_id,
-                       f"Aporte del trabajador {nombre}"))
-        lineas.append((CTA_INTERESES, l.mora, 0, l.tercero_id, f"Intereses de mora {nombre}"))
-    lineas.append((p.banco.cuenta, 0, p.total, None, desc))
+        pago.append((CTA_INTERESES, l.mora, 0, l.tercero_id, f"Intereses de mora {l.nombre[:60]}"))
+    pago.append((p.banco.cuenta, 0, p.total, None, desc))
     guardar_asiento(session, origen=f"pila:{p.id}", tipo="SS", fecha=p.fecha, descripcion=desc, tercero_id=None,
-                    lineas=lineas)
+                    lineas=pago)
+
+
+def _pago_pila_anio_cerrado(session, p):
+    """Débitos del pago de una planilla cuyo mes trabajado es de un año ya cerrado. Cancela primero el pasivo que
+    ese año dejó por pagar en las cuentas de aportes (lo que descontó la nómina, o los saldos iniciales), con el
+    tercero que tenga; lo que el año cerrado no alcanzó a causar es gasto en la fecha del pago."""
+    from .models import PlanillaPila, Tercero
+    anio = p.fecha_causacion.year
+    otras = [f"pila:{i}" for (i,) in session.query(PlanillaPila.id)
+             .filter(PlanillaPila.periodo_pension.like(f"{anio}-%"), PlanillaPila.id != p.id)]
+    # Lo que queda por pagar del año cerrado: su saldo final menos lo que ya cancelaron otras planillas de ese año
+    consulta = (session.query(Movimiento.cuenta, Movimiento.tercero_id, func.sum(Movimiento.credito - Movimiento.debito))
+                .join(Asiento).filter(or_(Asiento.fecha <= date(anio, 12, 31), Asiento.origen.in_(otras)),
+                                      Movimiento.cuenta.in_({cuenta_pasivo_pila(x) for x in CUENTAS_PILA}))
+                .group_by(Movimiento.cuenta, Movimiento.tercero_id))
+    saldos = {(cuenta, tercero): redondear(v or 0) for cuenta, tercero, v in consulta}
+    # Un tercero con saldo contrario no deja más por pagar que el neto de la cuenta
+    disponible = {c: max(sum((v for (cta, _), v in saldos.items() if cta == c), CERO), CERO) for c, _ in saldos}
+    documentos = {str(c.get("documento")) for c in p.cotizantes}
+    empleados = {i for (i,) in session.query(Tercero.id).filter(Tercero.nit.in_(documentos))}
+    lineas = []
+
+    def cancelar(l, valor):
+        """Debita el pasivo hasta donde alcance y devuelve lo que falta."""
+        cuenta = cuenta_pasivo_pila(l.subsistema)
+        orden = sorted((t for c, t in saldos if c == cuenta),
+                       key=lambda t: (t != l.tercero_id, t not in empleados, t or 0))
+        for t in orden:
+            v = min(valor, saldos[cuenta, t], disponible[cuenta])
+            if v > 0:
+                lineas.append((cuenta, v, 0, t, f"Aportes {anio} {l.nombre[:60]}"))
+                saldos[cuenta, t] -= v
+                disponible[cuenta] -= v
+                valor -= v
+        return valor
+
+    faltan = [(l, cancelar(l, l.trabajador)) for l in p.lineas]
+    for l, falta in faltan:
+        lineas.append((CTA_SUELDOS, falta, 0, l.tercero_id,
+                       f"Aporte del trabajador de {p.periodo_pension} no descontado en {anio}"))
+        lineas.append((CUENTAS_PILA.get(l.subsistema, "510595"), cancelar(l, l.empleador), 0, l.tercero_id,
+                       f"Aporte empleador {p.periodo_pension} {l.nombre[:60]}"))
+    return lineas
 
 
 def contabilizar_nomina(session, n):
     """Nómina de un empleado en el mes, al último día: Dr sueldos y pagos adicionales (5105xx), Cr salud y pensión
-    descontadas al trabajador (las cancela el pago de la PILA), Cr salarios por pagar por el neto."""
-    from .models import CONCEPTOS_NOMINA
+    descontadas al trabajador (las cancela el pago de la PILA), Cr los demás descuentos y Cr salarios por pagar por el
+    neto. La salud y la pensión van a nombre de la EPS y del fondo cuando la PILA del mes los identifica; si todavía no
+    ha llegado, a nombre del empleado, y al registrarla se vuelve a contabilizar."""
+    from .models import CONCEPTOS_NOMINA, DESCUENTOS_NOMINA
+    from .nomina import reparto_terceros
     t = n.empleado.tercero_id
     desc = f"Nómina {n.periodo} {n.empleado.nombre}"[:250]
     lineas = [(CTA_SUELDOS, n.salario, 0, t, f"Salario {n.dias} días")]
     for l in n.lineas:
         lineas.append((CONCEPTOS_NOMINA.get(l.concepto, ("", "510595"))[1], l.valor, 0, t, l.nombre[:120]))
-    lineas += [(CTA_SALUD_TRABAJADOR, 0, n.salud, t, "Salud del trabajador"),
-               (CTA_PENSION_TRABAJADOR, 0, n.pension, t, "Pensión del trabajador")]
+    for subsistema, etiqueta in (("salud", "Salud"), ("pension", "Pensión")):
+        lineas += [(CUENTA_TRABAJADOR[subsistema], 0, valor, tercero or t, f"{etiqueta} de {n.empleado.nombre}"[:120])
+                   for tercero, valor in reparto_terceros(session, n, subsistema)]
+    for x in n.descuentos:
+        lineas.append((DESCUENTOS_NOMINA.get(x.concepto, ("", "238095"))[1], 0, x.valor, t, x.nombre[:120]))
     neto = n.neto
     lineas.append((CTA_SALARIOS_POR_PAGAR, max(-neto, CERO), max(neto, CERO), t, "Neto a pagar"))
     guardar_asiento(session, origen=f"nomina:{n.id}", tipo="NM", fecha=n.fecha, descripcion=desc, tercero_id=t,

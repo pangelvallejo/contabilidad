@@ -4,7 +4,7 @@
 {% block contenido %}
 <div class="encabezado">
   <div><h1>Seguridad social (PILA) {{ anio }}</h1>
-    <p class="sub">Adjunte la planilla pagada en el operador (Compensar, SOI, Aportes en Línea…): el programa lee los aportes por administradora y registra el gasto de personal y el pago desde el banco.</p></div>
+    <p class="sub">Adjunte la planilla pagada en el operador (Compensar, SOI, Aportes en Línea…): el programa lee los aportes por administradora y registra el gasto de personal en el mes trabajado y el pago desde el banco.</p></div>
   <div class="acciones">{% include "_anio.html" %}</div>
 </div>
 
@@ -13,39 +13,38 @@
 {% if propuestas %}
 <form method="post" class="tarjeta tabla-scroll">
   <h2>Revise lo que se va a registrar</h2>
-  <table>
-    <thead><tr><th>Planilla</th><th>Periodos</th><th class="n">Empleados</th><th class="n">Aportes del empleador</th><th class="n">Aportes del trabajador</th><th class="n">Mora</th><th class="n">Total pagado</th><th>Fecha de pago</th><th></th></tr></thead>
+  <table class="propuestas-2593">
+    <thead><tr><th>Planilla</th><th>Periodos</th><th class="n">Aportes del empleador</th><th class="n">Aportes del trabajador</th><th class="n">Mora</th><th class="n">Total pagado</th><th>Fecha de pago</th></tr></thead>
     {% for x in propuestas %}{% set p = x.p %}{% set i = loop.index0 %}
     <tr>
       <td><b class="doc">{{ p.numero }}</b><input type="hidden" name="fila" value="{{ i }}"><input type="hidden" name="archivo_{{ i }}" value="{{ x.archivo }}">
-        <div class="nota"><a href="/archivo/{{ x.archivo }}" target="_blank">{{ clip() }} ver PDF</a>{% if p.exonerado %} · exonerada de salud del empleador y parafiscales{% endif %}</div>
+        <div class="nota"><a href="/archivo/{{ x.archivo }}" target="_blank">{{ clip() }} ver PDF</a> · {{ p.empleados }} empleado(s){% if p.exonerado %} · exonerada de salud del empleador y parafiscales{% endif %}</div>
         {% for a in x.avisos %}<div class="nota adv">{{ a }}</div>{% endfor %}</td>
       <td class="f">Salud {{ p.periodo_salud }}<div class="nota">Pensión {{ p.periodo_pension }}</div></td>
-      <td class="n">{{ p.empleados }}</td>
-      <td class="n">{{ p.empleador|monto }}<div class="nota">pensión {{ p.pension_empleador|pesos }}</div></td>
+      <td class="n">{{ p.empleador|monto }}<div class="nota" style="min-width:0">pensión {{ p.pension_empleador|pesos }}</div></td>
       <td class="n">{{ p.trabajador|monto }}</td>
       <td class="n">{{ p.mora|monto }}</td>
       <td class="n"><b>{{ p.total|pesos }}</b></td>
-      <td><input type="date" style="width:150px" name="fecha_{{ i }}" value="{{ (x.fecha or hoy).isoformat() }}" {{ 'disabled' if x.existente }}></td>
-      <td>{% if x.existente %}<a class="etiqueta ok" href="/pila/{{ x.existente.id }}">ya registrada</a>{% else %}<label class="check"><input type="checkbox" name="registrar_{{ i }}" checked> registrar</label>{% endif %}</td>
+      <td><input type="date" style="width:150px" name="fecha_{{ i }}" value="{{ x.fecha.isoformat() if x.fecha }}" {{ 'disabled' if x.existente }} {{ 'required' if x.marcada and not x.existente }}>
+        {% if x.existente %}<a class="etiqueta ok" href="/pila/{{ x.existente.id }}">ya registrada</a>{% else %}<label class="check"><input type="checkbox" name="registrar_{{ i }}" {{ 'checked' if x.marcada }} onchange="this.form.elements['fecha_{{ i }}'].required = this.checked"> registrar</label>{% endif %}</td>
     </tr>
     {% endfor %}
-    <tr class="total"><td colspan="3">Total</td><td class="n">{{ propuestas|map(attribute='p.empleador')|sum|pesos }}</td><td class="n">{{ propuestas|map(attribute='p.trabajador')|sum|pesos }}</td><td class="n">{{ propuestas|map(attribute='p.mora')|sum|pesos }}</td><td class="n">{{ propuestas|map(attribute='p.total')|sum|pesos }}</td><td colspan="2"></td></tr>
+    <tr class="total"><td colspan="2">Total</td><td class="n">{{ propuestas|map(attribute='p.empleador')|sum|pesos }}</td><td class="n">{{ propuestas|map(attribute='p.trabajador')|sum|pesos }}</td><td class="n">{{ propuestas|map(attribute='p.mora')|sum|pesos }}</td><td class="n">{{ propuestas|map(attribute='p.total')|sum|pesos }}</td><td></td></tr>
   </table>
   <div class="campos" style="margin-top:14px"><div><label>Pagado desde</label><select name="banco_id">{% for b in bancos %}<option value="{{ b.id }}">{{ b.nombre }}</option>{% endfor %}</select></div></div>
   {% if bloqueado %}<p><label class="check"><input type="checkbox" name="mover_bloqueo"> Permitir registrar en meses bloqueados (la contabilidad está bloqueada hasta el {{ tope|fecha }}; al terminar vuelve a quedar bloqueada)</label></p>{% endif %}
   <div class="botonera"><button class="primario" name="accion" value="registrar" data-espera="Registrando…">Registrar en la contabilidad</button><a class="btn" href="/pila/?anio={{ anio }}">Cancelar</a></div>
   <details class="nota como"><summary>Cómo se registra</summary>
-    Aportes a cargo del empleador: pensión 12 % (510570), salud 8,5 % si no está exonerado (510569), riesgos laborales (510568), caja de compensación (510572), SENA e ICBF (510578, 510575). La parte del trabajador (salud 4 %, pensión 4 % y fondo de solidaridad) cancela lo que se le descontó en la nómina (237005 y 238030). Los intereses de mora van a gastos financieros (530520). La contrapartida es el banco. Con cada planilla se arma también la nómina del mes trabajado (el periodo de pensión): el salario de cada empleado es su IBC. Cada línea queda a nombre de su administradora y entra en la exógena (formato 1001, conceptos 5010, 5011 y 5012).
+    El último día del mes trabajado (el periodo de pensión) se causan como gasto los aportes a cargo del empleador: pensión 12 % (510570), salud 8,5 % si no está exonerado (510569), riesgos laborales (510568), caja de compensación (510572), SENA e ICBF (510578, 510575), contra lo que se le debe a cada administradora (salud 237005, riesgos 237006, caja, SENA e ICBF 237010, pensión 238030). La salud se reparte con la tasa de cada trabajador. Con cada planilla se arma también la nómina de ese mes: el salario de cada empleado es la suma de sus IBC (salvo salario integral, tope de 25 salarios mínimos y licencias no remuneradas), y lo que se le descuenta por salud, pensión y fondo de solidaridad va a esas mismas cuentas. En la fecha de pago se cancela todo contra el banco y los intereses de mora van a gastos financieros (530520). Si el año del mes trabajado ya está cerrado, no se toca: el gasto queda en la fecha del pago. Cada línea queda a nombre de su administradora y entra en la exógena (formato 1001, conceptos 5010, 5011 y 5012).
   </details>
 </form>
 {% else %}
-<form method="post" enctype="multipart/form-data" class="tarjeta">
+<div class="tarjeta">
   <h2>Adjuntar planillas</h2>
   <p>Descargue la planilla pagada en PDF desde el operador y adjúntela aquí; puede seleccionar varias a la vez.</p>
-  <div class="filtros" style="margin:0"><input type="file" name="pdf" accept=".pdf,application/pdf" multiple required>
-    <button class="primario" name="accion" value="leer" data-espera="Leyendo…">{{ subir() }}Leer planillas</button></div>
-</form>
+  <form method="post" enctype="multipart/form-data" class="filtros" style="margin:0"><input type="file" name="pdf" style="width:auto" accept=".pdf,application/pdf" multiple required>
+    <button class="primario" name="accion" value="leer" data-espera="Leyendo…">{{ subir() }}Leer planillas</button></form>
+</div>
 {% endif %}
 
 <div class="franja" style="--cols:4">
@@ -75,14 +74,16 @@
 
 <div class="tarjeta tabla-scroll">
   <h2>Pensión del empleador y descuento del SIMPLE</h2>
-  <p class="nota">Los aportes a pensión a cargo del empleador pagados en el bimestre se descuentan del anticipo SIMPLE en el recibo 2593 (casilla 45; art. 903, parágrafo 4, E.T.). El descuento no cubre el componente ICA y lo que no se alcance a descontar pasa al bimestre siguiente (casilla 46).</p>
+  <p class="nota">Los aportes a pensión a cargo del empleador pagados en el bimestre se descuentan del anticipo SIMPLE en el recibo 2593 (casilla 45; art. 903, parágrafo 4, E.T.). El descuento solo cubre el componente nacional, no el ICA; lo que no se alcance a descontar pasa a los recibos siguientes (casilla 46), por eso el saldo se arrastra.</p>
   <table>
-    <thead><tr><th>Bimestre</th><th class="n">Planillas pagadas</th><th class="n">Pensión del empleador pagada</th><th class="n">Descuento tomado en el 2593</th><th class="n">Diferencia</th></tr></thead>
+    <thead><tr><th>Bimestre</th><th class="n">Planillas pagadas</th><th class="n">Excedente anterior</th><th class="n">Pensión del empleador pagada</th><th class="n">Descuento tomado en el 2593</th><th class="n">Saldo por descontar</th></tr></thead>
+    {% set ns = namespace(ultimo=0) %}{% for b in bimestres if b.planillas or b.recibos %}{% set ns.ultimo = b.bimestre %}{% endfor %}
     {% for b in bimestres %}
-    <tr><td>{{ b.bimestre }}. {{ b.nombre }}</td><td class="n">{{ b.planillas or '' }}</td><td class="n">{{ b.pagado|monto }}</td><td class="n">{{ b.tomado|monto }}</td>
-      <td class="n">{% if b.pagado and b.diferencia > 1000 %}<span class="etiqueta adv" title="Pensión del empleador pagada en el bimestre que no se tomó como descuento en el 2593">{{ b.diferencia|pesos }} sin descontar</span>{% else %}{{ b.diferencia|monto }}{% endif %}</td></tr>
+    <tr><td>{{ b.bimestre }}. {{ b.nombre }}</td><td class="n">{{ b.planillas or '' }}</td><td class="n">{{ b.anterior|monto if b.bimestre <= [ns.ultimo, 1]|max }}</td><td class="n">{{ b.pagado|monto }}</td><td class="n">{{ b.tomado|monto }}</td>
+      <td class="n">{% if b.bimestre == ns.ultimo and b.saldo > 1000 %}<span class="etiqueta adv" title="Pensión del empleador pagada que aún no se ha tomado como descuento en un 2593">{{ b.saldo|pesos }} sin descontar</span>{% elif b.bimestre <= ns.ultimo %}{{ b.saldo|monto }}{% endif %}
+        {% if b.de_mas > 1000 %}<div class="nota adv">El 2593 descontó {{ b.de_mas|pesos }} más de lo pagado: ¿falta registrar una planilla?</div>{% elif b.saldo > 1000 and b.recibos and b.sin_tomar <= 1000 %}<div class="nota">El componente nacional ({{ b.nacional|pesos }}) no alcanzó para más.</div>{% endif %}</td></tr>
     {% endfor %}
-    <tr class="total"><td>Año</td><td></td><td class="n">{{ bimestres|sum(attribute='pagado')|pesos }}</td><td class="n">{{ bimestres|sum(attribute='tomado')|pesos }}</td><td class="n">{{ bimestres|sum(attribute='diferencia')|pesos }}</td></tr>
+    <tr class="total"><td>Año</td><td></td><td class="n">{{ bimestres[0].anterior|pesos }}</td><td class="n">{{ bimestres|sum(attribute='pagado')|pesos }}</td><td class="n">{{ bimestres|sum(attribute='tomado')|pesos }}</td><td class="n">{{ bimestres[-1].saldo|pesos }}</td></tr>
   </table>
 </div>
 {% endblock %}

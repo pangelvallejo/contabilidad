@@ -21,6 +21,7 @@ VERSION = "1.7.0"
 def _reparaciones_al_actualizar(session):
     """Correcciones de datos que una versión nueva aplica una sola vez sobre bases de versiones anteriores."""
     from . import contab
+    _pasar_pila_a_causacion(session)
     _reparar_reversion_reteiva(session)
     _marcar_nc_proveedor_mal_a_credito(session)
     if contab.config(session, "reparacion_reteiva") == "si":
@@ -35,6 +36,23 @@ def _reparaciones_al_actualizar(session):
     except Exception as e:  # noqa: BLE001 — nunca impide arrancar
         session.rollback()
         print(f"[actualización] no se pudo revisar la reteIVA de los pagos 2593: {e}")
+
+
+def _pasar_pila_a_causacion(session):
+    """Bases de la 1.7.0: los aportes del empleador pasan a gasto del mes trabajado (ver nomina.reparar_planillas_170)."""
+    from . import nomina
+    session.info["sin_bitacora"] = True  # no son cambios del usuario
+    try:
+        reparadas = nomina.reparar_planillas_170(session)
+        session.commit()
+        if reparadas:
+            print(f"[actualización] {len(reparadas)} planilla(s) PILA pasadas a causación en su mes trabajado: "
+                  + ", ".join(reparadas))
+    except Exception as e:  # noqa: BLE001 — nunca impide arrancar
+        session.rollback()
+        print(f"[actualización] no se pudieron pasar las planillas PILA a causación: {e}")
+    finally:
+        session.info.pop("sin_bitacora", None)
 
 
 def _reparar_reversion_reteiva(session):

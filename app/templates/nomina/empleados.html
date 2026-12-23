@@ -21,10 +21,11 @@
 <form method="post" class="tarjeta">
   <h2>Nuevo empleado</h2>
   <div class="campos">
-    <div><label>Tipo de documento</label><select name="tipo_doc"><option value="13">Cédula de ciudadanía</option><option value="22">Cédula de extranjería</option><option value="41">Pasaporte</option></select></div>
-    <div><label>Número de documento</label><input name="documento" inputmode="numeric" required></div>
+    <div><label>Tipo de documento</label><select name="tipo_doc"><option value="13">Cédula de ciudadanía</option><option value="22">Cédula de extranjería</option><option value="41">Pasaporte</option><option value="47">Permiso especial de permanencia (PEP)</option><option value="48">Permiso por protección temporal (PPT)</option></select></div>
+    <div><label>Número de documento</label><input name="documento" required></div>
     <div class="campo ancho"><label>Nombre completo</label><input name="nombre" required></div>
     <div><label>Salario mensual</label><div class="pesos"><input class="n" name="salario" inputmode="decimal" required></div></div>
+    <div><label class="check"><input type="checkbox" name="salario_integral"> Salario integral</label></div>
     <div><label>Cargo (opcional)</label><input name="cargo"></div>
     <div><label>Fecha de ingreso (opcional)</label><input type="date" name="fecha_ingreso"></div>
   </div>
