@@ -40,10 +40,14 @@ PUC = [
     ("23", "Cuentas por pagar", "C"),
     ("2355", "Deudas con accionistas o socios", "C"),
     ("235505", "Reembolsos de gastos a socios", "C"),
+    ("2365", "Retención en la fuente", "C"),
+    ("236505", "Retención en la fuente por salarios", "C"),
     ("2370", "Retenciones y aportes de nómina", "C"),
-    ("237005", "Aportes a EPS (descontados al trabajador)", "C"),
+    ("237005", "Aportes a EPS por pagar", "C"),
+    ("237006", "Aportes a riesgos laborales (ARL) por pagar", "C"),
+    ("237010", "Aportes a caja de compensación, SENA e ICBF por pagar", "C"),
     ("2380", "Acreedores varios", "C"),
-    ("238030", "Fondos de pensiones (descontado al trabajador)", "C"),
+    ("238030", "Aportes a fondos de pensiones por pagar", "C"),
     ("238095", "Otros acreedores", "C"),
     ("24", "Impuestos, gravámenes y tasas", "C"),
     ("2404", "De renta y complementarios", "C"),
@@ -160,6 +164,10 @@ PUC = [
     ("540505", "Impuesto unificado SIMPLE", "D"),
 ]
 
+# Cuentas que cambiaron de contenido: desde la 1.7.1 también llevan la parte del empleador (código: nombre anterior)
+RENOMBRADAS = {"237005": "Aportes a EPS (descontados al trabajador)",
+               "238030": "Fondos de pensiones (descontado al trabajador)"}
+
 # (nombre, cuenta, concepto exógena 1001, palabras clave, IVA descontable por defecto)
 CATEGORIAS = [
     ("Arriendo de oficina", "512010", "5005", "arrendamiento,arriendo,canon,administracion propiedad horizontal", True),
@@ -256,6 +264,10 @@ def _sembrar(session):
         padre = session.get(Cuenta, codigo[:-2]) if len(codigo) > 2 else None
         if padre is not None and padre.movimiento:
             padre.movimiento = False
+    for codigo, anterior in RENOMBRADAS.items():
+        cuenta = session.get(Cuenta, codigo)
+        if cuenta is not None and cuenta.nombre == anterior:
+            cuenta.nombre = next(n for c, n, _ in PUC if c == codigo)
     session.flush()
 
     if not session.query(CategoriaGasto).first():
