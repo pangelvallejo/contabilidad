@@ -113,7 +113,8 @@ def tablero():
     recibo = impuestos.recibo_2593(s, hoy.year, bim)
     serie = reportes.serie_mensual(s, hoy.year)
     por_categoria = reportes.gastos_por_categoria(s, inicio_anio, hoy)
-    gastos_mes = sum((v for _, v in reportes.gastos_por_categoria(s, inicio_mes, hoy)), CERO)
+    if len(por_categoria) > 8:  # las menores van juntas, para que la lista sume el total del año
+        por_categoria = por_categoria[:7] + [("Otras categorías", sum((v for _, v in por_categoria[7:]), CERO))]
     saldos_bancos, total_bancos = bancos.saldos_bancos(s, hoy)
     recaudado_anio = sum((r.valor for r in s.query(Recaudo).filter(Recaudo.fecha.between(inicio_anio, hoy))), CERO)
     recaudado_anio += sum((p.valor for p in s.query(PagoParticipacion)
@@ -125,8 +126,8 @@ def tablero():
         "tablero.html", ventas_mes=ventas_mes, ventas_anio=ventas_anio, recaudado_mes=recaudado_mes,
         part_mes=part_mes, part_anio=part_anio, otros_mes=otros_mes, otros_anio=otros_anio,
         filas_cartera=filas_cartera[:5], tot_cartera=tot_cartera, edades=cartera.EDADES, recibo=recibo,
-        serie=serie, eje=_eje(serie), por_categoria=por_categoria[:8], gastos_mes=gastos_mes,
-        gastos_anio=sum((v for _, v in por_categoria), CERO), recaudado_anio=recaudado_anio,
+        serie=serie, eje=_eje(serie), por_categoria=por_categoria,
+        gastos_mes=reportes.total_gastos(s, inicio_mes, hoy), gastos_anio=reportes.total_gastos(s, inicio_anio, hoy), recaudado_anio=recaudado_anio,
         alertas=alertas(s, hoy), nombre_bimestre=impuestos.nombre_bimestre(bim),
         proyeccion=impuestos.proyeccion_anual(s, hoy.year, hoy),
         saldos_bancos=[f for f in saldos_bancos if f["banco"].activo], total_bancos=total_bancos)

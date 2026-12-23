@@ -10,10 +10,10 @@ from sqlalchemy import func
 from sqlalchemy.orm import joinedload, selectinload
 
 from . import cartera, contab
-from .models import (CERO, Asiento, CertificacionParticipacion, ContratoParticipacion, DocumentoVenta, Gasto, Movimiento,
-                     OtroIngreso, Tercero)
-from .formato import plural
-from .reportes import saldo_cuenta
+from .models import (CERO, Asiento, CertificacionParticipacion, ContratoParticipacion, DocumentoVenta, Empleado, Gasto,
+                     Movimiento, OtroIngreso, PlanillaPila, Tercero)
+from .formato import pesos, plural
+from .reportes import balance_general, saldo_cuenta
 
 COL_TERCERO = ["Tipo de documento", "Número identificación", "DV", "Primer apellido", "Segundo apellido",
                "Primer nombre", "Otros nombres", "Razón social", "Dirección", "Código dpto.", "Código mcp.",
@@ -49,7 +49,145 @@ def _aviso(texto, enlace, falta=("tercero",)):
     return t, list(falta)
 
 
+# Entidades que la contabilidad no siempre trae como tercero: (NIT, DV, nombre)
+ENTIDADES = {"sena": ("899999034", "1", "SERVICIO NACIONAL DE APRENDIZAJE SENA"),
+             "icbf": ("899999239", "2", "INSTITUTO COLOMBIANO DE BIENESTAR FAMILIAR ICBF"),
+             "dian": ("800197268", "4", "DIRECCION DE IMPUESTOS Y ADUANAS NACIONALES DIAN")}
+CONCEPTO_PILA = {"pension": "5012", "salud": "5011", "arl": "5011", "ccf": "5010", "sena": "5010", "icbf": "5010"}
+# Pasivos por aportes de la nómina y la PILA: cuenta -> subsistemas a los que se giran
+APORTES_POR_PAGAR = {"237005": ("salud",), "237006": ("arl",), "237010": ("ccf", "sena", "icbf", "esap", "men"),
+                     "238030": ("pension",)}
+
+
+class _Entidades:
+    """Terceros que hacen falta en el informe aunque no estén registrados (SENA, ICBF, DIAN). Los que faltan se arman
+    en memoria, con un número negativo como identificador: generar el informe no crea terceros."""
+
+    def __init__(self, session):
+        self.session, self.nuevos = session, {}
+
+    def id(self, clave):
+        nit, dv, nombre = ENTIDADES[clave]
+        t = self.session.query(Tercero).filter_by(nit=nit).first()
+        if t is not None:
+            return t.id
+        numero = -1 - list(ENTIDADES).index(clave)
+        if numero not in self.nuevos:
+            t = Tercero(tipo_doc="31", nit=nit, dv=dv, nombre=nombre, pais="169")
+            t.enlace = "/terceros/nuevo?tipo=proveedor"
+            self.nuevos[numero] = t
+        return numero
+
+
+def _voluntarios(planilla):
+    """Aportes voluntarios a pensión por código de administradora, leídos del PDF adjunto de la planilla (la base de
+    datos guarda solo el total de cada línea). None si el PDF ya no está o no se puede leer."""
+    from . import archivos, pila
+    try:
+        leida = pila.leer_pila(archivos.ruta_absoluta(planilla.archivo).read_bytes())
+    except (OSError, ValueError, TypeError, AttributeError):
+        return None
+    res = defaultdict(lambda: CERO)
+    for l in leida.lineas:
+        res[l.codigo] += l.voluntario_afiliado + l.voluntario_aportante
+    return res
+
+
+def _aportes_pila(session, anio, entidades):
+    """Aportes de la PILA del año para el 1001: ({(concepto, tercero): valor}, líneas sin tercero, voluntarios,
+    planillas cuyos voluntarios no se pudieron revisar).
+
+    Cada planilla va en el año en que su aporte se causó (el del mes trabajado, asiento pilacausa) y, si no tiene
+    causación aparte, en el año del pago: el mismo año en que está su gasto. Sin intereses de mora ni aportes
+    voluntarios a pensión (el 5012 es de aportes obligatorios)."""
+    causacion = {int(o.split(":")[1]): f for o, f in session.query(Asiento.origen, Asiento.fecha)
+                 .filter(Asiento.origen.like("pilacausa:%")) if o.split(":")[1].isdecimal()}
+    valores, sin_tercero, voluntario, sin_revisar = defaultdict(lambda: CERO), [], CERO, []
+    planillas = session.query(PlanillaPila).options(selectinload(PlanillaPila.lineas)).order_by(PlanillaPila.id)
+    for p in planillas:
+        if causacion.get(p.id, p.fecha).year != anio:
+            continue
+        # Solo hay que abrir el PDF si en pensión se pagó más que la cotización: solidaridad (obligatoria) o voluntarios
+        exceso = any(l.subsistema == "pension" and l.empleador + l.trabajador > l.cotizacion for l in p.lineas)
+        aparte = _voluntarios(p) if exceso else {}
+        if aparte is None:
+            sin_revisar.append(p)
+            aparte = {}
+        for l in p.lineas:
+            valor = l.empleador + l.trabajador
+            if l.subsistema == "pension":
+                v = min(aparte.get(l.codigo, CERO), valor)
+                voluntario, valor = voluntario + v, valor - v
+            tercero = l.tercero_id or (entidades.id(l.subsistema) if l.subsistema in ENTIDADES else None)
+            if not valor:
+                continue
+            if tercero is None or l.subsistema not in CONCEPTO_PILA:
+                sin_tercero.append((l, valor))
+            else:
+                valores[(CONCEPTO_PILA[l.subsistema], tercero)] += valor
+    return valores, sin_tercero, voluntario, sin_revisar
+
+
+def _saldos_por_tercero(session, prefijo, fin):
+    """{tercero: saldo crédito} de las cuentas que empiezan por el prefijo, al corte."""
+    q = (session.query(Movimiento.tercero_id, func.sum(Movimiento.credito), func.sum(Movimiento.debito)).join(Asiento)
+         .filter(Movimiento.cuenta.like(f"{prefijo}%"), Asiento.fecha <= fin).group_by(Movimiento.tercero_id))
+    return {t: v for t, cr, db in q if (v := contab.redondear(cr or 0) - contab.redondear(db or 0))}
+
+
+def _pesos_administradoras(session, subsistemas, fin, entidades):
+    """Peso de cada administradora en los aportes que se deben al corte: las planillas de meses trabajados hasta el
+    corte que se pagaron después y, si aún no hay, la última planilla registrada."""
+    tope = f"{fin.year}-{fin.month:02d}"
+    planillas = (session.query(PlanillaPila).options(selectinload(PlanillaPila.lineas))
+                 .filter(PlanillaPila.periodo_pension <= tope).order_by(PlanillaPila.periodo_pension, PlanillaPila.id).all())
+    pendientes = [p for p in planillas if p.fecha > fin] or planillas[-1:]
+    pesos_ = defaultdict(lambda: CERO)
+    for p in pendientes:
+        for l in p.lineas:
+            if l.subsistema in subsistemas:
+                t = l.tercero_id or (entidades.id(l.subsistema) if l.subsistema in ENTIDADES else None)
+                # salud y pensión: lo que se retuvo al trabajador; los demás aportes son del empleador
+                pesos_[t] += l.trabajador or l.empleador
+    return {t: v for t, v in pesos_.items() if t is not None and v > 0}
+
+
+def _aportes_por_pagar(session, fin, entidades):
+    """Pasivo por aportes a seguridad social y parafiscales al corte, por administradora: ({tercero: saldo}, sin asignar).
+
+    La nómina puede haber acreditado la retención a nombre del empleado y la PILA haberla debitado a nombre de la EPS o
+    la AFP. Por eso se parte del saldo de cada cuenta: lo que quedó a nombre de empleados, sin tercero o con saldo
+    contrario se compensa y se reparte entre las administradoras."""
+    empleados = {t for t, in session.query(Empleado.tercero_id)}
+    res, sin_asignar = defaultdict(lambda: CERO), CERO
+    for cuenta, subsistemas in APORTES_POR_PAGAR.items():
+        saldos = _saldos_por_tercero(session, cuenta, fin)
+        total = sum(saldos.values(), CERO)
+        if total <= 0:
+            continue
+        propios = {t: v for t, v in saldos.items() if t is not None and t not in empleados and v > 0}
+        resto = total - sum(propios.values(), CERO)
+        if resto > 0:
+            pesos_ = _pesos_administradoras(session, subsistemas, fin, entidades)
+            if not pesos_:
+                sin_asignar += resto
+            suma, queda = sum(pesos_.values(), CERO), resto
+            for i, (t, peso) in enumerate(sorted(pesos_.items())):
+                parte = queda if i == len(pesos_) - 1 else contab.redondear(resto * peso / suma, "1")
+                propios[t] = propios.get(t, CERO) + parte
+                queda -= parte
+        elif resto < 0:  # hay saldos contrarios de otros terceros: se compensan en proporción
+            suma, queda = total - resto, total
+            for i, t in enumerate(sorted(propios)):
+                propios[t] = queda if i == len(propios) - 1 else contab.redondear(propios[t] * total / suma, "1")
+                queda -= propios[t]
+        for t, v in propios.items():
+            res[t] += v
+    return res, sin_asignar
+
+
 def generar(session, anio):
+    entidades = _Entidades(session)
     inicio, fin = date(anio, 1, 1), date(anio, 12, 31)
     gastos = (session.query(Gasto).options(joinedload(Gasto.categoria))
               .filter(Gasto.fecha.between(inicio, fin), Gasto.proveedor_id.isnot(None)).all())
@@ -74,13 +212,10 @@ def generar(session, anio):
         clave = (g.categoria.concepto_exogena, g.proveedor_id)
         f1001[clave][0] += g.signo * (g.total - g.iva)
         f1001[clave][1] += g.signo * (g.iva - g.iva_desc_valor)
-    # PILA: aportes a seguridad social y parafiscales por administradora (sin los intereses de mora)
-    from .models import LineaPila, PlanillaPila
-    concepto_pila = {"pension": "5012", "salud": "5011", "arl": "5011", "ccf": "5010", "sena": "5010", "icbf": "5010"}
-    for l in (session.query(LineaPila).join(PlanillaPila).filter(PlanillaPila.fecha.between(inicio, fin),
-                                                                 LineaPila.tercero_id.isnot(None))):
-        if l.subsistema in concepto_pila:
-            f1001[(concepto_pila[l.subsistema], l.tercero_id)][0] += l.empleador + l.trabajador
+    # PILA: aportes a seguridad social y parafiscales por administradora
+    aportes, pila_sin_tercero, voluntario, pila_sin_revisar = _aportes_pila(session, anio, entidades)
+    for clave, valor in aportes.items():
+        f1001[clave][0] += valor
     # El prevalidador no acepta valores negativos: una NC mayor que los pagos del año se trunca en cero y se avisa
     negativos_1001 = sorted({t for (_, t), v in f1001.items() if v[0] < 0 or v[1] < 0})
     for v in f1001.values():
@@ -150,8 +285,30 @@ def generar(session, anio):
     socio = contab.socio_id(session)
     if saldo_socio > 0 and socio is not None:
         f1009[("2202", socio)] = f1009.get(("2202", socio), CERO) + saldo_socio
+    # Aportes a seguridad social y parafiscales sin pagar al 31-12 (2214), por administradora. La PILA de diciembre se
+    # paga en enero, así que en un año con empleados siempre queda saldo.
+    aportes_1009, aportes_sin_asignar = _aportes_por_pagar(session, fin, entidades)
+    for t, v in aportes_1009.items():
+        f1009[("2214", t)] = f1009.get(("2214", t), CERO) + v
+    # Salarios y demás pasivos laborales (25), por empleado: 2215; las cesantías consolidadas (2510) van en el 2214
+    laborales_sin_tercero = CERO
+    for prefijo, concepto in (("2510", "2214"), ("25", "2215")):
+        saldos = _saldos_por_tercero(session, prefijo, fin)
+        if prefijo == "25":
+            for t, v in _saldos_por_tercero(session, "2510", fin).items():
+                saldos[t] = saldos.get(t, CERO) - v
+        for t, v in saldos.items():
+            if v > 0 and t is None:
+                laborales_sin_tercero += v
+            elif v > 0:
+                f1009[(concepto, t)] = f1009.get((concepto, t), CERO) + v
+    # Impuestos por pagar al 31-12, a nombre de la DIAN (2204): SIMPLE (2404) e IVA (2408). Un saldo a favor no es
+    # cuenta por pagar.
+    impuestos_por_pagar = sum((max(-saldo_cuenta(session, c, fin), CERO) for c in ("2404", "2408")), CERO)
+    if impuestos_por_pagar:
+        f1009[("2204", entidades.id("dian"))] = impuestos_por_pagar
 
-    terceros = {t.id: t for t in session.query(Tercero)}
+    terceros = {t.id: t for t in session.query(Tercero)} | entidades.nuevos
     hojas = {
         "1001 Pagos": (["Concepto"] + COL_TERCERO + ["Pago o abono en cuenta deducible",
                                                     "Pago o abono en cuenta no deducible",
@@ -186,32 +343,50 @@ def generar(session, anio):
     incompletos = [(terceros[t], faltantes(terceros[t])) for t in usados if faltantes(terceros[t])]
     sin_proveedor = session.query(Gasto).filter(Gasto.fecha.between(inicio, fin), Gasto.proveedor_id.is_(None),
                                                 Gasto.tipo_soporte != "NC").all()
+    if pila_sin_tercero:
+        total = sum((v for _, v in pila_sin_tercero), CERO)
+        nombres = ", ".join(sorted({l.nombre for l, _ in pila_sin_tercero}))
+        incompletos.append(_aviso(f"Aportes de la PILA por {pesos(total)} sin administradora identificada ({nombres}): "
+                                  "no se incluyeron en el 1001", f"/pila/?anio={anio}", falta=("NIT de la administradora",)))
+    if voluntario:
+        incompletos.append(_aviso(f"Aportes voluntarios a pensión por {pesos(voluntario)} pagados con la PILA: no van en el "
+                                  "5012, que es de aportes obligatorios (defina con el contador en qué concepto se reportan)",
+                                  f"/pila/?anio={anio}", falta=()))
+    if pila_sin_revisar:
+        incompletos.append(_aviso(f"{plural(len(pila_sin_revisar), 'planilla')} de la PILA sin su PDF "
+                                  f"({', '.join(p.numero for p in pila_sin_revisar)}): el 5012 puede incluir aportes voluntarios a "
+                                  "pensión, además del fondo de solidaridad", f"/pila/{pila_sin_revisar[0].id}", falta=()))
     if sin_proveedor:
-        from .formato import pesos
         total = sum((g.total for g in sin_proveedor), CERO)
         incompletos.append(_aviso(f"{plural(len(sin_proveedor), 'gasto')} por {pesos(total)} sin proveedor "
                                   "(indíquelo en cada gasto para incluirlos en el 1001)", f"/gastos?anio={anio}"))
     if nc_sueltas:
-        from .formato import pesos
         total = sum((nc.total for nc in nc_sueltas), CERO)
         incompletos.append(_aviso(f"{plural(len(nc_sueltas), 'nota crédito', 'notas crédito')} de proveedor por {pesos(total)} sin factura "
                                   "asociada (indíquela en cada nota para que el 1009 quede exacto)", f"/gastos?anio={anio}"))
     if saldo_socio > 0 and socio is None:
-        from .formato import pesos
         incompletos.append(_aviso(f"Saldo de {pesos(saldo_socio)} en la 235505 (gastos pagados por el socio y sus "
                                   "préstamos) sin socio configurado: indíquelo en Configuración para incluirlo en el "
                                   "1009", "/configuracion/#empresa"))
+    laboral_pendiente = laborales_sin_tercero + aportes_sin_asignar
+    if laboral_pendiente:
+        incompletos.append(_aviso(f"Pasivos laborales por {pesos(laboral_pendiente)} sin tercero en la contabilidad (2370, "
+                                  "2380 y 25): no se incluyeron en el 1009", "/contabilidad"))
+    # Control: el 1009 debe sumar lo mismo que el pasivo del balance
+    diferencia = balance_general(session, fin)["pasivo"] - sum(f1009.values(), CERO)
+    if diferencia:
+        incompletos.append(_aviso(f"El 1009 suma {pesos(sum(f1009.values(), CERO))} y el pasivo del balance al 31/12/{anio}, "
+                                  f"{pesos(diferencia + sum(f1009.values(), CERO))}: revise la diferencia de {pesos(diferencia)} "
+                                  "(saldos sin tercero o de cuentas que este informe no lee)",
+                                  f"/contabilidad/balance?corte={anio}-12-31", falta=()))
     if anticipos_sin_tercero:
-        from .formato import pesos
         incompletos.append(_aviso(f"Anticipos de clientes (2805) por {pesos(anticipos_sin_tercero)} sin tercero en la "
                                   "contabilidad: no se incluyeron en el 1009", "/contabilidad"))
     if sin_tercero:
-        from .formato import pesos
         total = sum((oi.valor for oi in sin_tercero), CERO)
         incompletos.append(_aviso(f"{plural(len(sin_tercero), 'ingreso')} sin factura por {pesos(total)} sin tercero "
                                   "(indíquelo en Bancos → Ingresos sin factura)", f"/bancos/ingresos?anio={anio}"))
     if nc_otro_anio:
-        from .formato import pesos
         total = sum((nc.total for nc in nc_otro_anio), CERO)
         incompletos.append(_aviso(f"{plural(len(nc_otro_anio), 'nota crédito', 'notas crédito')} de proveedor por {pesos(total)} sobre facturas "
                                   "de años anteriores: no se restan del 1001 de este año (revise con el contador si "

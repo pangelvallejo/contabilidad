@@ -3,20 +3,44 @@ from datetime import date
 from decimal import Decimal
 
 from sqlalchemy import event, inspect
+from sqlalchemy.orm import object_session
 
+from .formato import pesos
 from .models import (Asiento, Banco, Bitacora, CategoriaGasto, CertificacionParticipacion, Config, ContratoParticipacion,
                      CruceAnticipo, DocumentoVenta, Gasto, MovimientoBanco, OtroIngreso, PagoGasto, PagoImpuesto, PagoParticipacion,
                      Empleado, LineaNomina, NominaEmpleado, PlanillaPila,
                      Recaudo, Tercero, Vencimiento)
 
+
+def _nombre_de(o, relacion, modelo):
+    """Nombre del registro relacionado. En un registro nuevo puede estar solo el objeto o solo el número (`x_id`)."""
+    otro = getattr(o, relacion)
+    if otro is None and (numero := getattr(o, relacion + "_id")) is not None:
+        otro = object_session(o).get(modelo, numero)
+    return otro
+
+
+def _empleado(o):
+    """Nombre de la persona de un Empleado o de una nómina."""
+    if isinstance(o, NominaEmpleado):
+        o = _nombre_de(o, "empleado", Empleado)
+    t = _nombre_de(o, "tercero", Tercero) if o is not None else None
+    return t.nombre if t is not None else "empleado"
+
+
+def _linea_nomina(o):
+    n = _nombre_de(o, "nomina", NominaEmpleado)
+    return f"{o.nombre} {pesos(o.valor)}" + (f" · {n.periodo} {_empleado(n)}" if n is not None else "")
+
+
 VIGILADOS = {
     DocumentoVenta: ("Factura de venta", lambda o: f"{o.tipo} {o.numero}"),
     Recaudo: ("Recaudo", lambda o: f"{o.fecha} {o.valor}"),
     CruceAnticipo: ("Cruce de anticipo", lambda o: f"{o.fecha} {o.valor}"),
-    PlanillaPila: ("Planilla de seguridad social (PILA)", lambda o: f"{o.numero} {o.periodo_salud} {o.total}"),
-    Empleado: ("Empleado", lambda o: f"{o.tercero_id} {o.salario}"),
-    NominaEmpleado: ("Nómina", lambda o: f"{o.periodo} empleado {o.empleado_id} {o.salario}"),
-    LineaNomina: ("Pago adicional de nómina", lambda o: f"{o.concepto} {o.valor}"),
+    PlanillaPila: ("Planilla de seguridad social (PILA)", lambda o: f"{o.numero} · mes trabajado {o.periodo_pension} · {pesos(o.total)}"),
+    Empleado: ("Empleado", lambda o: f"{_empleado(o)} · salario {pesos(o.salario or 0)}"),
+    NominaEmpleado: ("Nómina", lambda o: f"{o.periodo} {_empleado(o)} · salario {pesos(o.salario or 0)}"),
+    LineaNomina: ("Pago adicional de nómina", _linea_nomina),
     Gasto: ("Gasto", lambda o: f"{o.numero or o.tipo_soporte} {o.fecha} {o.total}"),
     PagoGasto: ("Pago a proveedor", lambda o: f"{o.fecha} {o.valor}"),
     PagoImpuesto: ("Pago de impuesto", lambda o: f"{o.formulario} {o.anio} {o.fecha}"),
@@ -32,6 +56,22 @@ VIGILADOS = {
     PagoParticipacion: ("Pago de cuentas en participación", lambda o: f"{o.fecha} {o.valor}"),
 }
 IGNORAR_CAMPOS = {"creado", "importado", "xml_archivo", "pdf_archivo", "soporte_archivo"}
+
+
+# Campos que guardan el número interno de otro registro: en el historial sale su nombre
+REFERENCIAS = {"banco_id": Banco, "pago_banco_id": Banco, "tercero_id": Tercero, "cliente_id": Tercero,
+               "proveedor_id": Tercero, "gestor_id": Tercero, "categoria_id": CategoriaGasto, "planilla_id": PlanillaPila}
+# Nombre con que se guarda el cambio de un campo cuyo nombre interno no se entiende al leerlo
+ALIAS_CAMPOS = {"pago_banco_id": "banco_de_pago", "pago_fecha": "fecha_de_pago", "pago_valor": "valor_pagado",
+                "planilla_id": "planilla_de_la_pila"}
+
+
+def _valor(obj, campo, v):
+    if v is not None and campo in REFERENCIAS and (sesion := object_session(obj)) is not None:
+        otro = sesion.get(REFERENCIAS[campo], v)
+        if otro is not None:
+            return str(getattr(otro, "nombre", None) or getattr(otro, "numero", v)).replace("; ", ", ")[:80]
+    return _texto(v)
 
 
 def _texto(v):
@@ -52,15 +92,30 @@ def _cambios(obj):
     if isinstance(obj, Config) and any(x in (obj.clave or "").lower() for x in SENSIBLES):
         return "valor: •••• → ••••"
     partes = []
-    for attr in inspect(obj).attrs:
-        if attr.key in IGNORAR_CAMPOS or not hasattr(attr, "history"):
+    estado = inspect(obj)
+    for attr in estado.attrs:
+        if attr.key in IGNORAR_CAMPOS or attr.key in estado.mapper.relationships or not hasattr(attr, "history"):
             continue
         h = attr.history
         if h.has_changes() and not isinstance(attr.value, list):
             antes = h.deleted[0] if h.deleted else None
             despues = h.added[0] if h.added else None
             if _texto(antes) != _texto(despues):
-                partes.append(f"{attr.key}: {_texto(antes) or '—'} → {_texto(despues) or '—'}")
+                partes.append(f"{ALIAS_CAMPOS.get(attr.key, attr.key)}: {_valor(obj, attr.key, antes) or '—'} → "
+                              f"{_valor(obj, attr.key, despues) or '—'}")
+    # Asignar el registro relacionado (g.categoria = c) cambia el campo `_id` después de este punto: se anota aquí
+    for rel in estado.mapper.relationships:
+        if rel.uselist or len(rel.local_columns) != 1:
+            continue
+        campo = estado.mapper.get_property_by_column(next(iter(rel.local_columns))).key
+        h = estado.attrs[rel.key].history
+        if campo == "id" or campo in IGNORAR_CAMPOS or not h.has_changes() or estado.attrs[campo].history.has_changes():
+            continue
+        numero, otro = getattr(obj, campo), h.added[0] if h.added else None
+        if otro is not None and getattr(otro, "id", None) == numero:
+            continue
+        nombre = str(getattr(otro, "nombre", None) or getattr(otro, "numero", None) or "—").replace("; ", ", ")[:80]
+        partes.append(f"{ALIAS_CAMPOS.get(campo, campo)}: {_valor(obj, campo, numero) or '—'} → {nombre}")
     return "; ".join(partes)
 
 

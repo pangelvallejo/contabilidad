@@ -19,7 +19,7 @@
       <span class="titulo">Próximo recibo 2593, estimado a hoy</span>
       <span class="bimestre">Bimestre {{ nombre_bimestre }}</span>
       <div class="total"><small>Total a pagar (SIMPLE + IVA)</small>{{ recibo.total|pesos }}
-        <small class="desglose">IVA {{ recibo.iva_a_pagar|pesos }} + SIMPLE {{ recibo.anticipo_simple|pesos }}</small></div>
+        <small class="desglose">IVA {{ recibo.iva_a_pagar|pesos }} + SIMPLE {{ recibo.anticipo_neto|pesos }}</small></div>
       {% if recibo.vencimiento %}<span class="sello">Vence el {{ recibo.vencimiento|fecha_larga }}</span>{% endif %}
       <a href="/impuestos/simple">Ver todos los bimestres</a>
     </div>
@@ -30,6 +30,7 @@
         <tr><td>(−) ReteIVA que le practicaron</td><td class="n">{{ recibo.iva.reteiva|pesos }}</td></tr>
         <tr><td>IVA a pagar</td><td class="n">{{ recibo.iva_a_pagar|pesos }}</td></tr>
         <tr><td>Anticipo SIMPLE <span class="nota nowrap">({{ recibo.ingresos|pesos }} × {{ recibo.tarifa|pct }})</span></td><td class="n">{{ recibo.anticipo_simple|pesos }}</td></tr>
+        {% if recibo.aportes_pension %}<tr><td>(−) Aportes a pensión del empleador{% if not recibo.pagos %} <span class="nota" title="Art. 903, parágrafo 4, E.T. PILA pagadas en el bimestre: {{ recibo.pension_pila|pesos }}. Excedente de bimestres anteriores: {{ recibo.pension_anterior|pesos }}. No cubre el ICA incluido en el anticipo.">(PILA{% if recibo.pension_anterior %} y excedente anterior{% endif %})</span>{% endif %}</td><td class="n">{{ recibo.aportes_pension|pesos }}</td></tr>{% endif %}
         <tr class="res"><td>Total recibo 2593</td><td class="n">{{ recibo.total|pesos }}</td></tr>
       </table>
       {% if recibo.iva.neto < 0 %}<p class="nota">Saldo de IVA a favor en el bimestre: {{ (-recibo.iva.neto)|pesos }}.</p>{% endif %}

@@ -11,6 +11,8 @@
     <table class="liquidacion">
       <tr><td>Ingresos brutos proyectados</td><td class="n">{{ c.ingresos|pesos }}</td></tr>
       <tr><td>Tarifa consolidada (art. 908 E.T.)</td><td class="n">{{ (c.tarifa_simple * 100)|pct1 }}</td></tr>
+      {% if c.descuento_pension %}<tr><td>Impuesto SIMPLE antes del descuento</td><td class="n">{{ c.simple_bruto|pesos }}</td></tr>
+      <tr><td>(−) Aportes a pensión del empleador <span class="nota">(art. 903 par. 4 E.T.)</span></td><td class="n">{{ c.descuento_pension|pesos }}</td></tr>{% endif %}
       <tr class="final"><td>Impuesto SIMPLE (incluye ICA)</td><td class="n">{{ c.simple|pesos }}</td></tr>
     </table>
     <p class="nota">El SIMPLE se paga sobre ingresos sin importar los gastos, y ya incluye el ICA y el impuesto de renta. No se incluye el descuento del 0,5 % por pagos electrónicos.</p>

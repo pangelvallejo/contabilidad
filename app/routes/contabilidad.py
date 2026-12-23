@@ -184,6 +184,20 @@ def paquete():
              .options(selectinload(CertificacionParticipacion.pagos),
                       selectinload(CertificacionParticipacion.contrato).selectinload(ContratoParticipacion.gestor))
              .filter(CertificacionParticipacion.fecha.between(desde, hasta)).order_by(CertificacionParticipacion.fecha).all())
+    from ..models import CONCEPTOS_NOMINA, Empleado, LineaPila, NominaEmpleado, PlanillaPila
+    from ..pila import NOMBRES_SUBSISTEMA
+    entre = (f"{desde.year}-{desde.month:02d}", f"{hasta.year}-{hasta.month:02d}")
+    nominas = [n for n in (s.query(NominaEmpleado)
+                           .options(selectinload(NominaEmpleado.lineas), selectinload(NominaEmpleado.pago_banco),
+                                    selectinload(NominaEmpleado.planilla),
+                                    selectinload(NominaEmpleado.empleado).selectinload(Empleado.tercero))
+                           .filter(NominaEmpleado.periodo.between(*entre)).order_by(NominaEmpleado.periodo, NominaEmpleado.id))
+               if desde <= n.fecha <= hasta]
+    # Planillas pagadas en el periodo o de un mes trabajado del periodo (la de diciembre se paga en enero)
+    planillas = (s.query(PlanillaPila).options(selectinload(PlanillaPila.lineas).selectinload(LineaPila.tercero),
+                                               selectinload(PlanillaPila.banco))
+                 .filter(PlanillaPila.fecha.between(desde, hasta) | PlanillaPila.periodo_pension.between(*entre))
+                 .order_by(PlanillaPila.fecha, PlanillaPila.id).all())
     iva = impuestos.resumen_iva(s, desde, hasta)
     cart, _ = cartera.cartera_por_edades(s, hasta)
     hojas = {
@@ -224,6 +238,21 @@ def paquete():
             [[c.fecha, c.contrato.nombre, c.contrato.gestor.nombre, c.contrato.gestor.nit, c.periodo_desde or "",
               c.periodo_hasta or "", c.valor, cob, c.valor - cob, c.referencia or ""]
              for c in certs for cob in [sum((p.valor for p in c.pagos if p.fecha <= hasta), CERO)]]),  # al corte
+        "Nómina": (["Mes trabajado", "Empleado", "Documento", "Días", "Salario"]
+                   + [c[0] for c in CONCEPTOS_NOMINA.values()]
+                   + ["Total devengado", "Salud del trabajador", "Pensión del trabajador", "Neto a pagar",
+                      "Fecha de pago", "Banco", "Pagado", "Planilla PILA"],
+                   [[n.periodo, n.empleado.nombre, n.empleado.documento, n.dias, n.salario]
+                    + [sum((l.valor for l in n.lineas if l.concepto == c), CERO) for c in CONCEPTOS_NOMINA]
+                    + [n.devengado, n.salud, n.pension, n.neto, n.pago_fecha or "",
+                       n.pago_banco.nombre if n.pago_fecha and n.pago_banco else "", n.pago_valor or CERO,
+                       n.planilla.numero if n.planilla else ""] for n in nominas]),
+        "Seguridad social (PILA)": (
+            ["Fecha de pago", "Planilla", "Mes trabajado", "Periodo salud", "Subsistema", "Administradora", "NIT",
+             "A cargo del empleador", "A cargo del trabajador", "Intereses de mora", "Total", "Banco"],
+            [[p.fecha, p.numero, p.periodo_pension, p.periodo_salud, NOMBRES_SUBSISTEMA.get(l.subsistema, l.subsistema),
+              l.nombre, l.tercero.nit if l.tercero else "", l.empleador, l.trabajador, l.mora, l.total, p.banco.nombre]
+             for p in planillas for l in p.lineas]),
         "IVA": (["Concepto", "Valor"],
                 [["Ingresos gravados", iva.ingresos_gravados], ["Ingresos sin IVA", iva.ingresos_no_gravados],
                  ["IVA generado", iva.iva_generado_neto],
@@ -347,7 +376,7 @@ def _uso_automatico(s, codigo):
     """Por qué los asientos automáticos registran en esta cuenta (o None). Si se le crearan subcuentas dejaría de
     ser de movimiento, pero bancos, categorías y causaciones seguirían apuntando a ella."""
     from .. import planeacion
-    from ..models import Banco, CategoriaGasto, OtroIngreso
+    from ..models import CONCEPTOS_NOMINA, Banco, CategoriaGasto, OtroIngreso
     banco = s.query(Banco).filter_by(cuenta=codigo).first()
     if banco is not None:
         return f"es la cuenta del banco «{banco.nombre}»"
@@ -355,6 +384,10 @@ def _uso_automatico(s, codigo):
     if cat is not None:
         return f"la usa la categoría de gasto «{cat.nombre}»"
     fijas = {v for k, v in vars(contab).items() if k.startswith("CTA_") and isinstance(v, str)}
+    # Las de la nómina y la PILA están en diccionarios por subsistema o concepto (contab.CUENTAS_PILA y similares)
+    fijas |= {x for v in vars(contab).values() if isinstance(v, dict) for x in v.values()
+              if isinstance(x, str) and x.isdecimal()}
+    fijas |= {c[1] for c in CONCEPTOS_NOMINA.values()} | {"237006", "237010"}
     fijas |= {reportes.CTA_RESULTADOS_ANTERIORES, "371005", "421005"}
     fijas |= set(planeacion.CTA_DEPRECIACION_GASTO.values()) | set(planeacion.CTA_DEPRECIACION_ACUM.values())
     if codigo in fijas or s.query(OtroIngreso.id).filter_by(cuenta=codigo).first() is not None:

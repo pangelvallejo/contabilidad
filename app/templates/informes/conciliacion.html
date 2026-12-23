@@ -26,6 +26,10 @@
     <tr class="final"><td>Diferencia sin explicar {% if inf.diferencia == 0 %}<span class="etiqueta ok">Conciliado</span>{% endif %}</td><td class="n det"></td><td class="n{{ ' neg' if inf.diferencia != 0 }}">{{ inf.diferencia|pesos }}</td></tr>
     {% endif %}
   </table>
+  {% if inf.anteriores %}<details class="nota como"><summary>Lo anterior al primer extracto importado ({{ inf.total_anteriores|pesos }})</summary>
+    <p>El primer extracto importado de este banco empieza el {{ inf.desde_extracto|fecha }}. Lo registrado en libros antes de esa fecha (saldos iniciales y movimientos de meses sin extracto) se da por incluido en el saldo con que empezaba ese extracto. Si algo de esta lista el banco todavía no lo había reflejado, importe el extracto anterior o vincúlelo con la línea en que aparece.</p>
+    <table>{% for a, v in inf.anteriores[-20:] %}<tr><td><span class="nowrap">{{ a.fecha|fecha }}</span> <a href="/contabilidad/asiento/{{ a.id }}">{{ a.tipo }}-{{ a.numero }}</a> {{ (a.descripcion or '')[:70] }}</td><td class="n">{{ v|monto(salida=True) }}</td></tr>{% endfor %}</table>
+    {% if inf.anteriores|length > 20 %}<p>Se muestran los últimos 20 de {{ inf.anteriores|length }}.</p>{% endif %}</details>{% endif %}
   <p class="nota">Si la diferencia no es cero, falta registrar o conciliar algo: revise las partidas listadas. Las líneas «en libros y no en el extracto» son movimientos contabilizados que el banco aún no refleja (o que no se han vinculado en la conciliación).</p>
 </div>
 {% endblock %}
