@@ -105,9 +105,10 @@ def leer_pdf(contenido: bytes) -> list[tuple]:
     return con_limite(leer)
 
 
-def leer_2593(contenido: bytes) -> Recibo2593:
-    """Interpreta el PDF del Formulario 2593. Lanza ValueError con un mensaje entendible si no lo es."""
-    paginas = texto_pdf(contenido)
+def leer_2593(contenido: bytes, textos=None) -> Recibo2593:
+    """Interpreta el PDF del Formulario 2593. Lanza ValueError con un mensaje entendible si no lo es. `textos`: el texto
+    de cada página, si ya se leyó."""
+    paginas = texto_pdf(contenido) if textos is None else textos
     try:
         return _interpretar_2593(paginas)
     except ValueError:

@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block titulo %}Sugerencias seguras{% endblock %}
+{% block contenido %}
+<div class="encabezado">
+  <div><h1>Sugerencias seguras · {{ banco.nombre }}</h1>
+    <p class="sub">El valor coincide exactamente, la línea tiene una sola opción y ninguna otra línea corresponde al mismo documento. Quite la marca de las que no quiera aceptar.</p></div>
+  <div class="acciones"><a class="btn" href="/bancos/conciliacion?banco={{ banco.id }}{% if volver_corte %}&amp;corte={{ volver_corte.isoformat() }}{% endif %}">Volver a la conciliación</a></div>
+</div>
+<form method="post" action="/bancos/conciliacion/seguras" class="tarjeta">
+  <input type="hidden" name="banco" value="{{ banco.id }}">{% if volver_corte %}<input type="hidden" name="volver_corte" value="{{ volver_corte.isoformat() }}">{% endif %}
+  <div class="tabla-scroll">
+  <table class="seguras">
+    <tr><th></th><th>Fecha</th><th>Descripción del banco</th><th class="n">Valor</th><th>Qué se registrará</th></tr>
+    {% for m, p in lista %}
+    <tr><td><input type="checkbox" name="aceptar" id="s{{ m.id }}" value="{{ m.id }}|{{ p.clave }}" checked aria-label="Aceptar la línea del {{ m.fecha|fecha }}"></td>
+      <td class="f">{{ m.fecha|fecha }}</td><td>{{ m.descripcion }}</td><td class="n">{{ m.valor|monto }}</td><td><label for="s{{ m.id }}">{{ p.texto }}</label></td></tr>
+    {% endfor %}
+  </table>
+  </div>
+  <div class="botonera"><button class="primario">Aceptar las marcadas</button></div>
+</form>
+{% endblock %}

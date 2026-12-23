@@ -9,6 +9,7 @@
   <div class="acciones">{% include "_anio.html" %}<a class="btn primario" href="/impuestos/recibos">{{ subir() }}Adjuntar formularios 2593 (PDF)</a></div>
 </div>
 {% include "impuestos/_ciclo.html" %}
+{% include "_uvt_provisional.html" %}
 
 <div class="tarjeta tabla-scroll">
   {% set ns_prox = namespace(b=None) %}
@@ -42,6 +43,7 @@
     </table>
   </details>
   {% endif %}
+  {% if retenciones %}<p class="nota">Retención que le trasladó el gestor de cuentas en participación: {% for b, valor in retenciones %}{{ nombres(b) }} {{ valor|pesos }}{{ ', ' if not loop.last }}{% endfor %}. Puede ir en el renglón 50 del 2593 si el formulario del bimestre lo permite. Aquí no se resta del total: confírmelo con el contador.</p>{% endif %}
   <details class="nota como"><summary>Cómo se calcula</summary>
     <p>El anticipo es la tarifa bimestral sobre los ingresos brutos del bimestre, por
       {{ 'causación (fecha de factura)' if base == 'causacion' else 'caja (fecha de recaudo)' }}; la base se cambia en Configuración.
@@ -72,18 +74,18 @@
       <div><label>Ingresos declarados (informativo)</label><div class="pesos"><input class="n" inputmode="decimal" name="ingresos_declarados"></div></div>
       <div class="campo ancho"><label>Recibo (PDF)</label><input type="file" name="archivo" accept=".pdf"></div>
     </div>
-    <p class="nota">Ajuste los valores a lo que efectivamente pagó en el portal de la DIAN. Si el recibo descontó aportes a pensión (art. 903 par. 4 E.T.), el anticipo es lo pagado después del descuento y los aportes se indican aparte: el F260 los resta del impuesto del año. Según el Concepto DIAN 15505 de 2026, el descuento solo procede por los trabajadores que participan directamente en la actividad: si alguno no participa, réstelo del descuento y súmelo al anticipo.</p>
+    <p class="nota">Ajuste los valores a lo que efectivamente pagó en el portal de la DIAN. Si el recibo descontó aportes a pensión (art. 903 par. 4 E.T.), el anticipo es lo pagado después del descuento y los aportes se indican aparte: el F260 los resta del impuesto del año. Según el Concepto DIAN 15505 de 2026, el descuento solo procede por los trabajadores que participan directamente en la actividad: a quien no participe quítele la marca en su ficha (<a href="/nomina/empleados">Empleados</a>) y el programa deja de contarlo.</p>
     <div class="botonera"><button>Registrar pago</button></div>
   </form>
   <div class="tarjeta">
     <h2>Tarifas bimestrales · actividades profesionales y de consultoría</h2>
-    <p class="nota">Art. 908 E.T. numeral 3, Ley 2155 de 2021 (vigente por la Sentencia C-540 de 2023). UVT {{ anio }}: {{ uvt|pesos }}.</p>
+    <p class="nota">Art. 908 E.T. numeral 3, Ley 2155 de 2021 (vigente por la Sentencia C-540 de 2023). UVT {{ uvt_de or anio }}: {{ uvt|pesos }}.</p>
     <table>
       <thead><tr><th>Ingresos brutos del bimestre</th><th class="n">Tarifa</th></tr></thead>
       {% set ns = namespace(desde=0) %}
       {% for hasta, t in tabla %}<tr><td>{{ ns.desde|numero }} a {{ hasta|numero }} UVT ({{ (hasta * uvt)|pesos }})</td><td class="n">{{ t|pct }}</td></tr>{% set ns.desde = hasta %}{% endfor %}
     </table>
-    <p class="nota">El tope especial de 12.000 UVT para profesiones liberales fue declarado inexequible (Sentencia C-540 de 2023); rige el límite general de ingresos inferiores a {{ SIMPLE_LIMITE_UVT|numero }} UVT al año. Confirme cualquier cambio normativo con el contador.</p>
+    <p class="nota">El tope especial de 12.000 UVT para profesiones liberales fue declarado inexequible (Sentencia C-540 de 2023); rige el límite general de ingresos inferiores a {{ simple_limite(anio)|numero }} UVT al año. Confirme cualquier cambio normativo con el contador.</p>
   </div>
 </div>
 {% endblock %}

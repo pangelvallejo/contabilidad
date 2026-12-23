@@ -53,6 +53,10 @@ class ErrorContable(Exception):
     pass
 
 
+class PeriodoBloqueado(ErrorContable):
+    """La fecha está en un periodo ya declarado: se puede registrar con permiso expreso (ver bloqueo_movido)."""
+
+
 def d(valor) -> Decimal:
     if valor is None or valor == "":
         return CERO
@@ -109,7 +113,7 @@ def verificar_periodo(session, fecha, forzar=False, incluso_anio_cerrado=False):
         return
     tope = periodo_bloqueado_hasta(session)
     if not forzar and tope and fecha <= tope:
-        raise ErrorContable(
+        raise PeriodoBloqueado(
             f"El periodo hasta el {tope:%d/%m/%Y} está bloqueado porque ya se declaró. "
             "Para corregirlo cambie la fecha de bloqueo en Configuración.")
     if incluso_anio_cerrado:
@@ -289,6 +293,10 @@ CUENTAS_PASIVO_PILA = {"salud": CTA_SALUD_TRABAJADOR, "arl": CTA_ARL_POR_PAGAR, 
 CUENTA_TRABAJADOR = {"salud": CTA_SALUD_TRABAJADOR, "pension": CTA_PENSION_TRABAJADOR}
 
 
+# Prestaciones sociales por pagar: las causa el cierre del año (app/prestaciones.py) y las cancela el pago
+PASIVO_PRESTACIONES = {"cesantias": "251010", "intereses_cesantias": "251505", "prima": "252005", "vacaciones": "252505"}
+
+
 def cuenta_pasivo_pila(subsistema):
     return CUENTAS_PASIVO_PILA.get(subsistema, CTA_PARAFISCALES_POR_PAGAR)
 
@@ -407,19 +415,32 @@ def recontabilizar_pilas_anio_cerrado(session, anio, sin=()):
         contabilizar_pila(session, p, sin=[*sin, *(x.id for x in planillas[i + 1:])])
 
 
-def contabilizar_nomina(session, n, aporte=None):
+def contabilizar_nomina(session, n, aporte=None, sin=()):
     """Nómina de un empleado en el mes, al último día: Dr sueldos y pagos adicionales (5105xx), Cr salud y pensión
     descontadas al trabajador (las cancela el pago de la PILA), Cr los demás descuentos y Cr salarios por pagar por el
     neto. La salud y la pensión van a nombre de la EPS y del fondo cuando la PILA del mes los identifica; si todavía no
     ha llegado, a nombre del empleado, y al registrarla se vuelve a contabilizar. `aporte`: lo que dicen de él las
-    planillas del mes, si ya se calculó (al eliminar una planilla, sin contarla)."""
+    planillas del mes, si ya se calculó (al eliminar una planilla, sin contarla). `sin`: orígenes que no cuentan en el
+    saldo de las prestaciones por pagar."""
     from .models import CONCEPTOS_NOMINA, DESCUENTOS_NOMINA
     from .nomina import reparto_terceros
+    from .prestaciones import anio_de_linea
     t = n.empleado.tercero_id
     desc = f"Nómina {n.periodo} {n.empleado.nombre}"[:250]
     lineas = [(CTA_SUELDOS, n.salario, 0, t, f"Salario {n.dias} días")]
+    # Lo que corresponde a un año anterior ya causado (los intereses de enero) cancela lo que ese año dejó por pagar; lo
+    # del mismo año va al gasto, y el cierre lo resta de lo que causa
+    causadas, anteriores = {}, {l.concepto for l in n.lineas if l.concepto in PASIVO_PRESTACIONES
+                                and anio_de_linea(n, l.concepto, n.empleado) < n.fecha.year}
+    if (anteriores and session.query(Asiento.id)
+            .filter(Asiento.origen.like("prestaciones:%"), Asiento.fecha < n.fecha).first()):
+        causadas = {c: max(saldo_prestacion(session, c, t, n.fecha, [f"nomina:{n.id}", *sin]), CERO) for c in anteriores}
     for l in n.lineas:
-        lineas.append((CONCEPTOS_NOMINA.get(l.concepto, ("", "510595"))[1], l.valor, 0, t, l.nombre[:120]))
+        contra = min(l.valor, causadas.get(l.concepto, CERO))
+        if contra:
+            causadas[l.concepto] -= contra
+            lineas.append((PASIVO_PRESTACIONES[l.concepto], contra, 0, t, l.nombre[:120]))
+        lineas.append((CONCEPTOS_NOMINA.get(l.concepto, ("", "510595"))[1], l.valor - contra, 0, t, l.nombre[:120]))
     for subsistema, etiqueta in (("salud", "Salud"), ("pension", "Pensión")):
         lineas += [(CUENTA_TRABAJADOR[subsistema], 0, valor, tercero or t, f"{etiqueta} de {n.empleado.nombre}"[:120])
                    for tercero, valor in reparto_terceros(session, n, subsistema, aporte)]
@@ -445,6 +466,31 @@ def contabilizar_pago_nomina(session, n):
                     lineas=[(CTA_SALARIOS_POR_PAGAR, n.pago_valor, 0, t, desc), (banco.cuenta, 0, n.pago_valor, t, desc)])
 
 
+def saldo_prestacion(session, concepto, tercero_id, hasta, sin=()):
+    """Lo que se le debe a un empleado de una prestación causada en años anteriores, a una fecha y sin contar los orígenes
+    `sin`. Lo causado el 31 de diciembre del mismo año (que sigue en libros al reabrirlo) no se debía todavía."""
+    q = (session.query(func.sum(Movimiento.credito - Movimiento.debito)).join(Asiento)
+         .filter(Movimiento.cuenta == PASIVO_PRESTACIONES[concepto], Movimiento.tercero_id == tercero_id,
+                 Asiento.fecha <= hasta, or_(Asiento.origen.is_(None), Asiento.origen.notin_([*sin, f"prestaciones:{hasta.year}"]))))
+    return redondear(q.scalar() or 0)
+
+
+def contabilizar_pago_prestacion(session, p, sin=()):
+    """Pago de una prestación: si es de un año anterior, Dr la cuenta por pagar hasta lo que se le deba al empleado por ese
+    concepto y Dr gasto (5105xx) por lo que falte; si es del mismo año, todo al gasto, porque el cierre resta lo pagado de
+    lo que causa. Cr banco. En las cesantías la línea del banco lleva el fondo."""
+    from .models import CONCEPTOS_NOMINA
+    t, origen = p.empleado.tercero_id, f"pagoprestacion:{p.id}"
+    contra = CERO
+    if p.anio < p.fecha.year:
+        contra = min(p.valor, max(saldo_prestacion(session, p.concepto, t, p.fecha, [origen, *sin]), CERO))
+    desc = f"{p.nombre} {p.empleado.nombre}"[:250]
+    guardar_asiento(session, origen=origen, tipo="CE", fecha=p.fecha, descripcion=desc, tercero_id=t,
+                    lineas=[(PASIVO_PRESTACIONES[p.concepto], contra, 0, t, desc),
+                            (CONCEPTOS_NOMINA[p.concepto][1], p.valor - contra, 0, t, desc),
+                            (p.banco.cuenta, 0, p.valor, p.fondo_id or t, desc)])
+
+
 class bloqueo_movido:
     """Permite registrar documentos en meses ya bloqueados (declarados) cuando el usuario lo pide expresamente: corre
     la fecha de bloqueo al día anterior a la primera fecha y, al salir, la deja donde estaba. Los años cerrados siguen
@@ -458,7 +504,7 @@ class bloqueo_movido:
         self.original = periodo_bloqueado_hasta(self.session)
         if self.original and self.fechas and min(self.fechas) <= self.original:
             if not self.permitir:
-                raise ErrorContable(f"La contabilidad está bloqueada hasta el {self.original:%d/%m/%Y}. Marque «Permitir "
+                raise PeriodoBloqueado(f"La contabilidad está bloqueada hasta el {self.original:%d/%m/%Y}. Marque «Permitir "
                                     "registrar en meses bloqueados» o cambie la fecha en Configuración.")
             primero = min(self.fechas)
             set_config(self.session, "periodo_bloqueado_hasta", date.fromordinal(primero.toordinal() - 1).isoformat())

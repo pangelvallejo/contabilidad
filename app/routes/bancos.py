@@ -6,9 +6,10 @@ from flask import Blueprint, abort, flash, redirect, render_template, request, u
 from sqlalchemy import func
 from sqlalchemy.orm import selectinload
 
-from .. import archivos, bancos, cartera, contab, reportes
+from .. import archivos, bancos, conciliacion as concil, contab, reportes
 from ..db import Session
-from ..models import (CERO, Banco, CategoriaGasto, Cuenta, Gasto, MovimientoBanco, OtroIngreso, PagoGasto, Recaudo,
+from ..formato import pesos, plural
+from ..models import (CERO, Banco, CategoriaGasto, CertificacionParticipacion, Cuenta, Gasto, MovimientoBanco, OtroIngreso,
                       Tercero)
 from . import check, documento_origen, entero_requerido, explicar, fecha_arg, paginar
 
@@ -63,9 +64,15 @@ def conciliacion():
     if estado != "todos":
         q = q.filter(MovimientoBanco.estado == estado)
     movs, pagina, paginas = paginar(q.order_by(MovimientoBanco.fecha.desc(), MovimientoBanco.id.desc()))
-    usados = bancos._ya_conciliados(s)
-    sugerencias = {m.id: bancos.candidatos(s, m, usados=usados) for m in movs if m.estado == "pendiente"}
-    categorias = {m.id: bancos.sugerir_categoria_bancaria(m.descripcion) for m in movs if m.estado == "pendiente"}
+    # Propuesta de cada línea pendiente; en las conciliadas, si «Deshacer» toca un mes bloqueado
+    abiertos, tope = concil.Abiertos(s), contab.periodo_bloqueado_hasta(s)
+    por_conciliar = [m for m in movs if m.estado == "pendiente"]
+    propuestas = {m.id: abiertos.propuestas(m) for m in por_conciliar}
+    aprendidas = concil.categorias_aprendidas(s, por_conciliar)
+    categorias = {m.id: aprendidas[m.id].nombre if m.id in aprendidas else bancos.sugerir_categoria_bancaria(m.descripcion)
+                  for m in por_conciliar}
+    bloqueadas = {m.id for m in movs if tope and any(f and f <= tope for f in (
+        [m.fecha] + [p.fecha for p in propuestas[m.id]] if m.id in propuestas else [bancos.fecha_documento(s, m)]))}
     corte = fecha_arg("corte", date.today())
     pendientes = s.query(MovimientoBanco).filter_by(banco_id=banco.id, estado="pendiente").count()
     # Contador de cada pestaña de banco y si el banco ya tiene algún extracto importado (para el estado vacío)
@@ -74,7 +81,8 @@ def conciliacion():
     con_extracto = s.query(MovimientoBanco.id).filter_by(banco_id=banco.id).first() is not None
     from .participacion import pendientes as participacion_pendientes
     return render_template(
-        "bancos/conciliacion.html", banco=banco, movs=movs, sugerencias=sugerencias, categorias_sug=categorias,
+        "bancos/conciliacion.html", banco=banco, movs=movs, propuestas=propuestas, categorias_sug=categorias,
+        aprendidas=aprendidas, bloqueadas=bloqueadas, tope=tope, n_seguras=len(concil.seguras(s, banco.id, abiertos)),
         estado=estado, bancos=_bancos_para_elegir(s, banco.id), pendientes=pendientes, pagina=pagina, paginas=paginas,
         pendientes_por_banco=pendientes_por_banco, con_extracto=con_extracto,
         saldo_libros=reportes.saldo_cuenta(s, banco.cuenta, corte), saldo_extracto=bancos.saldo_extracto(s, banco.id, corte),
@@ -87,134 +95,170 @@ def conciliacion():
 
 @bp.route("/movimiento/<int:id>", methods=["POST"])
 def accion(id):
-    """Acciones sobre una línea del extracto: vincular, crear gasto, crear recaudo, ignorar, deshacer."""
+    """Acciones sobre una línea del extracto: aceptar una propuesta, vincular, registrar lo que falta, ignorar, deshacer."""
     s = Session()
     mov = s.get(MovimientoBanco, id) or abort(404)
-    accion = request.form.get("accion")
     try:
-        if accion == "pendiente":
-            bancos.deshacer(s, mov)
-            s.commit()
-            flash("Movimiento devuelto a pendiente.", "ok")
-            return _volver_a_conciliacion(mov.banco_id)
-        if mov.estado != "pendiente":
-            raise ValueError("La línea ya fue conciliada o ignorada; use 'Deshacer' primero.")
-        if accion == "vincular":
-            tipo, _, oid = request.form.get("origen", "").partition(":")
-            if tipo not in bancos.TIPOS_ORIGEN or not oid.isdecimal() or not bancos.origen_existe(s, tipo, int(oid)):
-                raise ValueError("Seleccione un movimiento válido para vincular.")
-            if (tipo, int(oid)) in bancos._ya_conciliados(s):
-                raise ValueError("Ese movimiento ya está vinculado a otra línea del extracto.")
-            if (tipo, int(oid)) not in {(c[0], c[1]) for c in bancos.candidatos(s, mov, dias=3660)}:
-                raise ValueError("Ese documento no coincide con la línea del extracto (valor, sentido o banco distinto).")
-            mov.origen_tipo, mov.origen_id, mov.estado, mov.creado_aqui = tipo, int(oid), "conciliado", False
-            flash("Movimiento vinculado.", "ok")
-        elif accion == "ignorar":
-            mov.estado = "ignorado"
-            flash("Movimiento ignorado.", "ok")
-        elif accion == "gasto":
-            categoria = s.get(CategoriaGasto, request.form.get("categoria_id", type=int) or 0)
-            if categoria is None:
-                raise ValueError("Seleccione una categoría.")
-            g = Gasto(tipo_soporte=request.form.get("tipo_soporte", "RE"), fecha=mov.fecha,
-                      proveedor_id=request.form.get("proveedor_id", type=int) or None, categoria=categoria,
-                      descripcion=mov.descripcion, subtotal=-mov.valor, iva=CERO, iva_descontable=False,
-                      total=-mov.valor, forma_pago="contado", cuenta_pago=mov.banco.cuenta, origen="banco",
-                      numero=mov.referencia)
-            if g.tipo_soporte not in ("RE", "FE", "DS", "OT"):
-                raise ValueError("Tipo de soporte no válido.")
-            if mov.valor >= 0:
-                raise ValueError("Solo las salidas de dinero se registran como gasto.")
-            s.add(g)
-            s.flush()
-            s.refresh(g)
-            contab.contabilizar_gasto(s, g)
-            mov.origen_tipo, mov.origen_id, mov.estado, mov.creado_aqui = "gasto", g.id, "conciliado", True
-            flash(f"Gasto registrado en {categoria.nombre} y conciliado.", "ok")
-        elif accion == "pago_proveedor":
-            g = s.get(Gasto, request.form.get("gasto_id", type=int) or 0)
-            if g is None:
-                raise ValueError("Elija el proveedor y luego la factura que se pagó con este movimiento.")
-            if mov.valor >= 0:
-                raise ValueError("Solo las salidas de dinero se registran como pago a proveedor.")
-            if -mov.valor > g.saldo:
-                raise ValueError("El valor supera el saldo de la factura del proveedor.")
-            p = PagoGasto(fecha=mov.fecha, cuenta_pago=mov.banco.cuenta, valor=-mov.valor)
-            s.add(p)
-            g.pagos.append(p)
-            s.flush()
-            contab.contabilizar_pago_gasto(s, p)
-            mov.origen_tipo, mov.origen_id, mov.estado, mov.creado_aqui = "pagogasto", p.id, "conciliado", True
-            from ..formato import pesos
-            flash(f"Pago aplicado a {g.numero or 'la factura'}; saldo pendiente {pesos(g.saldo)}.", "ok")
-        elif accion == "recaudo":
-            if mov.valor <= 0:
-                raise ValueError("Solo las entradas de dinero se registran como recaudo.")
-            cliente_id = entero_requerido("cliente_id", "Seleccione el cliente que hizo el pago.")
-            if s.get(Tercero, cliente_id) is None:
-                raise ValueError("Seleccione el cliente que hizo el pago.")
-            rec = Recaudo(fecha=mov.fecha, cliente_id=cliente_id, banco_id=mov.banco_id, valor=mov.valor,
-                          medio_electronico=check("medio_electronico"), referencia=(mov.referencia or mov.descripcion)[:80],
-                          notas="Conciliación bancaria")
-            s.add(rec)
-            sugerencia, _ = cartera.aplicar_automatico(s, cliente_id, mov.valor, hasta=mov.fecha)
-            cartera.registrar_aplicaciones(rec, {doc: v for doc, _, v in sugerencia})
-            s.flush()
-            contab.contabilizar_recaudo(s, rec)
-            mov.origen_tipo, mov.origen_id, mov.estado, mov.creado_aqui = "recaudo", rec.id, "conciliado", True
-            flash("Recaudo registrado y aplicado a las facturas más antiguas." if rec.aplicaciones
-                  else "Recaudo registrado como anticipo (el cliente no tiene facturas pendientes).", "ok")
-        elif accion == "participacion":
-            from ..models import CertificacionParticipacion, PagoParticipacion
-            if mov.valor <= 0:
-                raise ValueError("Solo las entradas de dinero se registran como pago del socio gestor.")
-            c = s.get(CertificacionParticipacion, request.form.get("certificacion_id", type=int) or 0)
-            if c is None:
-                raise ValueError("Elija la certificación de cuentas en participación que paga esta transferencia.")
-            if mov.valor > c.saldo:
-                raise ValueError("La transferencia supera el saldo por cobrar de esa certificación.")
-            p = PagoParticipacion(fecha=mov.fecha, banco_id=mov.banco_id, valor=mov.valor,
-                                  referencia=(mov.referencia or mov.descripcion or "")[:80] or None)
-            c.pagos.append(p)
-            s.flush()
-            s.refresh(p)
-            contab.contabilizar_pago_participacion(s, p)
-            mov.origen_tipo, mov.origen_id, mov.estado, mov.creado_aqui = "pagoparticipacion", p.id, "conciliado", True
-            from ..formato import pesos
-            flash(f"Pago de {c.contrato.gestor.nombre} aplicado a la certificación; por cobrar {pesos(c.saldo)}.", "ok")
-        elif accion == "ingreso":
-            # Rendimientos, reintegros u otros ingresos sin factura: asiento banco contra la cuenta elegida
-            cuenta = request.form.get("cuenta", "421005")
-            if mov.valor <= 0:
-                raise ValueError("Solo las entradas de dinero se registran como ingreso.")
-            cta = s.get(Cuenta, cuenta)
-            if cta is None or not cta.movimiento or not cta.activa or cta.codigo[0] not in "234":
-                raise ValueError("Cuenta no válida.")
-            if cta.codigo.startswith("4"):
-                if cta.codigo[:4] in ("4135", "4155", "4175"):
-                    raise ValueError("Los honorarios se registran con la factura emitida; use intereses, reintegros o diversos.")
-                oi = OtroIngreso(fecha=mov.fecha, banco_id=mov.banco_id, cuenta=cuenta, valor=mov.valor,
-                                 descuentos=CERO, concepto=(mov.descripcion or cta.nombre)[:160],
-                                 referencia=(mov.referencia or "")[:80] or None, notas="Conciliación bancaria")
-                s.add(oi)
-                s.flush()
-                s.refresh(oi)
-                contab.contabilizar_otro_ingreso(s, oi)
-                mov.origen_tipo, mov.origen_id, mov.estado, mov.creado_aqui = "otroingreso", oi.id, "conciliado", True
-                flash(f"Ingreso registrado en {cta.nombre}. Puede completar el tercero en Ingresos sin factura.", "ok")
-            else:
-                a = contab.guardar_asiento(s, origen=None, tipo="AJ", fecha=mov.fecha,
-                                           descripcion=f"Banco: {mov.descripcion}"[:250], tercero_id=None,
-                                           lineas=[(mov.banco.cuenta, mov.valor, 0, None, None), (cuenta, 0, mov.valor, None, None)])
-                mov.origen_tipo, mov.origen_id, mov.estado, mov.creado_aqui = "asiento", a.id, "conciliado", True
-                flash("Movimiento registrado.", "ok")
-        else:
-            raise ValueError("Acción no reconocida.")
+        # Con permiso expreso se registra en un mes bloqueado, que al terminar vuelve a quedar bloqueado
+        with contab.bloqueo_movido(s, _fechas_del_permiso(s, mov) if check("mover_bloqueo") else [], True):
+            mensaje = _aplicar_accion(s, mov, request.form.get("accion"))
         s.commit()
+        flash(mensaje, "ok")
     except Exception as e:  # noqa: BLE001
         s.rollback()
-        flash(f"No se pudo aplicar: {explicar(e)}", "error")
+        flash(f"No se pudo aplicar: {explicar(e)}" + (
+            " O marque «Permitir meses bloqueados» en la línea." if isinstance(e, contab.PeriodoBloqueado) else ""), "error")
     return _volver_a_conciliacion(mov.banco_id)
+
+
+def _fechas_del_permiso(s, mov):
+    """Fechas contables que tocaría la acción pedida sobre la línea."""
+    if request.form.get("accion") == "pendiente":
+        return [bancos.fecha_documento(s, mov)]
+    if request.form.get("propuesta"):
+        return [concil.buscar(s, mov, request.form["propuesta"]).fecha]
+    if request.form.get("accion") == "traslado":
+        otra = concil.opuesta(s, mov, _banco_del_traslado(s))
+        return [mov.fecha, otra.fecha if otra else None]
+    return [mov.fecha]
+
+
+def _banco_del_traslado(s):
+    banco = s.get(Banco, request.form.get("banco_traslado", type=int) or 0)
+    if banco is None:
+        raise ValueError("Elija el otro banco del traslado.")
+    return banco
+
+
+def _aplicar_accion(s, mov, accion):
+    """Hace lo pedido y devuelve el mensaje para el usuario."""
+    if accion == "pendiente":
+        otras = (s.query(MovimientoBanco).filter_by(origen_tipo="asiento", origen_id=mov.origen_id)
+                 .filter(MovimientoBanco.id != mov.id).all() if mov.origen_tipo == "asiento" and mov.creado_aqui else [])
+        bancos.deshacer(s, mov)
+        return "Movimiento devuelto a pendiente." + (
+            f" Era un traslado: también quedó pendiente su línea en {otras[0].banco.nombre}." if otras else "")
+    if mov.estado != "pendiente":
+        raise ValueError("La línea ya fue conciliada o ignorada; use 'Deshacer' primero.")
+    if request.form.get("propuesta"):
+        return concil.aplicar(s, mov, concil.buscar(s, mov, request.form["propuesta"]))
+    if accion == "vincular":
+        tipo, _, oid = request.form.get("origen", "").partition(":")
+        if tipo not in bancos.TIPOS_ORIGEN or not oid.isdecimal() or not bancos.origen_existe(s, tipo, int(oid)):
+            raise ValueError("Seleccione un movimiento válido para vincular.")
+        if (tipo, int(oid)) in bancos._ya_conciliados(s, mov.banco_id):
+            raise ValueError("Ese movimiento ya está vinculado a otra línea del extracto.")
+        if (tipo, int(oid)) not in {(c[0], c[1]) for c in bancos.candidatos(s, mov, dias=3660)}:
+            raise ValueError("Ese documento no coincide con la línea del extracto (valor, sentido o banco distinto).")
+        mov.origen_tipo, mov.origen_id, mov.estado, mov.creado_aqui = tipo, int(oid), "conciliado", False
+        return "Movimiento vinculado."
+    if accion == "ignorar":
+        mov.estado = "ignorado"
+        return "Movimiento ignorado."
+    if accion == "gasto":
+        return _crear_gasto(s, mov)
+    if accion == "pago_proveedor":
+        g = s.get(Gasto, request.form.get("gasto_id", type=int) or 0)
+        if g is None:
+            raise ValueError("Elija el proveedor y luego la factura que se pagó con este movimiento.")
+        return concil.pagar_factura(s, mov, g)
+    if accion == "recaudo":
+        cliente_id = entero_requerido("cliente_id", "Seleccione el cliente que hizo el pago.")
+        if s.get(Tercero, cliente_id) is None:
+            raise ValueError("Seleccione el cliente que hizo el pago.")
+        return concil.cobrar_cliente(s, mov, cliente_id, medio_electronico=check("medio_electronico"))
+    if accion == "participacion":
+        c = s.get(CertificacionParticipacion, request.form.get("certificacion_id", type=int) or 0)
+        if c is None:
+            raise ValueError("Elija la certificación de cuentas en participación que paga esta transferencia.")
+        return concil.cobrar_certificacion(s, mov, c)
+    if accion == "traslado":
+        banco = _banco_del_traslado(s)
+        return concil.trasladar(s, mov, banco, concil.opuesta(s, mov, banco))
+    if accion == "ingreso":
+        return _crear_ingreso(s, mov)
+    raise ValueError("Acción no reconocida.")
+
+
+def _crear_gasto(s, mov):
+    if mov.valor >= 0:
+        raise ValueError("Solo las salidas de dinero se registran como gasto.")
+    categoria = s.get(CategoriaGasto, request.form.get("categoria_id", type=int) or 0)
+    if categoria is None:
+        raise ValueError("Elija la categoría del gasto.")
+    abiertos = [] if check("otro_gasto") else concil.propuestas(s, mov)
+    if abiertos:
+        raise ValueError(f"esta línea tiene una propuesta por el mismo valor («{abiertos[0].texto}»). Acéptela o, si de "
+                         "verdad es otro gasto, marque «Es otro gasto».")
+    g = Gasto(tipo_soporte=request.form.get("tipo_soporte", "RE"), fecha=mov.fecha,
+              proveedor_id=request.form.get("proveedor_id", type=int) or None, categoria=categoria,
+              descripcion=mov.descripcion, subtotal=-mov.valor, iva=CERO, iva_descontable=False,
+              total=-mov.valor, forma_pago="contado", cuenta_pago=mov.banco.cuenta, origen="banco",
+              numero=mov.referencia)
+    if g.tipo_soporte not in ("RE", "FE", "DS", "OT"):
+        raise ValueError("Tipo de soporte no válido.")
+    s.add(g)
+    s.flush()
+    s.refresh(g)
+    contab.contabilizar_gasto(s, g)
+    mov.origen_tipo, mov.origen_id, mov.estado, mov.creado_aqui = "gasto", g.id, "conciliado", True
+    return f"Gasto registrado en {categoria.nombre} y conciliado."
+
+
+def _crear_ingreso(s, mov):
+    """Rendimientos, reintegros u otros ingresos sin factura: asiento banco contra la cuenta elegida."""
+    cuenta = request.form.get("cuenta", "421005")
+    if mov.valor <= 0:
+        raise ValueError("Solo las entradas de dinero se registran como ingreso.")
+    cta = s.get(Cuenta, cuenta)
+    if cta is None or not cta.movimiento or not cta.activa or cta.codigo[0] not in "234":
+        raise ValueError("Cuenta no válida.")
+    if cta.codigo.startswith("4"):
+        if cta.codigo[:4] in ("4135", "4155", "4175"):
+            raise ValueError("Los honorarios se registran con la factura emitida; use intereses, reintegros o diversos.")
+        return concil.otro_ingreso(s, mov, cuenta, cta.nombre)
+    a = contab.guardar_asiento(s, origen=None, tipo="AJ", fecha=mov.fecha,
+                               descripcion=f"Banco: {mov.descripcion}"[:250], tercero_id=None,
+                               lineas=[(mov.banco.cuenta, mov.valor, 0, None, None), (cuenta, 0, mov.valor, None, None)])
+    mov.origen_tipo, mov.origen_id, mov.estado, mov.creado_aqui = "asiento", a.id, "conciliado", True
+    return "Movimiento registrado."
+
+
+@bp.route("/conciliacion/seguras", methods=["GET", "POST"])
+def seguras():
+    """Lista de las sugerencias seguras de un banco y su aceptación en lote. Al confirmar se calculan otra vez: las que
+    cambiaron se omiten y se dice cuáles."""
+    s = Session()
+    banco = _banco(s)
+    lista = concil.seguras(s, banco.id)
+    if request.method == "GET":
+        if not lista:
+            flash("No hay sugerencias seguras en este banco: revise las líneas una por una.", "info")
+            return _volver_a_conciliacion(banco.id)
+        return render_template("bancos/seguras.html", banco=banco, lista=lista, volver_corte=fecha_arg("volver_corte"))
+    vigentes = {f"{m.id}|{p.clave}": (m, p) for m, p in lista}
+    aceptadas, omitidas = 0, []
+    for elegida in request.form.getlist("aceptar"):
+        mid = elegida.partition("|")[0]
+        mov = s.get(MovimientoBanco, int(mid)) if mid.isdecimal() else None
+        if mov is None:
+            continue
+        nombre = f"{mov.fecha:%d/%m} {mov.descripcion[:60]}, {pesos(abs(mov.valor))}"
+        if elegida not in vigentes:
+            omitidas.append(f"{nombre}: ya no coincide")
+            continue
+        try:
+            with s.begin_nested():
+                concil.aplicar(s, *vigentes[elegida])
+            aceptadas += 1
+        except Exception as e:  # noqa: BLE001
+            omitidas.append(f"{nombre}: {explicar(e)}")
+    s.commit()
+    flash(plural(aceptadas, "sugerencia aceptada", "sugerencias aceptadas") + "."
+          if aceptadas or omitidas else "No eligió ninguna sugerencia.", "ok" if aceptadas else "info")
+    if omitidas:
+        flash("No se aplicaron y siguen pendientes: " + "; ".join(omitidas) + ".", "adv")
+    return _volver_a_conciliacion(banco.id)
 
 
 @bp.route("/facturas-proveedor")

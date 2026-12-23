@@ -6,6 +6,7 @@
     <p class="sub">Causa lo pendiente del año, traslada el resultado al patrimonio y bloquea la contabilidad hasta el 31 de diciembre.</p></div>
   <div class="acciones">{% include "_anio.html" %}</div>
 </div>
+{% if hay_movimientos %}{% include "_uvt_provisional.html" %}{% endif %}
 {% if not hay_movimientos and not cerrado %}
 <div class="tarjeta"><div class="vacio"><b>{{ anio }} no tiene movimientos: no hay nada que cerrar.</b><span>Elija otro año con las flechas de arriba.</span></div></div>
 {% else %}
@@ -18,6 +19,7 @@
       <tr class="final"><td>Utilidad neta</td><td class="n">{{ er.utilidad_neta|pesos }}</td></tr>
       <tr class="seccion"><td colspan="2">Referencia</td></tr>
       <tr><td>Impuesto SIMPLE según el borrador del <a href="/impuestos/f260?anio={{ anio }}">F260</a></td><td class="n">{{ dec.impuesto_neto|pesos }}</td></tr>
+      {% if prestaciones %}<tr><td><a href="/nomina/prestaciones?anio={{ anio }}">Prestaciones sociales</a> que quedan por pagar</td><td class="n">{{ prestaciones|pesos }}</td></tr>{% endif %}
     </table></div>
   <div class="tarjeta">
     {% if cerrado %}
@@ -29,8 +31,10 @@
       <h2>Antes de cerrar, verifique</h2>
       <ul class="lista-cierre"><li>Todas las facturas emitidas y los gastos del año están registrados.</li>
         <li>Los recaudos y pagos están aplicados y la <a href="/cartera">cartera</a> es correcta.</li>
-        <li>El <a href="/impuestos/f260?anio={{ anio }}">borrador del F260</a> coincide con lo que va a declarar.</li></ul>
+        <li>El <a href="/impuestos/f260?anio={{ anio }}">borrador del F260</a> coincide con lo que va a declarar.</li>
+        {% if prestaciones or sin_calcular %}<li>Las <a href="/nomina/prestaciones?anio={{ anio }}">prestaciones sociales</a> pagadas en el año están registradas{% if sin_calcular %}. Sin calcular: {{ sin_calcular|join('; ') }}{% endif %}.{% if valores_de %} Están calculadas con el salario mínimo y el subsidio de {{ valores_de }}: confirme los de {{ anio }} en <a href="/configuracion/anio/{{ anio }}">Valores de {{ anio }}</a> antes de cerrar.{% endif %}</li>{% endif %}</ul>
       <form method="post" class="botonera"><input type="hidden" name="anio" value="{{ anio }}">
+        {% if prestaciones %}<label class="check" title="Por ejemplo, si reabre un año cuyos estados financieros ya presentó"><input type="checkbox" name="sin_prestaciones"> No causar las prestaciones ({{ prestaciones|pesos }})</label>{% endif %}
         {% if anio >= hoy.year %}
         <button class="primario" disabled title="El cierre bloquea la contabilidad hasta el 31 de diciembre">Disponible desde el 1 de enero de {{ anio + 1 }}</button>
         {% else %}
@@ -38,7 +42,7 @@
         {% endif %}</form>
     {% endif %}
     <details class="nota como"><summary>Qué hace el cierre</summary>
-      <p>Causa las depreciaciones pendientes y el impuesto SIMPLE del año, traslada ingresos y gastos al resultado del ejercicio (cuentas 370505 utilidades acumuladas / 371005 pérdidas acumuladas) y bloquea la contabilidad hasta el 31 de diciembre. Hágalo cuando tenga todas las facturas y gastos del año registrados.</p></details>
+      <p>Causa las depreciaciones pendientes, las prestaciones sociales que falten por pagar (gasto 510530 a 510539 contra 251010, 251505, 252005 y 252505, a nombre de cada empleado) y el impuesto SIMPLE del año, traslada ingresos y gastos al resultado del ejercicio (cuentas 370505 utilidades acumuladas / 371005 pérdidas acumuladas) y bloquea la contabilidad hasta el 31 de diciembre. Hágalo cuando tenga todas las facturas y gastos del año registrados.</p></details>
   </div>
 </div>
 {% endif %}

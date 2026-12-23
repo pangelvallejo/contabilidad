@@ -14,12 +14,14 @@ del equipo, salvo las copias de seguridad en OneDrive.
 | **Gastos** | Importa XML/ZIP de proveedores y propone la categoría (aprende de la última usada por el proveedor). Registro manual con foto o PDF del soporte. IVA descontable o no, contado o crédito, pagos a proveedores, reembolsos al socio. |
 | **IVA** | Liquidación por bimestre: IVA generado − IVA descontable − reteIVA, con detalle exportable. |
 | **SIMPLE** | Recibo 2593 por bimestre (anticipo SIMPLE + IVA) con las tarifas de actividades profesionales y de consultoría, registro de pagos, borrador de la declaración anual (F260) con descuento por medios electrónicos y por aportes a pensión, saldo a favor del año anterior y causación del impuesto (los anticipos pagados van al gasto 540505 durante el año). Borrador de la declaración anual de IVA (F300). |
-| **Calendario** | Vencimientos 2026 para NIT terminado en 7 (editable) con alertas 30 días antes. |
-| **Exógena** | Formatos 1001, 1005, 1006, 1007, 1008 y 1009 en Excel, con aviso de terceros a los que les faltan datos. |
+| **Calendario** | Vencimientos calculados cada año con el NIT (2593, F300, F260, exógena, fechas laborales y societarias, PILA), editables, con alertas 30 días antes. |
+| **Nómina** | Salario de cada empleado tomado de la PILA, subsidio de transporte, prestaciones sociales con fecha límite y registro de pagos, desprendible en PDF. |
+| **Exógena** | Formatos 1001, 1005, 1006, 1007, 1008 y 1009 en Excel, y los datos de la nómina para el 2276. Compara los ingresos con el tope de 2.400 UVT, calcula el DV de los NIT y permite completar de una vez los datos de los terceros. |
 | **Contabilidad** | Partida doble con PUC: asientos automáticos por cada documento, asientos manuales, libro diario, libro mayor, balance de prueba, estado de resultados y balance general. Exportación a Excel. |
 | **Respaldo** | Copia automática diaria (base de datos y soportes) a OneDrive; se conservan las últimas 30. Restauración desde el programa. |
 | **Entradas automáticas** | Lectura del buzón de correo (IMAP, p. ej. Gmail con contraseña de aplicación) y carpeta vigilada: los XML/ZIP se importan solos. Revisión en lote de lo importado. |
-| **Bancos** | Importación de extractos (CSV o Excel de cualquier banco) y conciliación: cruce automático con recaudos y pagos; 4x1000, comisiones y pagos faltantes se registran con un clic. |
+| **Adjuntar documentos** | Un solo lugar para facturas electrónicas, PILA, 2593, certificaciones y extractos: el programa reconoce cada archivo. Lo que no se puede registrar solo (periodo bloqueado, posible duplicado, falta el banco) queda en una lista con su motivo, también lo que llega por correo o a la carpeta vigilada. |
+| **Bancos** | Importación de extractos (CSV o Excel de cualquier banco) y conciliación: cruce automático con recaudos y pagos; cada línea propone la nómina, la factura, la certificación o el traslado entre bancos propios que le corresponde; 4x1000, comisiones y pagos faltantes se registran con un clic. |
 | **Planeación** | Flujo de caja proyectado a 6 meses, proyección del impuesto anual, aviso de gastos mensuales no registrados y de clientes con honorarios fijos sin facturar. |
 | **Control** | Bloqueo automático de periodos declarados, historial de todos los cambios, búsqueda global, cierre formal del año, depreciación automática de activos. |
 | **Documentos** | Estados financieros, recibo de caja y estado de cuenta en PDF; ventas por cliente y por mes; paquete en Excel con todos los libros para el contador. |
@@ -98,22 +100,42 @@ pruebas, construye el paquete portable con Windows y lo adjunta al lanzamiento
    para abonos y pagos de varias facturas. Con el extracto del banco, *Conciliación bancaria* lo hace
    por usted.
 3. **Facturas de proveedores** → llegan solas desde el correo configurado (o la carpeta vigilada).
-   Confírmelas en *Revisar importados*.
+   Confírmelas en *Revisar importados*. Si el pago ya estaba registrado desde el extracto, la factura queda en
+   *Adjuntar documentos* para completarlo sin duplicarlo; los repetidos de antes se unen en *Gastos → Buscar gastos
+   repetidos*. Cualquier otro documento (PILA, 2593, certificación, extracto) se sube en *Adjuntar documentos*.
 4. **Gasto sin factura electrónica** (taxi, parqueadero, cuenta de cobro) → *Registrar gasto* y adjunte
    la foto. Para los que se repiten cada mes, márquelos como recurrentes o use *Duplicar*.
 5. **Fin de mes** → importe el extracto en *Conciliación bancaria* y registre con un clic 4x1000 y
-   comisiones. En *Bancos y saldos* vea cuánto hay en cada cuenta y el detalle de movimientos. Los
+   comisiones. Cada línea propone lo que paga o cobra (nómina, factura, certificación, traslado entre sus bancos);
+   *Aceptar las sugerencias seguras* muestra primero la lista. En *Bancos y saldos* vea cuánto hay en cada cuenta y el detalle de movimientos. Los
    intereses que abona el banco u otros ingresos sin factura se registran en *Ingresos sin factura*
    (o con el botón *Otro ingreso* de la conciliación): entran a los ingresos brutos del SIMPLE, no
-   generan IVA y van a la exógena con el tercero que indique. Mire *Flujo de caja y proyección*.
-6. **Cuentas en participación** → cuando el socio gestor (quien factura al cliente) le certifica su parte,
-   regístrela en *Cuentas en participación*: el ingreso se reconoce sin factura de venta (arts. 507 a 514
+   generan IVA y van a la exógena con el tercero que indique. Mire *Flujo de caja y proyección*. La lista del mes
+   del *Tablero* dice qué falta (extractos, PILA, nómina, certificación, documentos, 2593) y *Libre después de
+   obligaciones* cuánto queda en los bancos después de lo que ya se debe.
+6. **Cuentas en participación** → al cerrar cada bimestre, escriba en *Cuentas en participación* la parte
+   que le corresponde según la contabilidad del socio gestor (quien factura al cliente); no hace falta un documento: el ingreso se reconoce sin factura de venta (arts. 507 a 514
    del Código de Comercio y art. 18 del E.T.), no genera IVA (lo factura y declara el gestor) y sí suma a
    los ingresos brutos del SIMPLE. Asiento: débito 138010 (por cobrar al gestor), crédito 415510. Las
    transferencias del gestor se aplican en la certificación o con el botón *Pago cuentas en participación*
-   de la conciliación. En la exógena se reportan en el 1007, concepto 4001, a nombre del gestor.
+   de la conciliación. En la exógena se reportan en el 1007, concepto 4012
+   (ingresos por cuentas en participación), con el NIT del gestor, y no se repiten en el 4001. Si un ingreso se
+   reconoció con el 2593, el soporte firmado se adjunta en ese mismo registro. En *Exógena* puede anotar los
+   costos del contrato que le corresponden a la firma (concepto 5103 del 1001, desde 2026): consulte con el contador si
+   debe reportarlos.
+   El ingreso queda en el **bimestre certificado**, aunque el documento llegue después: la fecha de emisión se anota
+   aparte. Si el periodo abarca varios bimestres, el programa propone una certificación por cada uno. Si el 2593 de ese
+   bimestre ya se pagó, pide permiso y dice cuánto cambia el anticipo; no toca el pago registrado, así que revise con el
+   contador si debe corregirlo. En un año cerrado no se registra. Las que quedaron antes en otro bimestre no se mueven
+   solas: aparecen en *Reconocidas en un bimestre distinto al certificado*, con un botón para pasarlas. Si declara por
+   caja, el 2593 cuenta el ingreso cuando el gestor se lo transfiere.
+   Al abrir cada ingreso, *Soporte para firma (PDF)* descarga el borrador de la certificación con los datos registrados
+   (ingresos, costos y gastos del contrato y la parte que le corresponde), para que el gestor lo compare con su
+   contabilidad y lo firme. Lo que no se escribió queda en blanco. Adjúntelo firmado en el mismo ingreso.
+   La pantalla propone el periodo siguiente y muestra los bimestres sin registrar; si no hubo ingresos, márquelo. La
+   retención que le traslade el gestor se anota y se propone para el renglón 50 del 2593, sin restarla.
 7. **Cada mes, la planilla de seguridad social (PILA) y la nómina** → descargue en PDF la planilla pagada en el
-   operador y adjúntela en *Gastos → Seguridad social (PILA)* (se pueden subir varias a la vez). El programa lee los
+   operador y adjúntela en *Adjuntar documentos* o en *Gastos → Seguridad social (PILA)* (se pueden subir varias a la vez). El programa lee los
    aportes por administradora (EPS, fondo de pensiones, ARL, caja de compensación, SENA, ICBF), verifica que sumen el
    total pagado y que la planilla sea de la empresa. Los aportes del empleador quedan como gasto de personal (5105) el
    último día del mes trabajado (el periodo de pensión), contra lo que se debe a cada administradora: salud 237005,
@@ -121,14 +143,19 @@ pruebas, construye el paquete portable con Windows y lo adjunta al lanzamiento
    de mora van a gasto financiero. Si el año del mes trabajado ya está cerrado, no se toca: el gasto queda en la fecha
    del pago y el programa lo avisa. Con la misma planilla se arma la *Nómina* de ese mes: por empleado, el salario es su
    IBC (salvo salario integral, tope de 25 mínimos o licencia no remunerada), se descuentan salud y pensión y queda
-   el neto por pagar (250505). En *Gastos → Nómina* se agregan los pagos adicionales de cada empleado (el subsidio de
-   transporte del año con un clic, proporcional a los días; vacaciones compensadas en dinero, prima, cesantías,
-   intereses sobre cesantías, bonificaciones no salariales) y otros descuentos (retención en la fuente, préstamos,
+   el neto por pagar (250505). A cada nómina nueva se le agrega el subsidio de transporte si el empleado gana hasta
+   dos salarios mínimos, por los días trabajados (se puede quitar en el mes o en la ficha); las que ya existían no
+   cambian. En *Gastos → Nómina* se agregan los demás pagos (vacaciones compensadas en dinero, prima, bonificaciones no
+   salariales) y otros descuentos (retención en la fuente, préstamos,
    libranzas), y se registra el pago desde el banco. El salario mínimo y el subsidio de transporte de cada año se
-   ajustan en la misma pantalla. Cada administradora queda como tercero para la exógena (1001, conceptos 5010, 5011 y
+   confirman en la misma pantalla o en *Configuración → Preparar <año>*; sin confirmarlos, crear una nómina pide permiso
+   para usar los del año anterior. Cada administradora queda como tercero para la exógena (1001, conceptos 5010, 5011 y
    5012). La PILA compara, bimestre a bimestre, la pensión a cargo del empleador con el descuento tomado en el
    recibo 2593 (casilla 45, art. 903 par. 4 E.T.); lo que no se alcance a descontar pasa a los recibos siguientes del mismo año.
-   La causación de cesantías, prima y vacaciones no es automática: regístrelas como pago adicional.
+   Si un empleado no participa directamente en la actividad, quítele esa marca en su ficha y su pensión deja de contarse.
+   *Nómina → Prestaciones sociales* calcula cesantías, intereses, prima y vacaciones de cada empleado con su fecha
+   límite (pide la fecha de ingreso en la ficha) y registra su pago; lo que quede debiendo al 31 de diciembre lo deja
+   por pagar el cierre del año. Cada nómina tiene su desprendible en PDF.
 8. **Antes del vencimiento del 2593** → *Recibo 2593*: copie los valores al portal de la DIAN y pague.
    Luego descargue el formulario pagado y adjúntelo en *Adjuntar formularios 2593* (se pueden subir varios
    a la vez): el programa lee el bimestre, los ingresos declarados, el anticipo, el ICA consolidado, el
@@ -137,6 +164,14 @@ pruebas, construye el paquete portable con Windows y lo adjunta al lanzamiento
    el mismo paso. El bimestre queda bloqueado contra cambios accidentales.
 9. **Cierre del año** → *Declaración SIMPLE (F260)*, *Declaración IVA (F300)*, *Exógena* y
    *Cierre del año*. Entregue al contador el *Paquete para el contador*.
+10. **En diciembre y enero** → el tablero avisa si faltan los valores del año nuevo: abra *Configuración → Preparar <año>*,
+    compare la UVT, el salario mínimo y el subsidio con la norma publicada y marque los que confirma. El *Calendario* ya
+    trae las fechas del año, calculadas con el NIT: confírmelas cuando la DIAN publique las suyas. Las fechas laborales
+    (intereses, cesantías y prima) dejan de avisarse cuando el pago queda registrado en *Prestaciones sociales*.
+
+Al actualizar desde una versión anterior no cambian los asientos, las nóminas ni los recibos ya registrados. Si hay
+contabilidad de años anteriores a 2026, esos años siguen con la UVT que se venía usando, con un aviso, hasta que acepte la
+correcta en *Valores de <año>*.
 
 ## Informes y gestión
 
@@ -160,7 +195,10 @@ pruebas, construye el paquete portable con Windows y lo adjunta al lanzamiento
 
 Están en `app/config.py` y se actualizan con nuevas versiones del programa:
 
-- UVT 2026: $52.374. La UVT de años siguientes se registra en *Configuración* sin cambiar el programa.
+- UVT 2024 a 2026 ($47.065, $49.799 y $52.374), salario mínimo y subsidio de transporte. Los de años siguientes se
+  confirman en *Configuración → Preparar <año>*; mientras tanto se usan los del último año conocido, con aviso.
+  Lo anunciado sin norma publicada solo se muestra como propuesta.
+- Reforma de diciembre de 2026: las tablas aprobadas están guardadas pero inactivas; ningún cálculo las usa.
 - SIMPLE, servicios profesionales y de consultoría (art. 908 E.T. numeral 3, Ley 2155 de 2021, vigente de
   nuevo por la Sentencia C-540 de 2023): tarifas anuales 5,9% / 7,3% / 12% / 14,5% y bimestrales 5,9% hasta
   1.000 UVT, 7,3% hasta 2.500, 12% hasta 5.000 y 14,5% hasta 16.666. El tope de 12.000 UVT para profesiones
@@ -181,9 +219,11 @@ python -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
 ```
 
 Estructura de `app/`: `models.py` (tablas), `contab.py` (asientos automáticos y periodos), `cartera.py`
-(saldos de clientes), `dian_xml.py` (lector UBL), `importacion.py` (XML → venta o gasto), `correo.py` (IMAP y
-SMTP), `vigilancia.py` (carpeta vigilada), `bancos.py` (extractos y conciliación), `impuestos.py` (IVA, 2593,
-F260, F300), `planeacion.py` (proyección, depreciación, cierre), `reportes.py` (libros y estados), `informes.py`
+(saldos de clientes), `dian_xml.py` (lector UBL), `importacion.py` (XML → venta o gasto), `clasificador.py`
+(qué documento es un archivo), `bandeja.py` (documentos por resolver), `duplicados.py` (un gasto, un registro), `correo.py` (IMAP y
+SMTP), `vigilancia.py` (carpeta vigilada), `bancos.py` (extractos y conciliación), `conciliacion.py` (propuestas para cada línea), `impuestos.py` (IVA, 2593,
+F260, F300), `parametros.py` (valores de cada año), `calendario.py` (días hábiles y vencimientos), `pila.py`, `nomina.py`,
+`prestaciones.py`, `planeacion.py` (proyección, depreciación, cierre), `reportes.py` (libros y estados), `informes.py`
 (flujo de efectivo, comparativos, indicadores, presupuesto), `exogena.py`, `exportar.py` (PDF y Excel),
 `respaldo.py`, `sistema.py` (actualizaciones, restauración, acceso en red), `tareas.py` (segundo plano),
 `bitacora.py` (historial), `entorno.py` (Windows), `seed.py` (PUC y datos iniciales), `routes/` (pantallas).

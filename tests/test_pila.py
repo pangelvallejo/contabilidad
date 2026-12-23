@@ -84,7 +84,8 @@ def test_registra_el_gasto_y_el_pago_y_no_duplica(cliente_web, s):
     assert _saldo(s, "510570") == D("720000")        # pensión del empleador de las dos planillas
     assert _saldo(s, "510506") == D("6000000")       # salarios de los dos meses trabajados (IBC), por la nómina
     assert _saldo(s, "237005") == 0 and _saldo(s, "238030") == 0  # la PILA cancela lo descontado en la nómina
-    assert _saldo(s, "250505") == D("-5520000")      # neto por pagar a los empleados (6.000.000 − 480.000)
+    assert _saldo(s, "510527") == 4 * D("249095")    # subsidio de transporte de cada empleado y mes
+    assert _saldo(s, "250505") == D("-5520000") - 4 * D("249095")  # neto por pagar (6.000.000 − 480.000 + subsidio)
     assert _saldo(s, "510572") == D("240000") and _saldo(s, "510569") == 0
     assert _saldo(s, "530520") == D("500")
     assert _saldo(s, "11200501") == -(t1 + t2)

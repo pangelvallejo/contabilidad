@@ -41,6 +41,10 @@
   <nav class="pestanas estados" aria-label="Estado de las líneas">
     {% for e, n in [('pendiente', 'Pendientes'), ('conciliado', 'Conciliados'), ('ignorado', 'Ignorados'), ('todos', 'Todos')] %}<a href="{{ url_con(estado=e, pagina=None) }}" class="{{ 'activo' if e == estado }}">{{ n }}{% if e == 'pendiente' and pendientes %} <span class="cuenta-pestana">{{ pendientes }}</span>{% endif %}</a>{% endfor %}
   </nav>
+  {% if n_seguras and estado in ('pendiente', 'todos') %}
+  <p class="lote"><a class="btn" href="/bancos/conciliacion/seguras?banco={{ banco.id }}{% if corte_elegido %}&amp;volver_corte={{ corte_elegido.isoformat() }}{% endif %}">{{ check() }}Aceptar las sugerencias seguras ({{ n_seguras }})</a>
+    <span class="nota">Primero verá la lista. Son las del mismo valor y con una sola opción posible.</span></p>
+  {% endif %}
   {% if movs %}
   <table class="concil">
     <tr><th>Fecha</th><th>Descripción</th><th class="n">Entrada</th><th class="n">Salida</th><th>{{ 'Acción' if estado == 'pendiente' else 'Estado y acción' }}</th></tr>
@@ -51,30 +55,33 @@
       <td class="n">{{ (-m.valor)|monto if m.valor < 0 else '' }}</td>
       <td class="accion">
         {% if m.estado == 'pendiente' %}
-        {% set sug = sugerencias.get(m.id, []) %}
+        {% set props = propuestas.get(m.id, []) %}
         <form method="post" action="/bancos/movimiento/{{ m.id }}" class="filtros fila-accion">
           {{ volver }}
-          {# Una sola acción sugerida a la vista; las demás en «Otras opciones» #}
-          {% if sug %}
-          <select name="origen" aria-label="Movimiento registrado que corresponde">{% for tipo, oid, texto, valor in sug %}<option value="{{ tipo }}:{{ oid }}">{{ texto }} · {{ valor|pesos }}</option>{% endfor %}</select>
-          <button class="peq" name="accion" value="vincular">Vincular</button>
+          {# Las propuestas a la vista; las demás acciones en «Otras opciones» #}
+          {% if props %}<div class="propuestas">
+            {% for p in props %}{% if p.enlace %}<a class="btn peq" href="{{ p.enlace }}">{{ p.texto }}</a>{% else %}<button class="peq" name="propuesta" value="{{ p.clave }}">{{ p.texto }}</button>{% endif %}
+            {% endfor %}{% if props|length > 1 %}<span class="nota">Hay {{ props|length }} posibilidades: elija la que corresponde.</span>{% endif %}</div>
           {% elif m.valor < 0 %}
-          <select name="categoria_id" class="sel-cat" data-sug="{{ categorias_sug.get(m.id) or '' }}" aria-label="Categoría del gasto"></select>
-          <button class="peq" name="accion" value="gasto" title="Registra un gasto pagado desde este banco">Crear gasto</button>
+          <select name="categoria_id" class="sel-cat" data-sug="{{ categorias_sug.get(m.id) or '' }}" aria-label="Categoría del gasto"><option value="">Elija la categoría…</option></select>
+          <button class="peq" name="accion" value="gasto" title="Registra un gasto pagado desde este banco">Crear gasto</button>{% if m.id in aprendidas %} <span class="nota">usada la última vez</span>{% endif %}
           {% else %}
           <select name="cliente_id" class="sel-cli" aria-label="Cliente que pagó"><option value="">Cliente…</option></select>
           <label class="check" title="Pago con tarjeta o pasarela electrónica (cuenta para el descuento del SIMPLE)"><input type="checkbox" name="medio_electronico"> electrónico</label>
           <button class="peq" name="accion" value="recaudo" title="Crea el recaudo y lo aplica a las facturas más antiguas">Crear recaudo</button>
           {% endif %}
+          {% if m.id in bloqueadas %}<label class="check permiso" title="Cambia un bimestre que ya declaró: revise con su contador si debe corregirlo"><input type="checkbox" name="mover_bloqueo"> Permitir meses bloqueados (hasta el {{ tope|fecha }})</label>{% endif %}
           <details class="mas-acciones"><summary>Otras opciones</summary>
             {% if m.valor < 0 %}
-            {% if sug %}<div class="opcion"><select name="categoria_id" class="sel-cat" data-sug="{{ categorias_sug.get(m.id) or '' }}" aria-label="Categoría del gasto"></select>
-              <button class="peq" name="accion" value="gasto" title="Registra un gasto pagado desde este banco">Crear gasto</button></div>{% endif %}
+            {% if props %}<div class="opcion">
+              <select name="categoria_id" class="sel-cat" data-sug="{{ categorias_sug.get(m.id) or '' }}" aria-label="Categoría del gasto"><option value="">Elija la categoría…</option></select>
+              <button class="peq" name="accion" value="gasto" title="Registra un gasto pagado desde este banco">Crear gasto</button>{% if m.id in aprendidas %} <span class="nota">usada la última vez</span>{% endif %}
+              <label class="check" title="La línea tiene una propuesta por el mismo valor; márquela solo si es un gasto distinto"><input type="checkbox" name="otro_gasto"> Es otro gasto</label></div>{% endif %}
             <div class="opcion"><select name="proveedor_id" class="sel-prov" data-mov="{{ m.id }}" aria-label="Proveedor"><option value="">(proveedor)</option></select>
               <select name="gasto_id" class="sel-fact" data-mov="{{ m.id }}" aria-label="Factura del proveedor"><option value="">Pago de factura de proveedor…</option></select>
               <button class="peq" name="accion" value="pago_proveedor">Aplicar pago</button></div>
             {% else %}
-            {% if sug %}<div class="opcion"><select name="cliente_id" class="sel-cli" aria-label="Cliente que pagó"><option value="">Cliente…</option></select>
+            {% if props %}<div class="opcion"><select name="cliente_id" class="sel-cli" aria-label="Cliente que pagó"><option value="">Cliente…</option></select>
               <label class="check" title="Pago con tarjeta o pasarela electrónica (cuenta para el descuento del SIMPLE)"><input type="checkbox" name="medio_electronico"> electrónico</label>
               <button class="peq" name="accion" value="recaudo" title="Crea el recaudo y lo aplica a las facturas más antiguas">Crear recaudo</button></div>{% endif %}
             <div class="opcion"><select name="cuenta" aria-label="Cuenta del ingreso"><option value="421005">Intereses / rendimientos</option><option value="425050">Reintegro de gastos</option><option value="429595">Otros ingresos diversos</option><option value="235505">Dinero prestado por el socio (por pagar)</option></select>
@@ -84,6 +91,10 @@
               <button class="peq" name="accion" value="participacion" title="Pago del socio gestor de una certificación de cuentas en participación">Pago cuentas en participación</button></div>
             {% endif %}
             {% endif %}
+            {% if bancos|length > 1 %}
+            <div class="opcion"><select name="banco_traslado" aria-label="El otro banco del traslado"><option value="">{{ 'Traslado a…' if m.valor < 0 else 'Traslado desde…' }}</option>{% for b in bancos if b.cuenta != banco.cuenta %}<option value="{{ b.id }}">{{ b.nombre }}</option>{% endfor %}</select>
+              <button class="peq" name="accion" value="traslado" title="Mueve dinero entre dos bancos propios con un solo registro; no es gasto ni ingreso">Registrar traslado</button></div>
+            {% endif %}
           </details>
           <button class="peq sutil ignorar" name="accion" value="ignorar" title="No corresponde a la contabilidad">Ignorar</button>
         </form>
@@ -91,7 +102,7 @@
         <div class="estado-linea">{% if m.estado == 'conciliado' %}<span class="etiqueta ok">conciliado</span>
           {% set o = origenes[m.id] %}{% if o[1] %}<a class="nota" href="{{ o[1] }}">{{ o[0] }}</a>{% else %}<span class="nota">{{ o[0] }}</span>{% endif %}
           {% else %}<span class="etiqueta Nota">ignorado</span>{% endif %}
-          <form method="post" action="/bancos/movimiento/{{ m.id }}">{{ volver }}<button class="peq sutil" name="accion" value="pendiente" title="Devolver la línea a pendiente">Deshacer</button></form></div>
+          <form method="post" action="/bancos/movimiento/{{ m.id }}">{{ volver }}{% if m.id in bloqueadas %}<label class="check permiso"><input type="checkbox" name="mover_bloqueo"> Permitir meses bloqueados</label>{% endif %}<button class="peq sutil" name="accion" value="pendiente" title="Devolver la línea a pendiente">Deshacer</button></form></div>
         {% endif %}
       </td></tr>
     {% endfor %}
@@ -104,7 +115,7 @@
   {% else %}
   <div class="vacio"><b>Aún no hay extractos de {{ banco.nombre }}</b><span>Descargue el extracto del banco en CSV o Excel e impórtelo arriba para empezar.</span></div>
   {% endif %}
-  <details class="nota como"><summary>Cómo funciona la conciliación</summary>El programa cruza cada línea del extracto con los recaudos y pagos registrados; lo que no coincida lo registra aquí con un clic (4x1000, comisiones, pagos que faltaban). «Vincular» une la línea con un movimiento ya registrado; «Crear gasto» y «Crear recaudo» lo registran y lo concilian de una vez; «Ignorar» la deja fuera de la contabilidad.</details>
+  <details class="nota como"><summary>Cómo funciona la conciliación</summary>El programa cruza cada línea del extracto con los recaudos y pagos registrados; lo que no coincida lo registra aquí con un clic (4x1000, comisiones, pagos que faltaban). Cuando la línea coincide con algo ya registrado, por pagar o por cobrar, o con un traslado entre sus bancos, muestra la propuesta: un clic la registra y la concilia, y «Deshacer» la revierte. «Crear gasto» y «Crear recaudo» registran lo que falta; «Ignorar» deja la línea fuera de la contabilidad.</details>
 </div>
 {# Las listas de terceros y categorías viajan una sola vez; cada fila las clona al cargar la página #}
 <noscript><p class="mensaje adv">La conciliación necesita JavaScript activo para mostrar las listas de clientes, proveedores y categorías.</p></noscript>

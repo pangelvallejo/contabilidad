@@ -48,7 +48,8 @@ def test_certificacion_reconoce_ingreso_sin_iva_y_suma_al_simple(cliente_web, s)
     assert impuestos.ingresos_brutos(s, date(2026, 1, 1), date(2026, 2, 28)) == D("30000000")
     assert impuestos.resumen_iva(s, date(2026, 1, 1), date(2026, 2, 28)).iva_generado_neto == 0
     hojas, _ = exogena.generar(s, 2026)
-    assert any(f[0] == "4001" and f[2] == "900111222" and D("30000000") in [D(str(x)) for x in f if isinstance(x, (int, D))]
+    assert not [f for f in hojas["1007 Ingresos"][1] if f[0] == "4001"]
+    assert any(f[0] == "4012" and f[2] == "900111222" and D("30000000") in [D(str(x)) for x in f if isinstance(x, (int, D))]
                for f in hojas["1007 Ingresos"][1])
 
 
@@ -56,6 +57,7 @@ def test_pagos_del_gestor_y_validaciones(cliente_web, s):
     from app.models import CertificacionParticipacion
     k = _contrato(s)
     cliente_web.post("/participacion/certificacion/nueva", data={"contrato_id": k.id, "fecha": "2026-04-30",
+                                                                 "periodo_desde": "2026-03-01", "periodo_hasta": "2026-04-30",
                                                                  "valor": "10.000.000"})
     c = s.query(CertificacionParticipacion).one()
     b = _banco(s)
@@ -127,6 +129,7 @@ def test_conciliacion_crea_y_deshace_el_pago_del_gestor(cliente_web, s):
 def test_pantallas_de_participacion(cliente_web, s):
     k = _contrato(s)
     cliente_web.post("/participacion/certificacion/nueva", data={"contrato_id": k.id, "fecha": "2026-02-28",
+                                                                 "periodo_desde": "2026-01-01", "periodo_hasta": "2026-02-28",
                                                                  "valor": "1.000.000"})
     for ruta in ("/participacion/", "/participacion/?xlsx=1", f"/participacion/contrato/{k.id}",
                  "/participacion/contrato/nuevo", "/participacion/certificacion/1", "/participacion/certificacion/nueva",

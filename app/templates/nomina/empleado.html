@@ -13,9 +13,12 @@
     <div><label class="check"><input type="checkbox" name="salario_integral" {{ 'checked' if e.salario_integral }}> Salario integral</label><p class="nota">Los aportes se liquidan sobre el 70 % (art. 132 CST): el IBC de la PILA no es el salario.</p></div>
     <div><label>Cargo</label><input name="cargo" value="{{ e.cargo or '' }}"></div>
     <div><label>Fecha de ingreso</label><input type="date" name="fecha_ingreso" value="{{ e.fecha_ingreso or '' }}"></div>
+    <div><label>Fecha de retiro</label><input type="date" name="fecha_retiro" value="{{ e.fecha_retiro or '' }}"><p class="nota">Hasta ese día se calculan sus prestaciones.</p></div>
+    <div><label class="check"><input type="checkbox" name="con_auxilio" {{ 'checked' if e.con_auxilio }}> Subsidio de transporte</label><p class="nota">Se agrega a sus nóminas nuevas mientras gane hasta dos salarios mínimos. Quítelo solo si no le corresponde.</p></div>
+    <div><label class="check"><input type="checkbox" name="participa_actividad" {{ 'checked' if e.participa_actividad }}> Participa directamente en la actividad</label><p class="nota">Su aporte a pensión se descuenta en el 2593. Quítela si no trabaja en la actividad que genera los ingresos; confírmelo con el contador.</p></div>
     <div><label class="check"><input type="checkbox" name="activo" {{ 'checked' if e.activo }}> Activo</label></div>
   </div>
-  <div class="botonera"><button class="primario">Guardar</button><a class="btn" href="/nomina/empleados">Volver</a></div>
+  <div class="botonera"><button class="primario">Guardar</button><a class="btn" href="{{ volver or '/nomina/empleados' }}">Volver</a></div>
 </form>
 <div class="tarjeta tabla-scroll">
   <h2>Historial de nómina</h2>

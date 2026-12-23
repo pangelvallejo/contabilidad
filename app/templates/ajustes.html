@@ -42,9 +42,11 @@
       <option value="si" {{ 'selected' if v.iva_arrastre_saldo_favor == 'si' }}>Se arrastra al recibo 2593 del bimestre siguiente</option></select></div>
     <div><label>Contabilidad bloqueada hasta</label><input type="date" name="periodo_bloqueado_hasta" value="{{ v.periodo_bloqueado_hasta }}">
       <p class="nota">Se fija sola al pagar un 2593 o cerrar el año. Hasta esa fecha no se pueden crear, editar ni borrar documentos. Bórrela para corregir algo ya declarado.</p></div>
-    <div class="campo doble"><label>UVT: año</label><select name="uvt_anio">{% for a, v, propio in uvts %}<option value="{{ a }}">{{ a }} (actual {{ v|pesos }}{{ ', fija del programa' if not propio }})</option>{% endfor %}</select></div>
+    <div class="campo doble"><label>UVT: año</label><select name="uvt_anio">{% for a, v, estado, origen in uvts %}<option value="{{ a }}">{{ a }} (actual {{ v|pesos }}{% if estado == 'programa' %}, fija del programa{% elif estado == 'provisional' %}, provisional: la de {{ origen }}{% endif %})</option>{% endfor %}</select></div>
     <div><label>UVT: valor</label><input name="uvt_valor" placeholder="Solo si cambia; p. ej. la UVT 2027">
       <p class="nota">Para volver al valor del programa escriba «fija».</p></div>
+    <div class="campo ancho"><label>UVT, salario mínimo y subsidio de transporte</label>
+      <div class="valores-de-anio">{% for u in uvts %}<a class="btn" href="/configuracion/anio/{{ u[0] }}">{{ 'Valores de' if loop.first else 'Preparar' }} {{ u[0] }}</a>{% endfor %}</div></div>
   </div>
   <div class="botonera"><button class="primario">Guardar</button></div>
 </form>
@@ -123,8 +125,8 @@
 
 <div class="tarjeta" id="carpeta">
   <h2>Carpeta vigilada</h2>
-  <p class="nota">Deje en esta carpeta los ZIP o XML que descargue (de la DIAN o del correo) y el programa los importa solo cada 2 minutos.
-    Los procesados pasan a <code>importados\</code>; los que fallan a <code>errores\</code> con un archivo de texto que explica por qué.</p>
+  <p class="nota">Deje en esta carpeta los ZIP o XML que descargue (de la DIAN o del correo) y el programa los importa solo cada 2 minutos. Los PDF (PILA, 2593, certificaciones) y los extractos en CSV o Excel quedan en <a href="/adjuntar">Adjuntar</a> para que los confirme.
+    Los procesados pasan a <code>importados\</code>; los que fallan a <code>errores\</code> con un archivo de texto que explica por qué, y también quedan en Adjuntar.</p>
   <form method="post"><input type="hidden" name="accion" value="empresa"><input type="hidden" name="seccion" value="carpeta">
     <div class="campos"><div class="campo ancho"><label>Ruta de la carpeta</label><input name="carpeta_vigilada" value="{{ v.carpeta_vigilada }}" placeholder="C:\Users\usuario\Downloads\Facturas"></div></div>
     <div class="botonera"><button class="primario">Guardar</button>

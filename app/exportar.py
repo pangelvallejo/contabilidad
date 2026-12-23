@@ -16,10 +16,10 @@ INICIO_FORMULA = ("=", "+", "-", "@", "\t", "\r")  # textos que Excel podría in
 
 
 def excel(hojas: dict) -> bytes:
-    """hojas: {nombre: (encabezados, filas)}."""
+    """hojas: {nombre: (encabezados, filas)}; un tercer elemento, si lo hay, son los textos que van debajo de la tabla."""
     wb = Workbook()
     wb.remove(wb.active)
-    for nombre, (encabezados, filas) in hojas.items():
+    for nombre, (encabezados, filas, *pie) in hojas.items():
         # Excel no admite / \ : * ? [ ] en el nombre de la hoja (p. ej. un banco llamado «Ahorros 1/2»)
         ws = wb.create_sheet(re.sub(r"[\\/:*?\[\]]", "-", str(nombre))[:31].strip("'") or "Hoja")
         ws.append(encabezados)
@@ -41,6 +41,8 @@ def excel(hojas: dict) -> bytes:
                     c.number_format = "0.0" if "%" in str(encabezados[i - 1]) else FORMATO_PESOS
                 elif isinstance(v, date):
                     c.number_format = "dd/mm/yyyy"
+        for i, texto in enumerate(pie[0] if pie else (), start=len(filas) + 3):
+            ws.cell(row=i, column=1, value=texto)
         for i, enc in enumerate(encabezados, start=1):
             letra = get_column_letter(i)
             ancho = max([len(str(enc))] + [len(str(f[i - 1])) for f in filas[:200] if i - 1 < len(f)])
@@ -190,6 +192,69 @@ def informe_pdf(empresa, titulo, subtitulo, columnas, filas, orientacion="P", no
         pdf.set_font("helvetica", "", 8)
         for n in notas:
             pdf.multi_cell(ancho_total, 4, _latin1(n))
+    return bytes(pdf.output())
+
+
+def desprendible_pdf(empresa, n, mes) -> bytes:
+    """Desprendible de la nómina de un empleado en un mes, para entregárselo."""
+    e = n.empleado
+    filas = [[f"Salario ({n.dias} días)", n.salario, ""]] + [[l.nombre, l.valor, ""] for l in n.lineas]
+    filas += [["Salud del trabajador", "", n.salud], ["Pensión del trabajador", "", n.pension]]
+    filas += [[x.nombre, "", x.valor] for x in n.descuentos]
+    filas += [{"celdas": ["Total", n.devengado, n.deducciones], "estilo": "grupo"},
+              {"celdas": ["Neto a pagar", n.neto, ""], "estilo": "total"}]
+    notas = []
+    if n.pago_fecha:
+        banco = f" desde {n.pago_banco.nombre}" if n.pago_banco else ""
+        notas.append(f"Pagado el {fecha(n.pago_fecha)}{banco}: {pesos(n.pago_valor)}.")
+    notas.append("Comprobante interno de pago. No es un documento de nómina electrónica.")
+    cargo = f" · {e.cargo}" if e.cargo else ""
+    return informe_pdf(empresa, f"Desprendible de nómina - {mes}", f"{e.nombre} · Documento {e.documento}{cargo}",
+                       [("Concepto", 106, "L"), ("Devengado", 45, "R"), ("Deducciones", 45, "R")], filas, notas=notas)
+
+
+def certificacion_gestor_pdf(empresa, c, desde, hasta) -> bytes:
+    """Borrador de la certificación del socio gestor (parágrafo 1 del art. 18 E.T.) con los datos registrados. Lo que no
+    se ha escrito queda en blanco para llenarlo a mano: el documento solo vale con las firmas del gestor."""
+    k, gestor, blanco = c.contrato, c.contrato.gestor, "_" * 24
+    pdf = _Informe({"nombre": gestor.nombre, "nit": gestor.nit_completo, "ciudad": gestor.ciudad}, "Certificación del socio gestor",
+                   f"Cuentas en participación · {fecha(desde)} a {fecha(hasta)}")
+    pdf.add_page()
+
+    def parrafo(texto):
+        pdf.set_font("helvetica", "", 10)
+        pdf.multi_cell(0, 5.5, _latin1(texto), new_x="LMARGIN", new_y="NEXT")
+        pdf.ln(3)
+
+    parrafo(f"{gestor.nombre}, con NIT {gestor.nit_completo}, socio gestor del contrato de cuentas en participación "
+            f"\"{k.nombre}\", certifica a {empresa['nombre']}, con NIT {empresa['nit']}, en su calidad de partícipe, la "
+            f"siguiente información del contrato entre el {fecha(desde)} y el {fecha(hasta)}, de conformidad con el "
+            "parágrafo 1 del artículo 18 del Estatuto Tributario:")
+    porcentaje = f"{c.porcentaje.normalize():f} %".replace(".", ",") if c.porcentaje else None
+    filas = [("Ingresos del contrato en el periodo", c.ingresos_contrato), ("Costos del contrato en el periodo", c.costos_contrato),
+             ("Gastos del contrato en el periodo", c.gastos_contrato), ("Participación del partícipe", porcentaje),
+             ("Ingresos que corresponden al partícipe", c.valor)]
+    if c.retencion:
+        filas.append(("Retención en la fuente trasladada al partícipe", c.retencion))
+    for etiqueta, v in filas:
+        pdf.set_font("helvetica", "B" if etiqueta.startswith("Ingresos que") else "", 10)
+        pdf.cell(125, 7, _latin1(etiqueta), border="B")
+        pdf.cell(0, 7, _latin1(blanco if v is None else pesos(v) if isinstance(v, Decimal) else v), border="B", align="R",
+                 new_x="LMARGIN", new_y="NEXT")
+    pdf.ln(5)
+    parrafo("Los valores se tomaron de la contabilidad del socio gestor, que facturó las operaciones a su nombre.")
+    parrafo(f"Fecha de expedición: {fecha(c.fecha_emision) if c.fecha_emision else blanco}")
+    pdf.ln(14)
+    y = pdf.get_y()
+    for x, cargo, documento in ((pdf.l_margin, "Representante legal del socio gestor", "Documento:"),
+                                (pdf.l_margin + 100, "Contador público o revisor fiscal", "Tarjeta profesional:")):
+        for i, renglon in enumerate(("_" * 38, cargo, "Nombre:", documento)):
+            pdf.set_xy(x, y + 6 * i)
+            pdf.cell(90, 6, _latin1(renglon))
+    pdf.set_xy(pdf.l_margin, y + 34)
+    pdf.set_font("helvetica", "I", 8)
+    pdf.multi_cell(0, 4, _latin1("Borrador preparado por el partícipe para revisión del socio gestor. Antes de firmar, compare los "
+                                 "valores con la contabilidad del gestor. Sin las firmas no es una certificación."))
     return bytes(pdf.output())
 
 

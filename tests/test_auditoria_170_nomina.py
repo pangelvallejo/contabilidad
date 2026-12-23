@@ -489,8 +489,8 @@ def test_empleado_negativo_o_repetido(cliente_web, s):
 def test_subsidio_se_ajusta_con_los_dias(cliente_web, s):
     _empleado(cliente_web, s, salario="2.000.000")
     cliente_web.post("/nomina/nuevo", data={"periodo": "2026-03"})
-    n = _nominas(s)[UNO[0]]
-    cliente_web.post("/nomina/2026-03", data={"accion": "auxilio", "nomina_id": n.id})
+    n = _nominas(s)[UNO[0]]  # la nómina nueva ya trae el subsidio
+    assert [(l.valor, l.descripcion) for l in n.lineas] == [(D("249095"), "Subsidio de transporte 30 días")]
     cliente_web.post("/nomina/2026-03", data={"accion": "editar", "nomina_id": n.id, "dias": 20, "salario": "1.333.333",
                                               "salud": "53.400", "pension": "53.400"})
     assert [(l.valor, l.descripcion) for l in _nominas(s)[UNO[0]].lineas] == [(D("166063"), "Subsidio de transporte 20 días")]
@@ -545,7 +545,8 @@ def test_neto_que_cambia_despues_del_pago(cliente_web, s):
     todos = {"accion": "pagar_todos", "fecha": "2026-03-31", "banco_id": _banco(s).id}
     cliente_web.post("/nomina/2026-03", data=todos)
     assert ">Pagada<" in cliente_web.get("/nomina/?anio=2026").get_data(as_text=True)
-    cliente_web.post("/nomina/2026-03", data={"accion": "auxilio", "nomina_id": n.id})
+    cliente_web.post("/nomina/2026-03", data={"accion": "agregar", "nomina_id": n.id, "concepto": "bonificacion",
+                                              "valor": "249.095"})
     html = cliente_web.get("/nomina/?anio=2026").get_data(as_text=True)
     assert ">Pagada<" not in html and "Saldo por pagar $ 249.095" in html
     html = cliente_web.post("/nomina/2026-03", data=todos, follow_redirects=True).get_data(as_text=True)

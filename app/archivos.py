@@ -6,7 +6,7 @@ from pathlib import Path
 
 from . import config
 
-EXTENSIONES_PERMITIDAS = {".xml", ".pdf", ".png", ".jpg", ".jpeg", ".heic", ".webp", ".zip"}
+EXTENSIONES_PERMITIDAS = {".xml", ".pdf", ".png", ".jpg", ".jpeg", ".heic", ".webp", ".zip", ".csv", ".xlsx", ".txt"}
 
 
 def _ascii(texto: str) -> str:
@@ -29,8 +29,15 @@ def guardar(carpeta: str, nombre: str, contenido: bytes) -> str:
         raise ValueError(f"Tipo de archivo no permitido: {ext or 'sin extensión'}")
     destino = config.ADJUNTOS_DIR / carpeta / datetime.now().strftime("%Y-%m")
     destino.mkdir(parents=True, exist_ok=True)
-    final = destino / f"{datetime.now().strftime('%d%H%M%S%f')}_{nombre_seguro(nombre)}"
-    final.write_bytes(contenido)
+    marca, n = datetime.now().strftime("%d%H%M%S%f"), 1
+    while True:  # el reloj de Windows avanza a saltos: dos archivos seguidos del mismo nombre no se pueden pisar
+        final = destino / f"{marca}{f'_{n}' if n > 1 else ''}_{nombre_seguro(nombre)}"
+        try:
+            with open(final, "xb") as f:
+                f.write(contenido)
+            break
+        except FileExistsError:
+            n += 1
     return final.relative_to(config.ADJUNTOS_DIR).as_posix()
 
 

@@ -1,0 +1,2 @@
+{# Aviso cuando la UVT del año es la de otro. Requiere `anio` y `uvt_de` (parametros.uvt_provisional) #}
+{% if uvt_de %}<div class="mensaje adv">Calculado con la UVT de {{ uvt_de }}: la de {{ anio }} no está confirmada. <a href="/configuracion/anio/{{ anio }}">Confirmar los valores de {{ anio }}</a>.</div>{% endif %}

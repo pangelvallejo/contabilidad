@@ -4,33 +4,44 @@
 {% block contenido %}
 <div class="encabezado">
   <div><h1>Calendario tributario</h1>
-    <p class="sub">Fechas para NIT terminado en 7 según el Decreto 2229 de 2023. Edítelas si cambian; el tablero avisa 30 días antes.</p></div>
+    <p class="sub">Fechas calculadas por el programa{% if nit %} para NIT terminado en {{ nit[-1] }}{% endif %}; confírmelas cuando la DIAN publique el calendario de cada año. El tablero avisa 30 días antes.</p></div>
 </div>
 {% include "impuestos/_ciclo.html" %}
-{% set todos = vencimientos|list %}
-<form class="tarjeta tabla-scroll" method="post">
-  {# Enter en un campo usa el primer botón del formulario: debe ser «guardar», no la papelera de la primera fila #}
-  <button class="solo-enter" name="accion" value="guardar" tabindex="-1" aria-hidden="true">Guardar cambios</button>
+{% macro tabla(filas, dian) %}
   <table class="calendario">
     <thead><tr><th>Estado</th><th>Obligación</th><th>Fecha</th><th class="centro">Cumplido</th><th>Notas</th><th class="acc"></th></tr></thead>
     {# Primero lo pendiente por fecha y al final lo cumplido #}
-    {% for v in (todos|rejectattr('cumplido')|list) + (todos|selectattr('cumplido')|list) %}
+    {% for v in (filas|rejectattr('cumplido')|list) + (filas|selectattr('cumplido')|list) %}
     {% set dias = (v.fecha - hoy).days %}
     <tr{% if v.cumplido %} class="cumplido"{% endif %}>
       {% set tp = (pagos_2593 or {}).get(v.id) %}
       <td class="nowrap">{% if tp and tp[1] > 0 and tp[1] < tp[0] %}<span class="etiqueta adv" title="Pagado {{ tp[1]|pesos }} de {{ tp[0]|pesos }}">Parcial · falta {{ (tp[0] - tp[1])|pesos }}</span>
         {% elif v.cumplido and tp and tp[0] > 0 and tp[1] <= 0 %}<span class="etiqueta Nota" title="Marcado a mano: no hay un pago de este recibo registrado en el programa">Marcado cumplido</span>
         {% elif v.cumplido %}<span class="etiqueta ok">Cumplido</span>
+        {% elif v in pagadas %}<span class="etiqueta ok" title="Pagadas en Nómina, Prestaciones sociales">Pagado</span>
         {% elif dias < 0 %}<span class="etiqueta crit">Vencido</span>
         {% elif dias == 0 %}<span class="etiqueta adv">Hoy</span>
         {% else %}<span class="etiqueta {{ 'adv' if dias <= 30 else 'Nota' }}">En {{ dias|plural('día') }}</span>{% endif %}</td>
-      <td class="nowrap">{{ v.obligacion }}{% if v.periodo %} · {{ v.periodo[:1]|lower }}{{ v.periodo[1:] }}{% endif %}</td>
+      <td class="nowrap">{{ v.obligacion }}{% if v.periodo %} · {{ v.periodo[:1]|lower }}{{ v.periodo[1:] }}{% endif %}
+        {% if v.estado == 'calculada' and dian and not v.cumplido %}<div class="calculada"><span class="etiqueta info" title="{{ v.norma or '' }}">Calculada: confirme en el calendario de la DIAN</span> <button class="peq sutil" name="confirmar" value="{{ v.id }}" title="La fecha es la que publicó la DIAN: deja de aparecer como calculada">Confirmar</button></div>{% endif %}
+        {% if v.norma and v.notas and not v.cumplido %}<div class="nota">{{ v.notas }}</div>{% endif %}</td>
       <td><input type="date" name="fecha_{{ v.id }}" value="{{ v.fecha.isoformat() }}" style="width:150px"></td>
       <td class="centro"><input type="checkbox" name="cumplido_{{ v.id }}" {{ 'checked' if v.cumplido }} aria-label="Cumplido" title="Marcar como cumplido"></td>
-      <td class="nota nombre" style="max-width:10rem" title="{{ v.notas or '' }}">{{ v.notas or '' }}</td>
+      <td class="nota nombre" style="max-width:10rem" title="{{ v.notas or '' }}">{{ (v.notas or '') if not v.norma or v.cumplido }}</td>
       <td class="acc"><button class="btn-icono" name="eliminar" value="{{ v.id }}" aria-label="Eliminar" title="Eliminar este vencimiento" data-confirmar="¿Eliminar este vencimiento?">{{ papelera() }}</button></td></tr>
     {% endfor %}
   </table>
+{% endmacro %}
+{% if not nit %}<div class="mensaje adv">Escriba el NIT en <a href="/configuracion/">Configuración</a> para calcular las fechas de cada año.</div>{% endif %}
+<form class="tarjeta tabla-scroll" method="post">
+  {# Enter en un campo usa el primer botón del formulario: debe ser «guardar», no la papelera de la primera fila #}
+  <button class="solo-enter" name="accion" value="guardar" tabindex="-1" aria-hidden="true">Guardar cambios</button>
+  <h2>Impuestos</h2>
+  {{ tabla(impuestos, true) }}
+  {% if otros %}<h2 class="separado">Laborales y societarias</h2>
+  {{ tabla(otros, false) }}{% endif %}
+  {% if pila %}<p class="nota"><b>PILA</b>, último día para pagar con NIT terminado en {{ nit[-2:] }}: {% for f in pila %}<span class="nowrap">{{ f|fecha }}</span>{{ ' · ' if not loop.last }}{% endfor %}. El tablero la recuerda diez días antes si no se ha registrado la planilla.</p>{% endif %}
+  <p class="nota">Registro Único de Beneficiarios (RUB): revise cada trimestre si cambiaron los beneficiarios finales. No se calcula una fecha límite.</p>
   <div class="botonera"><button class="primario" name="accion" value="guardar">Guardar cambios</button></div>
 </form>
 <details class="tarjeta agregar-vencimiento">
@@ -43,6 +54,14 @@
       <div class="campo ancho"><label>Notas</label><input name="notas"></div>
     </div>
     <div class="botonera"><button name="accion" value="agregar">Agregar</button></div>
+  </form>
+</details>
+<details class="tarjeta agregar-vencimiento">
+  <summary>Día cívico de abril</summary>
+  <form method="post">
+    <p class="nota">El tercer viernes de abril es día cívico (Decreto 500 de 2024). En 2026 la DIAN no lo contó como hábil y corrió los plazos siguientes. Con la casilla marcada, la nota de la declaración SIMPLE indica esa fecha; la que se avisa es siempre la más temprana. No afecta la PILA ni las fechas laborales.</p>
+    <label class="check"><input type="checkbox" name="dia_civico" {{ 'checked' if dia_civico }}> La DIAN no cuenta el día cívico como hábil</label>
+    <div class="botonera"><button name="accion" value="dia_civico">Guardar</button></div>
   </form>
 </details>
 {% endblock %}

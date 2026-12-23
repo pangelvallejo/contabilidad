@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+{% block titulo %}Pago de {{ nombre|lower }}{% endblock %}
+{% block migas %}<a href="/nomina/prestaciones?anio={{ anio }}">Prestaciones sociales {{ anio }}</a> › Registrar pago{% endblock %}
+{% block contenido %}
+<div class="encabezado">
+  <div><h1>{{ nombre }} {{ anio }}{% if semestre %}, {{ semestre }}.º semestre{% endif %}</h1>
+    <p class="sub">{{ e.nombre }}{% if r %} · causado {{ r.causado|pesos }}, pagado {{ r.pagado|pesos }}, pendiente {{ r.pendiente|pesos }}{% endif %}</p></div>
+</div>
+{% if concepto == 'cesantias' %}<div class="mensaje info">{{ aviso_cesantias }}</div>
+{% elif concepto == 'vacaciones' %}<div class="mensaje info">Use este pago solo para vacaciones compensadas en dinero. Las que el empleado disfruta ya van dentro del salario del mes.</div>{% endif %}
+<form method="post" enctype="multipart/form-data" class="tarjeta">
+  <input type="hidden" name="empleado_id" value="{{ e.id }}"><input type="hidden" name="concepto" value="{{ concepto }}"><input type="hidden" name="anio" value="{{ anio }}">{% if semestre %}<input type="hidden" name="semestre" value="{{ semestre }}">{% endif %}
+  <div class="campos">
+    <div><label>Fecha del pago</label><input type="date" name="fecha" required value="{{ v.get('fecha') or hoy }}"></div>
+    <div><label>Banco</label><select name="banco_id">{% for b in bancos %}<option value="{{ b.id }}" {{ 'selected' if v.get('banco_id') == b.id|string }}>{{ b.nombre }}</option>{% endfor %}</select></div>
+    <div><label>Valor pagado</label><div class="pesos"><input class="n" name="valor" required inputmode="decimal" value="{{ v.get('valor') or (r.pendiente|entrada if r else '') }}"></div></div>
+    {% if concepto == 'cesantias' %}
+    <div><label>Pagado a</label><select name="destino" id="destino"><option value="fondo">Fondo de cesantías</option><option value="directo" {{ 'selected' if v.get('destino') == 'directo' }}>Directamente al trabajador</option></select></div>
+    <div data-destino="fondo"><label>Fondo</label><select name="fondo_id" id="fondo"><option value="">Elija el fondo</option>{% for t in fondos %}<option value="{{ t.id }}" {{ 'selected' if (v.get('fondo_id') or fondo_id|string) == t.id|string }}>{{ t.nombre }} ({{ t.nit }})</option>{% endfor %}<option value="nuevo" {{ 'selected' if v.get('fondo_id') == 'nuevo' }}>+ Otro fondo…</option></select></div>
+    <div data-destino="nuevo"><label>NIT del fondo</label><input name="nuevo_nit" value="{{ v.get('nuevo_nit', '') }}"></div>
+    <div data-destino="nuevo"><label>Nombre del fondo</label><input name="nuevo_nombre" value="{{ v.get('nuevo_nombre', '') }}"></div>
+    <div class="campo ancho" data-destino="directo"><label>Motivo del pago directo</label><input name="motivo" maxlength="200" value="{{ v.get('motivo', '') }}" placeholder="Ej. terminación del contrato"></div>
+    {% endif %}
+    <div><label>Soporte{% if concepto == 'cesantias' %} <span data-destino="fondo">(opcional)</span>{% else %} (opcional){% endif %}</label><input type="file" name="soporte" accept=".pdf,.png,.jpg,.jpeg,.webp,.heic,.zip"></div>
+  </div>
+  {% if tope %}<label class="check"><input type="checkbox" name="mover_bloqueo" {{ 'checked' if v.get('mover_bloqueo') }}> Permitir una fecha de pago bloqueada (hasta el {{ tope|fecha }})</label>{% endif %}
+  <div class="botonera"><button class="primario">Registrar pago</button><a class="btn" href="/nomina/prestaciones?anio={{ anio }}">Cancelar</a></div>
+  {% if r %}<details class="nota como"><summary>Cómo se calculó</summary><p>{{ r.formula }} = {{ r.causado|pesos }}.{% for x in r.notas %} {{ x }}{% endfor %}</p></details>{% endif %}
+</form>
+{% endblock %}
+{% block scripts %}{% if concepto == 'cesantias' %}
+<script>
+const destino = document.getElementById('destino'), fondo = document.getElementById('fondo');
+const ver = () => document.querySelectorAll('[data-destino]').forEach(x => {
+  const d = x.dataset.destino;
+  x.hidden = d === 'nuevo' ? !(destino.value === 'fondo' && fondo.value === 'nuevo') : d !== destino.value;
+});
+destino.addEventListener('change', ver); fondo.addEventListener('change', ver); ver();
+</script>
+{% endif %}{% endblock %}

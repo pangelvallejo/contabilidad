@@ -6,7 +6,7 @@
 {% set periodo = 'de todos los años' if todos else anio %}
 <div class="encabezado">
   <div><h1>{{ 'Cuentas por pagar' if request.args.get('por_pagar') else 'Gastos' }} {{ periodo }}</h1>
-    <p class="sub">Compras y gastos con su IVA descontable.</p></div>
+    <p class="sub">Compras y gastos con su IVA descontable. <a href="/gastos/duplicados">Buscar gastos repetidos</a></p></div>
   <div class="acciones">
     <a class="btn primario" href="/gastos/importar">{{ subir() }}Importar XML</a>
     <a class="btn" href="/gastos/nuevo">Registrar gasto</a>

@@ -17,46 +17,32 @@ import json
 from dataclasses import dataclass, field
 from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
 
-from . import config as cfg
-from . import contab
-from .models import CERO, Empleado, LineaPila, NominaEmpleado, PlanillaPila, Tercero, fin_de_mes
+from . import contab, parametros
+from .models import CERO, Empleado, LineaNomina, LineaPila, NominaEmpleado, PlanillaPila, Tercero, fin_de_mes
 
 TOPE_IBC = 25               # salarios mínimos (Ley 100 de 1993, art. 18)
 MINIMO_INTEGRAL = 13        # salarios mínimos: diez más el factor prestacional del 30 % (art. 132 CST)
 PARTE_INTEGRAL = Decimal("0.7")
 TOLERANCIA = Decimal(100)   # pesos: el IBC se aproxima y al llevarlo a 30 días la diferencia crece
+# Novedades de la PILA en que el trabajador no presta el servicio: por esos días no hay subsidio de transporte
+AUSENCIAS = {"VAC", "IGE", "LMA", "IRL"}
 TIPOS_DOC = {"CC": "13", "CE": "22", "TI": "12", "RC": "11", "PA": "41", "PE": "47", "PT": "48", "CD": "42"}
 # Entidades que la planilla trae sin NIT
 PARAFISCALES = {"sena": ("899999034", "1", "SERVICIO NACIONAL DE APRENDIZAJE SENA"),
                 "icbf": ("899999239", "2", "INSTITUTO COLOMBIANO DE BIENESTAR FAMILIAR ICBF")}
 
 
-def _anio_con_valor(session, clave, tabla, anio):
-    """Año cuyo valor se usa: el pedido o, si no se ha registrado, el último anterior conocido (o el primero)."""
-    from .models import Config
-    conocidos = set(tabla) | {int(c[len(clave) + 1:]) for (c, v) in session.query(Config.clave, Config.valor)
-                              .filter(Config.clave.like(f"{clave}!_%", escape="!")) if v and c[len(clave) + 1:].isdigit()}
-    return max((a for a in conocidos if a <= anio), default=min(conocidos))
-
-
-def _anual(session, clave, tabla, anio):
-    anio = _anio_con_valor(session, clave, tabla, anio)
-    valor = contab.config(session, f"{clave}_{anio}")
-    return contab.d(valor) if valor else Decimal(tabla[anio])
-
-
 def smmlv(session, anio):
-    return _anual(session, "smmlv", cfg.SMMLV, anio)
+    return parametros.valor(session, "smmlv", anio)[0]
 
 
 def auxilio_transporte(session, anio):
-    return _anual(session, "auxilio_transporte", cfg.AUXILIO_TRANSPORTE, anio)
+    return parametros.valor(session, "auxilio_transporte", anio)[0]
 
 
 def valores_provisionales(session, anio):
     """Año de donde se toman el salario mínimo y el subsidio cuando los de `anio` no se han registrado, o None."""
-    usados = {_anio_con_valor(session, "smmlv", cfg.SMMLV, anio),
-              _anio_con_valor(session, "auxilio_transporte", cfg.AUXILIO_TRANSPORTE, anio)}
+    usados = {parametros.valor(session, clave, anio)[2] for clave in ("smmlv", "auxilio_transporte")}
     return min(usados) if usados != {anio} else None
 
 
@@ -65,9 +51,17 @@ def _auxilio_de(session, periodo, dias):
     return (base * Decimal(min(dias, 30)) / Decimal(30)).quantize(Decimal("1"), ROUND_HALF_UP)
 
 
+def dias_de_vacaciones(session, n):
+    """Días de vacaciones disfrutadas en el mes: los que escribió el usuario o, si no, los que marca la PILA."""
+    if n.dias_vacaciones is not None or not n.planilla_id:
+        return n.dias_vacaciones or 0
+    a = aporte_de(session, n)
+    return a.vacaciones if a is not None and a.parcial else 0
+
+
 def valor_auxilio(session, nomina):
     """Subsidio de transporte del mes, proporcional a los días trabajados."""
-    return _auxilio_de(session, nomina.periodo, nomina.dias)
+    return _auxilio_de(session, nomina.periodo, nomina.dias_auxilio)
 
 
 def texto_auxilio(dias):
@@ -75,20 +69,39 @@ def texto_auxilio(dias):
 
 
 def ajustar_auxilio(session, n, dias_antes):
-    """Si cambian los días del mes, el subsidio de transporte que calculó el programa se recalcula; el que el usuario
-    escribió a mano no se toca."""
-    if dias_antes == n.dias:
+    """Si cambian los días con subsidio de transporte (`dias_antes`: los que había), el que calculó el programa se
+    recalcula; el que el usuario escribió a mano no se toca."""
+    if dias_antes == n.dias_auxilio:
         return
     for l in n.lineas:
         if (l.concepto == "auxilio_transporte" and l.descripcion == texto_auxilio(dias_antes)
                 and l.valor == _auxilio_de(session, n.periodo, dias_antes)):
-            l.valor, l.descripcion = valor_auxilio(session, n), texto_auxilio(n.dias)
+            l.valor, l.descripcion = valor_auxilio(session, n), texto_auxilio(n.dias_auxilio)
 
 
 def tiene_derecho_auxilio(session, nomina):
-    """Hasta dos salarios mínimos (Ley 15 de 1959, art. 2)."""
-    base = nomina.empleado.salario or nomina.salario
-    return base <= 2 * smmlv(session, int(nomina.periodo[:4]))
+    """Hasta dos salarios mínimos, inclusive (Ley 15 de 1959, art. 2): cuentan el salario de la ficha y lo que devengó en
+    el mes, llevado a 30 días."""
+    tope, e = 2 * smmlv(session, int(nomina.periodo[:4])), nomina.empleado
+    del_mes = nomina.salario * 30 / min(nomina.dias, 30) if nomina.dias else nomina.salario
+    return not e.salario_integral and (e.salario or CERO) <= tope and del_mes <= tope + TOLERANCIA
+
+
+def falta_auxilio(session, n):
+    """¿Tiene derecho al subsidio de transporte del mes y todavía no está en la nómina?"""
+    return (not (n.sin_auxilio or n.pago_fecha) and n.empleado.con_auxilio and n.salario > 0 and n.dias_auxilio > 0
+            and tiene_derecho_auxilio(session, n) and not any(l.concepto == "auxilio_transporte" for l in n.lineas))
+
+
+def agregar_auxilio(session, n):
+    """Agrega el subsidio de transporte a una nómina recién creada. Con los valores del año sin registrar no lo agrega:
+    quedaría con los de otro año. ¿Lo agregó?"""
+    if not falta_auxilio(session, n) or valores_provisionales(session, int(n.periodo[:4])):
+        return False
+    n.lineas.append(LineaNomina(concepto="auxilio_transporte", valor=valor_auxilio(session, n),
+                                descripcion=texto_auxilio(n.dias_auxilio), automatica=True))
+    session.flush()
+    return True
 
 
 def _techo_100(v):
@@ -133,6 +146,7 @@ def crear_a_mano(session, empleado, periodo):
                        origen="manual")
     session.add(n)
     session.flush()
+    agregar_auxilio(session, n)
     contab.contabilizar_nomina(session, n)
     return n
 
@@ -188,6 +202,8 @@ class Aporte:
     tipo_doc: str = "CC"
     ibc: Decimal = CERO                 # devengado: sin los registros de licencia no remunerada
     dias: int = 0
+    ausencias: int = 0                  # de esos días, los de vacaciones, incapacidad o licencia remunerada
+    vacaciones: int = 0                 # y los de vacaciones (o licencia remunerada: la PILA las marca igual)
     salud: Decimal = CERO               # parte del trabajador
     pension: Decimal = CERO             # parte del trabajador, con solidaridad y voluntario
     sln_ibc: Decimal = CERO
@@ -198,6 +214,16 @@ class Aporte:
     @property
     def vacio(self):
         return not (self.ibc or self.salud or self.pension or self.sln_ibc)
+
+    @property
+    def parcial(self):
+        """¿La ausencia es solo de una parte del mes? Marcada en todo el mes no se sabe si fueron todos los días o si el
+        operador puso la marca en el único registro: se avisa y no se descuenta nada."""
+        return self.ausencias < self.dias
+
+    @property
+    def sin_auxilio(self):
+        return self.ausencias if self.parcial else 0
 
 
 def _ibc_corregido(ibc, pension, salud, ibc_antes, pension_antes):
@@ -238,7 +264,10 @@ def _sumar_planilla(res, p, documento=None):
             a.sln_dias += signo * dias_c
         else:
             a.ibc += signo * ibc
-            dias[doc] = dias.get(doc, 0) + signo * dias_c
+            novedades = set(c.get("novedades") or [])
+            fila = dias.setdefault(doc, [0, 0, 0])  # días, de ellos ausencias y de ellos vacaciones
+            for i, cuenta in enumerate((True, novedades & AUSENCIAS, "VAC" in novedades)):
+                fila[i] += signo * dias_c if cuenta else 0
         a.salud += signo * salud
         a.pension += signo * pension
         for sub, codigo, valor in (("salud", c.get("eps"), salud), ("pension", c.get("afp"), pension)):
@@ -246,11 +275,12 @@ def _sumar_planilla(res, p, documento=None):
             a.terceros[clave] = a.terceros.get(clave, CERO) + signo * valor
         if p not in a.planillas:
             a.planillas.append(p)
-    for doc, d_ in dias.items():
+    for doc, fila in dias.items():
         a = res[doc]
         # Una corrección sin registro anterior repite los días que ya trajo la planilla ordinaria
         repetidos = p.tipo == "N" and not any(c.get("correccion") for c in p.cotizantes)
-        a.dias = min(max(a.dias, d_) if repetidos else a.dias + d_, 30)
+        a.dias, a.ausencias, a.vacaciones = (min(max(v, d_) if repetidos else v + d_, 30) for v, d_ in
+                                             zip((a.dias, a.ausencias, a.vacaciones), fila))
 
 
 def aportes_del_mes(session, periodo, documento=None, sin=None):
@@ -343,7 +373,19 @@ def salario_del_mes(session, e, a, periodo):
 def avisos_de(session, n):
     """Avisos sobre el salario de una nómina que salió de la PILA (se muestran en la pantalla del mes)."""
     a = aporte_de(session, n) if n.planilla_id else None
-    return salario_del_mes(session, n.empleado, a, n.periodo)[2] if a else []
+    return salario_del_mes(session, n.empleado, a, n.periodo)[2] + aviso_ausencias(n, a) if a else []
+
+
+def aviso_ausencias(n, a):
+    """Días de vacaciones, incapacidad o licencia que trae la PILA, mientras la nómina esté sin pagar."""
+    if n.pago_fecha or not a.ausencias or not any(l.concepto == "auxilio_transporte" for l in n.lineas):
+        return []
+    if a.parcial and n.dias_sin_auxilio == a.ausencias:
+        return []  # ya se descontaron y se ven en «Días sin subsidio»
+    cuantos = f"{a.ausencias} día(s)" if a.parcial else "el mes completo"
+    return [f"{n.empleado.nombre}: la PILA marca {cuantos} con vacaciones, incapacidad o licencia, y por esos días no se "
+            f"paga subsidio de transporte. La nómina lo tiene por {n.dias_auxilio} días: si no es correcto, escriba los "
+            "«Días sin subsidio» en «Pago y ajustes»."]
 
 
 def salario_segun_pila(session, n):
@@ -361,10 +403,11 @@ def _valores(session, e, a, periodo):
     return salario_del_mes(session, e, a, periodo)[0], a.salud, a.pension
 
 
-def _aplicar(session, n, a, antes=None):
+def _aplicar(session, n, a, antes=None, reponer=False):
     """Lleva a la nómina lo que dicen las planillas. Si el usuario la había ajustado, conserva su ajuste y solo suma la
-    diferencia entre lo que decían antes las planillas y lo que dicen ahora."""
-    dias = n.dias
+    diferencia entre lo que decían antes las planillas y lo que dicen ahora. `reponer`: también los días sin subsidio que
+    haya escrito el usuario."""
+    dias = n.dias_auxilio
     nuevos = _valores(session, n.empleado, a, n.periodo)
     if n.ajustada:
         previos = _valores(session, n.empleado, antes, n.periodo)
@@ -373,6 +416,9 @@ def _aplicar(session, n, a, antes=None):
     else:
         n.salario, n.salud, n.pension = nuevos
         n.dias = a.dias or (30 if a.ibc else 0)
+    a_mano = any(l.concepto == "auxilio_transporte" and not l.automatica for l in n.lineas)
+    if not (n.pago_fecha or a_mano) and (reponer or (n.dias_sin_auxilio or 0) == (antes.sin_auxilio if antes else 0)):
+        n.dias_sin_auxilio = a.sin_auxilio
     n.planilla_id = a.planillas[0].id
     session.flush()
     ajustar_auxilio(session, n, dias)
@@ -443,7 +489,8 @@ def desde_pila(session, planilla, avisos=None, recien_creados=None):
             session.add(n)
         elif n.planilla_id is None:
             n.origen = "manual"
-            n.previo = json.dumps({k: str(getattr(n, k)) for k in ("dias", "salario", "salud", "pension")})
+            n.previo = json.dumps({k: str(getattr(n, k) or 0)
+                                   for k in ("dias", "salario", "salud", "pension", "dias_sin_auxilio")})
         elif planilla.tipo != "N":
             avisos.append(f"{e.nombre} ya estaba en otra planilla de {periodo}: se sumó lo que agrega la "
                           f"{planilla.numero}. Revise la nómina del mes.")
@@ -452,6 +499,9 @@ def desde_pila(session, planilla, avisos=None, recien_creados=None):
             e.salario = salario_del_mes(session, e, a, periodo)[1]
         avisos += salario_del_mes(session, e, a, periodo)[2]
         _aplicar(session, n, a, antes.get(doc))
+        if nueva and agregar_auxilio(session, n):
+            contab.contabilizar_nomina(session, n, a)
+        avisos += aviso_ausencias(n, a)
         res.append(n)
     return res
 
@@ -462,7 +512,7 @@ def recalcular(session, n):
     if a is None:
         raise ValueError("Ese empleado no está en ninguna planilla de este mes.")
     n.ajustada = False
-    _aplicar(session, n, a)
+    _aplicar(session, n, a, reponer=True)
 
 
 def quitar_pila(session, planilla):
@@ -483,14 +533,15 @@ def quitar_pila(session, planilla):
         if doc in sin:
             _aplicar(session, n, sin[doc], ahora.get(doc))
             continue
-        if n.origen != "manual" and not (n.lineas or n.descuentos or n.pago_fecha):
+        agregadas = [l for l in n.lineas if not l.automatica]  # el subsidio que puso el programa se va con la nómina
+        if n.origen != "manual" and not (agregadas or n.descuentos or n.pago_fecha):
             contab.borrar_asientos(session, f"nomina:{n.id}")
             session.delete(n)
             borradas += 1
             continue
         if n.previo and not n.ajustada:
-            dias, previo = n.dias, json.loads(n.previo)
-            n.dias = int(previo["dias"])
+            dias, previo = n.dias_auxilio, json.loads(n.previo)
+            n.dias, n.dias_sin_auxilio = int(previo["dias"]), int(previo.get("dias_sin_auxilio", 0))
             n.salario, n.salud, n.pension = (Decimal(previo[k]) for k in ("salario", "salud", "pension"))
             ajustar_auxilio(session, n, dias)
         n.planilla_id, n.previo, n.ajustada, n.origen = None, None, False, "manual"

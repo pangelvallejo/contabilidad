@@ -4,10 +4,10 @@
 {% block contenido %}
 <div class="encabezado">
   <div><h1>Cuentas en participación {{ anio }}</h1>
-    <p class="sub">Ingresos que el socio gestor factura a su nombre y le certifica a usted. No generan IVA y sí pagan SIMPLE.</p></div>
+    <p class="sub">Su parte de los ingresos que el socio gestor factura a su nombre. No generan IVA y sí pagan SIMPLE.</p></div>
   <div class="acciones">
     {% include "_anio.html" %}
-    <a class="btn primario" href="/participacion/certificacion/nueva">Reconocer ingreso certificado</a>
+    <a class="btn primario" href="/participacion/certificacion/nueva">Reconocer ingreso</a>
     <a class="btn" href="/participacion/contrato/nuevo">Nuevo contrato</a>
     <a class="btn" href="{{ url_con(xlsx=1) }}">{{ descargar() }}Excel</a>
   </div>
@@ -34,14 +34,46 @@
     {% endfor %}
   </table>
   {% else %}
-  <div class="vacio"><b>Aún no hay contratos</b><span>Registre el contrato con el socio gestor para empezar a reconocer los ingresos que le certifica.</span>
+  <div class="vacio"><b>Aún no hay contratos</b><span>Registre el contrato con el socio gestor para empezar a reconocer los ingresos que le corresponden.</span>
     <a class="btn" href="/participacion/contrato/nuevo">Nuevo contrato</a></div>
   {% endif %}
 </div>
 
 {% set varios = contratos|length > 1 %}
+{% if sin_certificar %}
+<div class="tarjeta tabla-scroll" id="por-certificar">
+  <h2>Bimestres sin ingreso registrado</h2>
+  <table class="por-certificar">
+    {% for p in sin_certificar %}
+    <tr><td class="nowrap">{{ p.nombre|capitalize }}</td><td class="nombre" title="{{ p.contrato.nombre }}">{{ p.contrato.nombre }}</td>
+      <td>{% if p.sin_ingresos %}<span class="etiqueta Nota">sin ingresos</span>{% else %}<span class="etiqueta adv">falta</span>{% endif %}</td>
+      <td class="acc"><form method="post" action="/participacion/sin-ingresos" class="en-linea">
+        <input type="hidden" name="contrato" value="{{ p.contrato.id }}"><input type="hidden" name="anio" value="{{ p.anio }}"><input type="hidden" name="bimestre" value="{{ p.bimestre }}"><input type="hidden" name="volver" value="{{ anio }}">
+        {% if p.sin_ingresos %}<button class="btn peq sutil" name="accion" value="deshacer">Deshacer</button>
+        {% else %}<a class="btn peq" href="{{ p.enlace }}">Reconocer ingreso</a> <button class="btn peq sutil" name="accion" value="marcar" title="El contrato no tuvo ingresos en el periodo">Sin ingresos en este periodo</button>{% endif %}</form></td></tr>
+    {% endfor %}
+  </table>
+</div>
+{% endif %}
+
+{% if en_otro_bimestre %}
+<div class="tarjeta tabla-scroll" id="otro-bimestre">
+  <h2>Reconocidas en un bimestre distinto al certificado</h2>
+  <p class="nota">El ingreso va en el bimestre certificado, aunque el documento llegue después. Estas no se mueven solas: páselas si corresponde. Al pasarlas cambian los ingresos de ambos bimestres.</p>
+  <table class="por-certificar">
+    {% for c, esta, va, cerrado, permiso in en_otro_bimestre %}
+    <tr><td class="nowrap"><a href="/participacion/certificacion/{{ c.id }}">{{ c.referencia or 'Sin referencia' }}</a></td><td class="nombre" title="{{ c.contrato.nombre }}">{{ c.contrato.nombre }}</td>
+      <td class="n">{{ c.valor|pesos }}</td><td class="nowrap">está en {{ esta }}</td>
+      <td class="acc">{% if cerrado %}<span class="nota">el año está cerrado</span>{% else %}<form method="post" action="/participacion/certificacion/{{ c.id }}/pasar" class="en-linea"><input type="hidden" name="volver" value="{{ anio }}">
+        {% if permiso %}<label class="check"><input type="checkbox" name="mover_bloqueo"> Permitir cambiar un bimestre ya declarado o bloqueado</label>{% endif %}
+        <button class="btn peq">Pasar a {{ va }}</button></form>{% endif %}</td></tr>
+    {% endfor %}
+  </table>
+</div>
+{% endif %}
+
 <div class="tarjeta tabla-scroll">
-  <h2>Certificaciones del socio gestor</h2>
+  <h2>Ingresos reconocidos</h2>
   {% if varios %}<form class="filtros">
     <input type="hidden" name="anio" value="{{ anio }}">
     <div><label>Contrato</label><select name="contrato"><option value="">Todos</option>{% for k in contratos %}<option value="{{ k.id }}" {{ 'selected' if k.id == contrato_id }}>{{ k.nombre }}</option>{% endfor %}</select></div>
@@ -49,12 +81,12 @@
   </form>{% endif %}
   {% if certs %}
   <table class="certificaciones">
-    <thead><tr><th>Fecha</th><th>Certificación</th>{% if varios %}<th>Contrato</th>{% endif %}<th>Periodo certificado</th><th class="n">Ingresos del contrato</th><th class="n">%</th><th class="n">Ingreso reconocido</th><th class="n">Cobrado al 31/12</th><th class="n">Por cobrar al 31/12</th><th class="acc"></th></tr></thead>
+    <thead><tr><th title="Fecha en que se reconoce el ingreso">Fecha</th><th>Referencia</th>{% if varios %}<th>Contrato</th>{% endif %}<th>Periodo</th><th class="n">Ingresos del contrato</th><th class="n">%</th><th class="n">Ingreso reconocido</th><th class="n">Cobrado al 31/12</th><th class="n">Por cobrar al 31/12</th><th class="acc"></th></tr></thead>
     {% for c in certs %}
     <tr><td class="f">{{ c.fecha|fecha }}</td>
       <td class="nowrap"><a href="/participacion/certificacion/{{ c.id }}">{{ c.referencia or 'Sin referencia' }}</a>{% if c.soporte_archivo %} <a href="/archivo/{{ c.soporte_archivo }}" target="_blank" title="Ver la certificación">{{ clip('Certificación') }}</a>{% endif %}</td>
       {% if varios %}<td class="nombre" title="{{ c.contrato.nombre }}">{{ c.contrato.nombre }}</td>{% endif %}
-      <td class="nowrap">{% if c.periodo_desde or c.periodo_hasta %}{{ c.periodo_desde|fecha if c.periodo_desde }} – {{ c.periodo_hasta|fecha if c.periodo_hasta }}{% endif %}</td>
+      <td class="nowrap">{% if c.periodo_desde or c.periodo_hasta %}{{ c.periodo_desde|fecha if c.periodo_desde }} – {{ c.periodo_hasta|fecha if c.periodo_hasta }}{% endif %}{% if c.id in otro_bimestre %}<div class="nota" title="El ingreso quedó en un bimestre distinto al certificado">reconocido en {{ otro_bimestre[c.id] }}</div>{% endif %}</td>
       <td class="n">{{ c.ingresos_contrato|monto }}</td>
       <td class="n">{{ (c.porcentaje|string).rstrip('0').rstrip('.')|replace('.', ',') if c.porcentaje else '' }}</td>
       <td class="n">{{ c.valor|monto }}</td><td class="n">{{ cobrado[c.id]|monto }}</td>
@@ -64,11 +96,11 @@
     <tr class="total"><td colspan="{{ 6 if varios else 5 }}">Total</td><td class="n">{{ total_valor|monto(cero='$ 0') }}</td><td class="n">{{ total_cobrado|monto(cero='$ 0') }}</td><td class="n">{{ total_saldo|monto(cero='$ 0') }}</td><td></td></tr>
   </table>
   {% else %}
-  <div class="vacio"><b>No hay certificaciones en {{ anio }}</b><span>Cuando el socio gestor le envíe la certificación del periodo, reconózcala aquí.</span>
-    {% if contratos %}<a class="btn" href="/participacion/certificacion/nueva">Reconocer ingreso certificado</a>{% endif %}</div>
+  <div class="vacio"><b>No hay ingresos registrados en {{ anio }}</b><span>Al cerrar cada bimestre, escriba aquí lo que le corresponde según la contabilidad del gestor.</span>
+    {% if contratos %}<a class="btn" href="/participacion/certificacion/nueva">Reconocer ingreso</a>{% endif %}</div>
   {% endif %}
   <details class="nota como"><summary>Base legal y contabilización</summary>
-    <p>Contrato de cuentas en participación (arts. 507 a 514 del Código de Comercio). El socio gestor factura y declara el IVA; usted reconoce su parte con la certificación (art. 18 del Estatuto Tributario). Asiento: débito 138010 (por cobrar al gestor) y crédito 415510 (ingresos por cuentas en participación). En la exógena se reporta en el formato 1007, concepto 4001, a nombre del gestor; confírmelo con su contador.</p>
+    <p>Contrato de cuentas en participación (arts. 507 a 514 del Código de Comercio). El socio gestor factura y declara el IVA; usted reconoce su parte en el bimestre en que se ejecutó. El soporte es la certificación firmada por el gestor (art. 18 del Estatuto Tributario): el borrador se descarga al abrir cada ingreso. Asiento: débito 138010 (por cobrar al gestor) y crédito 415510 (ingresos por cuentas en participación). En la exógena se reporta en el formato 1007, concepto 4012, con el NIT del gestor; confírmelo con su contador.</p>
   </details>
 </div>
 {% endblock %}

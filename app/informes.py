@@ -48,7 +48,7 @@ PREFIJOS_FLUJO = [("5105", "empleados"), ("2370", "empleados"), ("238030", "empl
 # compra de contado es parte del pago al proveedor, no un impuesto pagado).
 ORIGEN_FLUJO = {"recaudo": "clientes", "otroingreso": "otros_ingresos", "gasto": "proveedores",
                 "pagogasto": "proveedores", "impuesto": "impuestos", "pagoparticipacion": "clientes", "pila": "empleados",
-                "pagonomina": "empleados"}
+                "pagonomina": "empleados", "pagoprestacion": "empleados"}
 ACTIVIDADES = [("operacion", "Actividades de operación"), ("inversion", "Actividades de inversión"),
                ("financiacion", "Actividades de financiación"), ("otros", "Otros movimientos")]
 

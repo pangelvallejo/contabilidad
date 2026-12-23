@@ -3,7 +3,7 @@ from datetime import date
 
 from flask import Blueprint, flash, redirect, render_template, request, url_for
 
-from .. import impuestos, planeacion
+from .. import impuestos, nomina, parametros, planeacion, prestaciones
 from ..db import Session
 from ..formato import pesos
 from . import anio_arg, explicar
@@ -17,7 +17,8 @@ def flujo_caja():
     meses = min(max(request.args.get("meses", type=int) or 6, 1), 24)
     filas, promedio = planeacion.flujo_de_caja(s, meses)
     return render_template("planeacion/flujo_caja.html", filas=filas, promedio=promedio, meses=meses,
-                           proyeccion=impuestos.proyeccion_anual(s, date.today().year))
+                           proyeccion=impuestos.proyeccion_anual(s, date.today().year),
+                           anio=date.today().year, uvt_de=parametros.uvt_provisional(s, date.today().year))
 
 
 @bp.route("/contabilidad/depreciaciones", methods=["GET", "POST"])
@@ -59,10 +60,14 @@ def cierre():
                 flash(f"El año {anio} ya estaba cerrado; no hay nada que hacer.", "info")
             else:
                 planeacion.causar_depreciaciones(s, date(anio, 12, 31), forzar=True)
+                _, sin_calcular = prestaciones.causar_anual(s, anio, omitir=bool(request.form.get("sin_prestaciones")))
                 impuestos.causar_simple_anual(s, anio)
                 resultado = planeacion.cerrar_anio(s, anio)
                 flash(f"Año {anio} cerrado. Resultado del ejercicio: {pesos(resultado)}. Contabilidad bloqueada "
                       f"hasta el 31/12/{anio}.", "ok")
+                if sin_calcular:
+                    flash("El año se cerró sin causar las prestaciones de: " + "; ".join(sin_calcular) + ". Si le faltan, "
+                          "complete la ficha, reabra el año y ciérrelo de nuevo.", "adv")
         except Exception as e:  # noqa: BLE001
             s.rollback()
             flash(f"No se pudo completar: {explicar(e)}", "error")
@@ -71,5 +76,10 @@ def cierre():
     from ..models import Asiento
     er = reportes.estado_resultados(s, date(anio, 1, 1), date(anio, 12, 31))
     hay_movimientos = s.query(Asiento.id).filter(Asiento.fecha.between(date(anio, 1, 1), date(anio, 12, 31))).first()
-    return render_template("planeacion/cierre.html", anio=anio, cerrado=planeacion.anio_cerrado(s, anio), er=er,
-                           dec=impuestos.declaracion_simple(s, anio), hay_movimientos=hay_movimientos is not None)
+    cerrado = planeacion.anio_cerrado(s, anio)
+    _, prestaciones_anio, sin_calcular = ([], 0, []) if cerrado else prestaciones.causacion(s, anio)
+    return render_template("planeacion/cierre.html", anio=anio, cerrado=cerrado, er=er,
+                           prestaciones=prestaciones_anio, sin_calcular=sin_calcular,
+                           valores_de=nomina.valores_provisionales(s, anio),
+                           dec=impuestos.declaracion_simple(s, anio), hay_movimientos=hay_movimientos is not None,
+                           uvt_de=None if cerrado else parametros.uvt_provisional(s, anio))

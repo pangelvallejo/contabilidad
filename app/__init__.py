@@ -15,16 +15,19 @@ warnings.filterwarnings("ignore", message=".*Decimal objects natively.*")
 # Si Windows bloquea Pillow, fpdf2 avisa que no podrá insertar imágenes: el programa no las usa.
 warnings.filterwarnings("ignore", message="Pillow could not be imported.*")
 
-VERSION = "1.7.1"
+VERSION = "1.8.0"
 
 
 def _reparaciones_al_actualizar(session):
     """Correcciones de datos que una versión nueva aplica una sola vez sobre bases de versiones anteriores."""
     from . import contab
     _corregir_fechas_2027(session)
+    _preparar_anio(session)
+    _releer_correos_bloqueados(session)
     _pasar_pila_a_causacion(session)
     _reparar_reversion_reteiva(session)
     _marcar_nc_proveedor_mal_a_credito(session)
+    _llenar_dv(session)
     if contab.config(session, "reparacion_reteiva") == "si":
         return
     try:
@@ -56,6 +59,64 @@ def _corregir_fechas_2027(session):
         print(f"[actualización] no se pudieron corregir las fechas de 2027: {e}")
     finally:
         session.info.pop("sin_bitacora", None)
+
+
+def _preparar_anio(session):
+    """Una vez por base: conserva la UVT con que se liquidaban los años anteriores a 2026 y señala las fechas calculadas.
+    En cada arranque: agrega el calendario del año que empieza, si falta."""
+    from . import calendario, contab, parametros
+    session.info["sin_bitacora"] = True  # no son cambios del usuario
+    try:
+        if contab.config(session, "parametros_por_anio") != "si":
+            anios = parametros.conservar_uvt_anteriores(session)
+            calendario.marcar_calculadas(session)
+            contab.set_config(session, "parametros_por_anio", "si")
+            if anios:
+                print("[actualización] se conserva la UVT anterior, por confirmar, en " + ", ".join(map(str, anios)))
+        n = calendario.generar(session)
+        session.commit()
+        if n:
+            print(f"[calendario] {n} vencimiento(s) agregados al calendario")
+    except Exception as e:  # noqa: BLE001 — nunca impide arrancar
+        session.rollback()
+        print(f"[calendario] no se pudo preparar el año: {e}")
+    finally:
+        session.info.pop("sin_bitacora", None)
+
+
+def _llenar_dv(session):
+    """Una vez por base: escribe el dígito de verificación de los NIT que no lo tenían. Los demás no se cambian."""
+    from . import contab, exogena
+    if contab.config(session, "dv_calculados") == "si":
+        return
+    session.info["sin_bitacora"] = True  # no son cambios del usuario
+    try:
+        n = exogena.llenar_dv(session)
+        contab.set_config(session, "dv_calculados", "si")
+        session.commit()
+        if n:
+            print(f"[actualización] {n} dígito(s) de verificación calculados en clientes y proveedores")
+    except Exception as e:  # noqa: BLE001 — nunca impide arrancar
+        session.rollback()
+        print(f"[actualización] no se pudieron calcular los dígitos de verificación: {e}")
+    finally:
+        session.info.pop("sin_bitacora", None)
+
+
+def _releer_correos_bloqueados(session):
+    """El correo daba por leído un mensaje aunque su factura no se registrara por el bloqueo (ver bandeja)."""
+    from . import bandeja, contab
+    if contab.config(session, "correos_bloqueados_releer") == "si":
+        return
+    try:
+        n = bandeja.releer_correos_bloqueados(session)
+        contab.set_config(session, "correos_bloqueados_releer", "si")
+        session.commit()
+        if n:
+            print(f"[actualización] {n} correo(s) con facturas sin registrar por periodo bloqueado quedaron en Adjuntar")
+    except Exception as e:  # noqa: BLE001 — nunca impide arrancar
+        session.rollback()
+        print(f"[actualización] no se pudieron revisar los correos con facturas sin registrar: {e}")
 
 
 def _pasar_pila_a_causacion(session):
@@ -116,11 +177,12 @@ def _marcar_nc_proveedor_mal_a_credito(session):
 
 def _pendientes_nav(s):
     """Contadores del menú lateral: trabajo pendiente que no debe esperar a que el usuario lo busque."""
-    from .models import Gasto, MovimientoBanco
+    from .models import DocumentoPendiente, Gasto, MovimientoBanco
     try:
         with s.no_autoflush:  # no envía a la base lo que la ruta tenga a medio guardar
             return {"revisar": s.query(Gasto).filter(Gasto.revisado.is_(False)).count(),
-                    "conciliar": s.query(MovimientoBanco).filter_by(estado="pendiente").count()}
+                    "conciliar": s.query(MovimientoBanco).filter_by(estado="pendiente").count(),
+                    "bandeja": s.query(DocumentoPendiente).filter_by(estado="pendiente").count()}
     except Exception:  # noqa: BLE001 — un contador nunca impide mostrar la pantalla
         return {}
 
@@ -150,7 +212,8 @@ def create_app(datos_dir=None, respaldo_automatico=False):
     app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
     app.config["SESSION_COOKIE_HTTPONLY"] = True
 
-    app.jinja_env.globals["SIMPLE_LIMITE_UVT"] = config.SIMPLE_LIMITE_UVT
+    from .parametros import simple_limite
+    app.jinja_env.globals["simple_limite"] = simple_limite
     app.jinja_env.filters["pesos"] = formato.pesos
     app.jinja_env.filters["monto"] = formato.monto  # celdas de detalle: 0 -> '—', negativos entre paréntesis
     app.jinja_env.filters["mil"] = formato.mil  # formularios DIAN: redondeo a miles (art. 577 E.T.)
@@ -280,10 +343,10 @@ def create_app(datos_dir=None, respaldo_automatico=False):
         # XML y ZIP se descargan en vez de mostrarse: un XML recibido de un tercero no debe ejecutarse en el navegador.
         return send_file(ruta, as_attachment=ruta.suffix.lower() in (".xml", ".zip", ".html", ".htm", ".svg"))
 
-    from .routes import (ajustes, bancos, buscar, contabilidad, cotizaciones, gastos, impuestos, informes, inicio,
+    from .routes import (adjuntar, ajustes, bancos, buscar, contabilidad, cotizaciones, gastos, impuestos, informes, inicio,
                          nomina, participacion, pila, planeacion, terceros, ventas)
     for bp in (inicio.bp, ventas.bp, gastos.bp, terceros.bp, impuestos.bp, contabilidad.bp, ajustes.bp, buscar.bp,
-               planeacion.bp, bancos.bp, informes.bp, cotizaciones.bp, participacion.bp, pila.bp, nomina.bp):
+               planeacion.bp, bancos.bp, informes.bp, cotizaciones.bp, participacion.bp, pila.bp, nomina.bp, adjuntar.bp):
         app.register_blueprint(bp)
 
     if respaldo_automatico:  # modo normal (no pruebas): depreciaciones del mes y tareas en segundo plano

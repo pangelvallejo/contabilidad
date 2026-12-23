@@ -47,7 +47,7 @@
     {% for r in resultados %}
     <tr><td>{{ r.archivo }}</td>
       <td><span class="etiqueta {{ 'ok' if r.ok else 'crit' }}">{{ 'Importado' if r.ok else 'No importado' }}</span> {{ r.mensaje }}</td>
-      <td class="acc">{% if r.url %}<a class="btn peq" href="{{ r.url }}">Abrir</a>{% endif %}</td></tr>
+      <td class="acc">{% if r.pendiente %}<a class="btn peq" href="/adjuntar#doc-{{ r.pendiente }}">Resolver</a>{% elif r.url %}<a class="btn peq" href="{{ r.url }}">Abrir</a>{% endif %}</td></tr>
     {% endfor %}
   </table>{% endif %}
 </div>

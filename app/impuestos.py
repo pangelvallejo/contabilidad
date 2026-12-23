@@ -9,7 +9,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import selectinload
 
 from . import config as cfg
-from . import contab
+from . import contab, parametros
 from .models import CERO, Asiento, AplicacionRecaudo, DocumentoVenta, Gasto, Movimiento, PagoImpuesto, Recaudo
 
 MIL = Decimal("1000")
@@ -37,12 +37,8 @@ def nombre_bimestre(bim):
 
 
 def uvt(anio, session=None):
-    """UVT del año: la configurada por el usuario (clave uvt_<año>) o la fija en config.py."""
-    if session is not None:
-        valor = contab.config(session, f"uvt_{anio}")
-        if valor and contab.d(valor) > 0:  # un cero guardado por una versión anterior no sirve para liquidar
-            return contab.d(valor)
-    return Decimal(cfg.UVT.get(anio) or cfg.UVT[max(cfg.UVT)])
+    """UVT del año: la registrada por el usuario, la del programa o, si falta, la de otro año (ver parametros.valor)."""
+    return parametros.valor(session, "uvt", anio)[0]
 
 
 def tarifa(ingresos: Decimal, anio: int, tabla, session=None) -> Decimal:
@@ -58,10 +54,32 @@ def ica_por_mil(session) -> Decimal:
     return contab.d(contab.config(session, "ica_por_mil", str(ICA_BOGOTA_POR_MIL)))
 
 
+def no_participan(session):
+    """Documentos de los empleados cuyo aporte a pensión no da descuento, según la marca de su ficha."""
+    from .models import Empleado
+    return {e.documento for e in session.query(Empleado).filter(Empleado.participa_actividad.is_(False))}
+
+
+def pension_descontable(p, excluidos) -> Decimal:
+    """Pensión a cargo del empleador de una planilla (sin mora), sin la de los empleados `excluidos`. Si el detalle por
+    empleado no cuadra con lo pagado no se puede separar, y cuenta completa."""
+    total = p.pension_empleador
+    if not excluidos or p.detalle_cuadra is False:
+        return total
+    fuera = CERO
+    for c in p.cotizantes:
+        if str(c.get("documento")) in excluidos:
+            propio = contab.d(c.get("pension_trabajador")) - contab.d(c.get("solidaridad")) - contab.d(c.get("voluntario"))
+            fuera += (-1 if c.get("correccion") == "A" else 1) * (contab.d(c.get("pension")) - propio)
+    return total - fuera
+
+
 def pension_empleador_pagada(session, inicio: date, fin: date) -> Decimal:
-    """Aportes a pensión a cargo del empleador de las planillas PILA pagadas en el periodo (sin mora)."""
+    """Aportes a pensión a cargo del empleador de las planillas PILA pagadas en el periodo (sin mora), de los empleados que
+    dan derecho al descuento."""
     from .models import PlanillaPila
-    return sum((p.pension_empleador for p in session.query(PlanillaPila).options(selectinload(PlanillaPila.lineas))
+    excluidos = no_participan(session)
+    return sum((pension_descontable(p, excluidos) for p in session.query(PlanillaPila).options(selectinload(PlanillaPila.lineas))
                 .filter(PlanillaPila.fecha.between(inicio, fin))), CERO)
 
 
@@ -220,13 +238,13 @@ def proyeccion_anual(session, anio, corte: date | None = None) -> ProyeccionAnua
     dias_anio = (fin - inicio).days + 1
     factor = Decimal(dias_anio) / Decimal(dias) if corte < fin and dias >= 30 else Decimal(1)
     proyectados = contab.redondear(ingresos * factor, "1")
-    t = tarifa(proyectados, anio, cfg.SIMPLE_TARIFA_ANUAL, session)
+    t = tarifa(proyectados, anio, parametros.simple_tabla_anual(anio), session)
     anticipos = sum((p.valor_simple for p in session.query(PagoImpuesto).filter_by(formulario="2593", anio=anio)), CERO)
     iva = resumen_iva(session, inicio, corte)
     pension = sum((x.tomado for x in descuentos_pension(session, anio, bimestre_de(corte))), CERO)
     return ProyeccionAnual(anio, corte, ingresos, proyectados, t, redondeo_dian(max(proyectados, CERO) * t), anticipos,
                            iva.neto, contab.redondear(iva.neto * factor, "1"),
-                           proyectados >= uvt(anio, session) * cfg.SIMPLE_LIMITE_UVT, dias, pension)
+                           proyectados >= uvt(anio, session) * parametros.simple_limite(anio), dias, pension)
 
 
 # ---------------------------------------------------------------------- SIMPLE
@@ -347,10 +365,10 @@ def excedente_pension_anterior(session, anio) -> Decimal:
     if not recibos:
         return CERO
     primero = min(r.anio for r in recibos)
-    movimientos = {}  # {(año, bimestre): [pagado, descontado]}
+    movimientos, excluidos = {}, no_participan(session)  # {(año, bimestre): [pagado, descontado]}
     for p in (session.query(PlanillaPila).options(selectinload(PlanillaPila.lineas))
               .filter(PlanillaPila.fecha.between(date(primero, 1, 1), date(anio - 1, 12, 31)))):
-        movimientos.setdefault((p.fecha.year, bimestre_de(p.fecha)), [CERO, CERO])[0] += p.pension_empleador
+        movimientos.setdefault((p.fecha.year, bimestre_de(p.fecha)), [CERO, CERO])[0] += pension_descontable(p, excluidos)
     for r in recibos:
         movimientos.setdefault((r.anio, r.bimestre), [CERO, CERO])[1] += r.aportes_pension or CERO
     saldo = CERO
@@ -366,7 +384,7 @@ def excedente_pension_anterior(session, anio) -> Decimal:
 
 def _anticipo_simple(session, anio, bim):
     ingresos = ingresos_brutos(session, *rango_bimestre(anio, bim))
-    t = tarifa(ingresos, anio, cfg.SIMPLE_TARIFA_BIMESTRAL, session)
+    t = tarifa(ingresos, anio, parametros.simple_tabla_bimestral(anio), session)
     return ingresos, t, redondeo_dian(max(ingresos, CERO) * t)
 
 
@@ -448,12 +466,11 @@ class Recibo2593:
 
 
 def recibo_2593(session, anio, bim) -> Recibo2593:
-    from .models import Vencimiento
+    from . import calendario
     inicio, fin = rango_bimestre(anio, bim)
     ingresos, t, anticipo = _anticipo_simple(session, anio, bim)
     pagos = session.query(PagoImpuesto).filter_by(formulario="2593", anio=anio, bimestre=bim).all()
-    venc = (session.query(Vencimiento).filter(Vencimiento.obligacion.like("Recibo 2593%"),
-                                              Vencimiento.periodo.like(f"Bimestre {bim} %{anio}")).first())
+    venc = next(iter(calendario.fechas_2593(session).get((anio, bim), ())), None)
     return Recibo2593(anio, bim, inicio, fin, ingresos, t, anticipo, resumen_iva_bimestre(session, anio, bim),
                       pagos, venc.fecha if venc else None, descuentos_pension(session, anio, bim)[-1])
 
@@ -562,7 +579,7 @@ def declaracion_simple(session, anio) -> DeclaracionSimple:
         return causado
     inicio, fin = date(anio, 1, 1), date(anio, 12, 31)
     ingresos = ingresos_brutos(session, inicio, fin)
-    t = tarifa(ingresos, anio, cfg.SIMPLE_TARIFA_ANUAL, session)
+    t = tarifa(ingresos, anio, parametros.simple_tabla_anual(anio), session)
     impuesto = redondeo_dian(max(ingresos, CERO) * t)
     # Ingresos recibidos por tarjetas y medios electrónicos (art. 912 E.T.), sin IVA.
     electronicos = _ingreso_percibido(
@@ -584,7 +601,7 @@ def declaracion_simple(session, anio) -> DeclaracionSimple:
         anterior = max(previa.anticipos + previa.saldo_favor_anterior - neto, CERO)
     return DeclaracionSimple(anio, ingresos, contab.redondear(ingresos / uvt(anio, session)), t, impuesto,
                              contab.redondear(electronicos), descuento, anticipos,
-                             ingresos >= uvt(anio, session) * cfg.SIMPLE_LIMITE_UVT, pension, anterior)
+                             ingresos >= uvt(anio, session) * parametros.simple_limite(anio), pension, anterior)
 
 
 def causar_simple_anual(session, anio):

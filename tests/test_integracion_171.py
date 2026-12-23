@@ -37,7 +37,8 @@ def test_descuentos_de_nomina_en_historial_exogena_y_flujo(cliente_web, s):
     detalle = dict(filas[0].detalle_personal)
     assert detalle["Salarios y prestaciones por pagar"] == n.neto
     assert detalle["Retenciones por salarios y descuentos para terceros por girar"] == D("140000")
-    assert dict(filas[1].detalle_personal)["Sueldos de 01/2027 (estimados)"] == n.salario - n.salud - n.pension
+    assert dict(filas[1].detalle_personal)["Sueldos de 01/2027 (estimados)"] == \
+        n.salario + n.adicionales - n.salud - n.pension  # con el subsidio de transporte
 
 
 def test_voluntarios_guardados_sin_volver_a_abrir_el_pdf(cliente_web, s, monkeypatch):
@@ -115,7 +116,7 @@ def test_un_2593_que_falla_no_impide_leer_los_demas(cliente_web, s, monkeypatch)
 
 def test_resultados_avisa_la_nomina_del_mes_en_curso(cliente_web, s):
     p = _pila(cliente_web, s, trabajado="2026-03", cotizantes=UNO)
-    gasto = _saldo(s, "510506") + p.empleador
+    gasto = _saldo(s, "510506") + _saldo(s, "510527") + p.empleador
     html = cliente_web.get("/contabilidad/resultados?desde=2026-01-01&hasta=2026-03-20").get_data(as_text=True)
     assert "No incluye" in html and f"{int(gasto):,}".replace(",", ".") in html
     assert "No incluye" not in cliente_web.get("/contabilidad/resultados?desde=2026-01-01&hasta=2026-03-31").get_data(as_text=True)
@@ -133,6 +134,7 @@ def test_certificacion_no_puede_superar_los_ingresos_del_contrato(cliente_web, s
     k = ContratoParticipacion(nombre="Contrato", gestor=Tercero(nit="900100202", nombre="Gestor", tipo_doc="31"))
     s.add(k)
     s.commit()
-    datos = {"contrato_id": k.id, "fecha": "2026-03-31", "valor": "5.000.000", "ingresos_contrato": "4.000.000"}
+    datos = {"contrato_id": k.id, "fecha": "2026-03-31", "periodo_desde": "2026-03-01", "periodo_hasta": "2026-03-31",
+             "valor": "5.000.000", "ingresos_contrato": "4.000.000"}
     html = cliente_web.post("/participacion/certificacion/nueva", data=datos, follow_redirects=True).get_data(as_text=True)
     assert "no puede ser mayor que los ingresos del contrato" in html and s.query(CertificacionParticipacion).count() == 0

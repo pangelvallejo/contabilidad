@@ -5,6 +5,7 @@
   <div><h1>SIMPLE vs. régimen ordinario</h1><p class="sub">Estimación para {{ anio }} con las cifras proyectadas al {{ corte|fecha }}. Sirve para decidir en enero si conviene permanecer en el SIMPLE; no reemplaza el análisis del contador.</p></div>
   <div class="acciones"><form class="filtros en-acciones">{% include "_anio.html" %}<label for="corte">Corte</label><input type="date" id="corte" name="corte" value="{{ corte }}"><button class="sutil">Filtrar</button></form></div>
 </div>
+{% include "_uvt_provisional.html" %}
 {% if not c.proyeccion.confiable %}<p class="mensaje advertencia">Con menos de un mes de datos la proyección anual no es confiable.</p>{% endif %}
 <div class="rejilla k2 regimenes">
   <div class="tarjeta"><h2>Régimen SIMPLE</h2>
