@@ -31,7 +31,7 @@
       <td class="acc"><a class="btn peq" href="/recaudos/nuevo?cliente_id={{ f.cliente.id }}">Registrar pago</a></td></tr>
     {% endfor %}
     <tr class="total"><td>Total</td><td class="n">{{ con_saldo|sum(attribute='facturas') }}</td>
-      <td class="n">{{ con_saldo|sum(attribute='saldo')|pesos }}</td><td class="n">{{ con_saldo|sum(attribute='vencido')|pesos }}</td><td></td></tr>
+      <td class="n">{{ con_saldo|sum(attribute='saldo')|monto(cero='$ 0') }}</td><td class="n">{{ con_saldo|sum(attribute='vencido')|monto(cero='$ 0') }}</td><td></td></tr>
   </table>
   {% else %}
   <div class="vacio"><b>Ningún cliente tiene facturas pendientes</b><span>Si recibe un pago por adelantado, elija el cliente arriba: quedará como anticipo.</span></div>

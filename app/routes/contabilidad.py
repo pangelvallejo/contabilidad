@@ -1,13 +1,14 @@
 """Libros, estados financieros, asientos manuales y PUC."""
+import unicodedata
 from datetime import date
 
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 
 from .. import contab, exportar, reportes
 from ..db import Session
-from ..formato import pesos
+from ..formato import entrada, pesos
 from ..models import CERO, Asiento, Cuenta, Tercero
-from . import POR_PAGINA, XLSX, descargar, explicar, fecha_arg, paginar, periodo
+from . import POR_PAGINA, XLSX, a_pesos, descargar, documento_origen, explicar, fecha_arg, paginar, periodo
 
 bp = Blueprint("contabilidad", __name__, url_prefix="/contabilidad")
 
@@ -16,18 +17,84 @@ def _cuentas_movimiento(s):
     return s.query(Cuenta).filter_by(movimiento=True, activa=True).order_by(Cuenta.codigo).all()
 
 
+def _simple(texto):
+    """Texto sin tildes, mayúsculas ni espacios de más, para comparar nombres."""
+    t = unicodedata.normalize("NFKD", texto or "")
+    return " ".join("".join(c for c in t if not unicodedata.combining(c)).casefold().split())
+
+
 def _cuenta_escrita(s, texto):
     """Cuenta de una línea del asiento manual: el campo con lista admite «11200501», «11200501 Bancolombia» o el
-    nombre de la cuenta. Un nombre se acepta solo si corresponde a una única cuenta de movimiento."""
+    nombre de la cuenta. El nombre exacto manda; si no lo hay, se acepta una parte del nombre que corresponda a una
+    sola cuenta de movimiento."""
     texto = (texto or "").strip()
     if not texto:
         return ""
     primera = texto.split()[0]
     if primera.isdecimal():
         return primera
-    halladas = (s.query(Cuenta).filter_by(movimiento=True, activa=True).filter(Cuenta.nombre.ilike(f"%{texto}%"))
-                .limit(2).all())
-    return halladas[0].codigo if len(halladas) == 1 else texto
+    buscado = _simple(texto)
+    cuentas = _cuentas_movimiento(s)
+    halladas = ([c for c in cuentas if _simple(c.nombre) == buscado]
+                or [c for c in cuentas if buscado in _simple(c.nombre)])
+    if len(halladas) > 1:
+        opciones = ", ".join(f"{c.codigo} {c.nombre}" for c in halladas[:4])
+        raise contab.ErrorContable(f"«{texto}» corresponde a varias cuentas: escriba el código de la que quiere usar "
+                                   f"({opciones}{'…' if len(halladas) > 4 else ''}).")
+    return halladas[0].codigo if halladas else texto
+
+
+def _rotulo_tercero(t):
+    """Texto único de un tercero en la lista del asiento: dos personas pueden llamarse igual, el NIT no se repite."""
+    return f"{t.nombre} · {t.nit_completo}"
+
+
+def _tercero_escrito(s, tid, texto, linea):
+    """Tercero de una línea: el elegido en la lista (tid) o, si solo llegó el texto, el que le corresponde."""
+    if tid.isdecimal():
+        if s.get(Tercero, int(tid)) is None:
+            raise contab.ErrorContable(f"El tercero de la línea {linea} ya no existe; elíjalo de nuevo.")
+        return int(tid)
+    texto = (texto or "").strip()
+    if not texto:
+        return None
+    terceros, buscado = s.query(Tercero).all(), _simple(texto)
+    halladas = ([t for t in terceros if buscado in (_simple(_rotulo_tercero(t)), t.nit, t.nit_completo)]
+                or [t for t in terceros if _simple(t.nombre) == buscado])
+    if len(halladas) > 1:
+        raise contab.ErrorContable(f"En la línea {linea} hay más de un tercero llamado «{texto}»: elija en la lista el que "
+                                   f"corresponde por su NIT ({', '.join(t.nit_completo for t in halladas[:4])}).")
+    if not halladas:
+        raise contab.ErrorContable(f"El tercero «{texto}» de la línea {linea} no existe: elíjalo de la lista o deje el "
+                                   "campo vacío.")
+    return halladas[0].id
+
+
+def _lineas_escritas():
+    """Las líneas del asiento tal como se escribieron, para volver a mostrarlas si no se pudo guardar."""
+    campos = {k: request.form.getlist(k) for k in ("cuenta", "tercero", "tercero_txt", "detalle", "debito", "credito")}
+    n = max((len(v) for v in campos.values()), default=0)
+    return [{k: (v[i] if i < len(v) else "").strip() for k, v in campos.items()} for i in range(n)]
+
+
+def _formulario_asiento(s, a, escritas):
+    """Contenido del formulario: lo escrito si hubo un error, o el asiento guardado."""
+    nombres = {c.codigo: c.nombre for c in _cuentas_movimiento(s)}
+    if escritas is not None:
+        rotulos = {str(t.id): _rotulo_tercero(t) for t in s.query(Tercero)}
+        for l in escritas:
+            l["tercero_txt"] = l["tercero_txt"] or rotulos.get(l["tercero"], "")
+        lineas = escritas
+        fecha, descripcion = request.form.get("fecha", ""), request.form.get("descripcion", "")
+    else:
+        lineas = [{"cuenta": m.cuenta, "tercero": m.tercero_id or "", "detalle": m.descripcion or "",
+                   "tercero_txt": _rotulo_tercero(m.tercero) if m.tercero else "",
+                   "debito": entrada(m.debito) if m.debito else "", "credito": entrada(m.credito) if m.credito else ""}
+                  for m in (a.lineas if a else [])]
+        fecha, descripcion = (a.fecha if a else date.today()).isoformat(), a.descripcion if a else ""
+    for l in lineas:
+        l["nombre"] = nombres.get(l["cuenta"], "")
+    return {"fecha": fecha, "descripcion": descripcion, "lineas": lineas}
 
 
 @bp.route("/diario")
@@ -303,6 +370,7 @@ def asiento(id=None):
     a = s.get(Asiento, id) if id else None
     if id and a is None:
         abort(404)
+    escritas = None
     if request.method == "POST":
         if a is not None and not a.manual:
             flash("Este asiento es automático: modifique el documento que lo origina.", "error")
@@ -321,24 +389,23 @@ def asiento(id=None):
                 flash(str(e), "error")
                 return redirect(url_for("contabilidad.asiento", id=id))
         try:
+            escritas = _lineas_escritas()
+            if request.form.get("fecha") and fecha_arg("fecha") is None:
+                raise contab.ErrorContable("La fecha no es válida; use el selector de fecha.")
             lineas = []
-            cuentas = request.form.getlist("cuenta")
-            terceros = request.form.getlist("tercero")
-            debitos, creditos, detalles = (request.form.getlist(k) for k in ("debito", "credito", "detalle"))
-            for i, cta in enumerate(cuentas):
-                cta = _cuenta_escrita(s, cta)
+            for i, l in enumerate(escritas, 1):
+                cta = _cuenta_escrita(s, l["cuenta"])
                 if not cta:
+                    if l["debito"] or l["credito"]:
+                        raise contab.ErrorContable(f"La línea {i} tiene un valor pero no tiene cuenta.")
                     continue
-                tercero = terceros[i] if i < len(terceros) else ""
                 try:
-                    debito = contab.d(debitos[i] if i < len(debitos) else 0)
-                    credito = contab.d(creditos[i] if i < len(creditos) else 0)
-                except Exception as e:  # noqa: BLE001
-                    raise contab.ErrorContable(f"Monto no válido en la línea {i + 1} (use 1.234.567,89).") from e
+                    debito, credito = a_pesos(l["debito"]), a_pesos(l["credito"])
+                except ValueError as e:
+                    raise contab.ErrorContable(f"Monto no válido en la línea {i}. {e}") from e
                 if debito < 0 or credito < 0:
-                    raise contab.ErrorContable(f"Los valores de la línea {i + 1} no pueden ser negativos.")
-                lineas.append((cta, debito, credito, int(tercero) if tercero.isdecimal() else None,
-                               detalles[i] if i < len(detalles) else ""))
+                    raise contab.ErrorContable(f"Los valores de la línea {i} no pueden ser negativos.")
+                lineas.append((cta, debito, credito, _tercero_escrito(s, l["tercero"], l["tercero_txt"], i), l["detalle"]))
             if len(lineas) < 2:
                 raise contab.ErrorContable("Agregue al menos dos líneas.")
             if sum((l[1] for l in lineas), CERO) == 0:
@@ -368,8 +435,11 @@ def asiento(id=None):
             s.rollback()
             flash(f"No se pudo guardar: {explicar(e)}", "error")
             a = s.get(Asiento, id) if id else None
+    if a is not None and not a.manual:
+        return render_template("contabilidad/asiento.html", a=a, origen=documento_origen(s, a.origen))
     return render_template("contabilidad/asiento.html", a=a, cuentas=_cuentas_movimiento(s),
-                           terceros=s.query(Tercero).order_by(Tercero.nombre).all())
+                           v=_formulario_asiento(s, a, escritas), rotulo=_rotulo_tercero,
+                           terceros=s.query(Tercero).order_by(Tercero.nombre, Tercero.nit).all())
 
 
 def _uso_automatico(s, codigo):

@@ -20,7 +20,7 @@
       <td class="n">{{ r.valor|monto }}</td><td class="n">{{ r.sin_aplicar|monto }}</td>
       <td class="acc"><a class="btn peq" href="/recaudos/{{ r.id }}/pdf" title="Recibo de caja en PDF">{{ descargar() }}PDF</a></td></tr>
     {% endfor %}
-    <tr class="total"><td colspan="5">Total</td><td class="n">{{ total|pesos }}</td><td colspan="2"></td></tr>
+    <tr class="total"><td colspan="5">Total</td><td class="n">{{ total|monto(cero='$ 0') }}</td><td colspan="2"></td></tr>
   </table>
   {% include "_paginacion.html" %}
   {% else %}

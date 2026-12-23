@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "impuestos/_macros.html" import copiable %}
+{% from "impuestos/_macros.html" import copiable, pagos_declaracion %}
 {% block titulo %}Declaración SIMPLE {{ anio }}{% endblock %}
 {% block contenido %}
 <div class="encabezado">
@@ -46,18 +46,18 @@
       </details>
     </div>
     <div class="paso">
-      <h3>2. Registrar el pago
-        {% for p in pagos %}<span class="etiqueta ok">Pagado {{ p.fecha|fecha }} · {{ p.total|pesos }}</span>{% endfor %}</h3>
+      <h3>2. Registrar el pago{% if pagos and not por_pagar %} <span class="etiqueta ok">Pagado</span>{% endif %}</h3>
+      {{ pagos_declaracion(pagos, asientos, '/impuestos/f260?anio=%d'|format(anio)) }}
       <form method="post" action="/impuestos/pago" enctype="multipart/form-data">
         <input type="hidden" name="formulario" value="260"><input type="hidden" name="anio" value="{{ anio }}">
         <input type="hidden" name="volver" value="/impuestos/f260?anio={{ anio }}">
         <div class="campos">
           <div><label>Fecha de pago</label><input type="date" name="fecha" value="{{ hoy.isoformat() }}"></div>
-          <div><label>Valor pagado</label><div class="pesos"><input class="n" inputmode="decimal" name="valor_simple" value="{{ (dec.saldo if dec.saldo > 0 else 0)|entrada }}"></div></div>
+          <div><label>Valor pagado</label><div class="pesos"><input class="n" inputmode="decimal" name="valor_simple" value="{{ por_pagar|entrada }}"></div></div>
           <div><label>Desde</label><select name="banco_id">{% for b in bancos %}<option value="{{ b.id }}">{{ b.nombre }}</option>{% endfor %}</select></div>
           <div><label>Formulario (PDF)</label><input type="file" name="archivo" accept=".pdf"></div>
         </div>
-        <button class="{{ 'primario' if impuesto_causado is not none and not pagos and dec.saldo > 0 }}">Registrar pago del F260</button>
+        <button class="{{ 'primario' if impuesto_causado is not none and por_pagar > 0 }}">Registrar pago del F260</button>
       </form>
     </div>
   </div>

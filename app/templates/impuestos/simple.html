@@ -24,9 +24,9 @@
       <td class="n">{{ r.pagado|monto }}</td>
       <td>{{ estado_pago(r.total, r.pagado, r.vencimiento, (r.pagos|map(attribute='fecha')|max) if r.pagos else None) }}</td></tr>
     {% endfor %}
-    <tr class="total"><td colspan="2">Año</td><td class="n">{{ recibos|sum(attribute='ingresos')|pesos }}</td><td></td>
-      <td class="n">{{ recibos|sum(attribute='anticipo_simple')|pesos }}</td><td class="n">{{ recibos|sum(attribute='iva_a_pagar')|pesos }}</td>
-      <td class="n col-total">{{ recibos|sum(attribute='total')|pesos }}</td><td class="n">{{ recibos|sum(attribute='pagado')|pesos }}</td><td></td></tr>
+    <tr class="total"><td colspan="2">Año</td><td class="n">{{ recibos|sum(attribute='ingresos')|monto(cero='$ 0') }}</td><td></td>
+      <td class="n">{{ recibos|sum(attribute='anticipo_simple')|monto(cero='$ 0') }}</td><td class="n">{{ recibos|sum(attribute='iva_a_pagar')|monto(cero='$ 0') }}</td>
+      <td class="n col-total">{{ recibos|sum(attribute='total')|monto(cero='$ 0') }}</td><td class="n">{{ recibos|sum(attribute='pagado')|monto(cero='$ 0') }}</td><td></td></tr>
   </table>
   {% if pagos %}
   <details class="nota pagos-2593"><summary>Pagos registrados ({{ pagos|length }})</summary>

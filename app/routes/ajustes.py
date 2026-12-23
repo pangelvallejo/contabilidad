@@ -11,7 +11,8 @@ from .. import config, contab, correo, impuestos, respaldo, sistema, vigilancia
 from ..tareas import ESTADO
 from ..db import Session
 from ..models import Banco, CategoriaGasto, Cuenta, Gasto, Tercero
-from . import check, explicar
+from ..formato import pesos
+from . import a_pesos, check, explicar
 
 bp = Blueprint("ajustes", __name__, url_prefix="/configuracion")
 
@@ -35,6 +36,27 @@ def _ruta_valida(ruta: str) -> bool:
     except (OSError, ValueError, RuntimeError):
         return False
     return True
+
+
+def _guardar_uvt(s, anio, texto):
+    """UVT de un año. Con cero o un valor negativo no se podría liquidar ningún impuesto, así que se rechaza; «fija»
+    vuelve al valor que trae el programa."""
+    if not anio.isdecimal() or not 2000 <= int(anio) <= 2100:
+        flash("El año de la UVT no es válido. No se cambió.", "error")
+        return
+    if texto.lower() == "fija":
+        contab.set_config(s, f"uvt_{anio}", "")
+        s.flush()
+        flash(f"La UVT de {anio} vuelve al valor fijo del programa: {pesos(impuestos.uvt(int(anio), s))}.", "ok")
+        return
+    try:
+        valor = a_pesos(texto)
+        if valor <= 0:
+            raise ValueError("Debe ser mayor que cero.")
+    except ValueError as e:
+        flash(f"No se cambió la UVT de {anio}. {explicar(e)} Para volver al valor fijo del programa escriba «fija».", "error")
+        return
+    contab.set_config(s, f"uvt_{anio}", str(valor))
 
 
 def _reiniciando(script=None, titulo="Reiniciando el programa…"):
@@ -77,11 +99,7 @@ def inicio():
                         sistema.cerrar_sesiones_red(s)  # apagar el acceso en red expulsa a los equipos remotos
                     contab.set_config(s, campo, valor)
             if request.form.get("uvt_anio") and request.form.get("uvt_valor", "").strip():
-                try:
-                    contab.set_config(s, f"uvt_{int(request.form['uvt_anio'])}",
-                                      str(contab.d(request.form["uvt_valor"])))
-                except Exception:  # noqa: BLE001
-                    flash("El valor de la UVT no es un número válido.", "error")
+                _guardar_uvt(s, request.form["uvt_anio"].strip(), request.form["uvt_valor"].strip())
             if "respaldos_a_conservar" in request.form:
                 try:
                     contab.set_config(s, "respaldos_a_conservar", str(max(1, int(request.form["respaldos_a_conservar"]))))

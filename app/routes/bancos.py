@@ -10,7 +10,7 @@ from .. import archivos, bancos, cartera, contab, reportes
 from ..db import Session
 from ..models import (CERO, Banco, CategoriaGasto, Cuenta, Gasto, MovimientoBanco, OtroIngreso, PagoGasto, Recaudo,
                       Tercero)
-from . import check, entero_requerido, explicar, fecha_arg, paginar
+from . import check, documento_origen, entero_requerido, explicar, fecha_arg, paginar
 
 bp = Blueprint("bancos", __name__, url_prefix="/bancos")
 
@@ -28,6 +28,14 @@ def _bancos_para_elegir(s, actual=None):
     """Bancos activos más el que ya tiene el documento (aunque esté inactivo), para no cambiarlo sin querer."""
     q = s.query(Banco).filter((Banco.activo.is_(True)) | (Banco.id == (actual or 0)))
     return q.order_by(Banco.id).all()
+
+
+def _volver_a_conciliacion(banco_id):
+    """De vuelta a la conciliación tal como estaba: pestaña de estado, página y fecha de corte que se eligieron."""
+    corte = fecha_arg("volver_corte")
+    pagina = request.form.get("volver_pagina", type=int) or 1
+    return redirect(url_for("bancos.conciliacion", banco=banco_id, estado=request.form.get("volver_estado") or "pendiente",
+                            pagina=pagina if pagina > 1 else None, corte=corte.isoformat() if corte else None))
 
 
 @bp.route("/conciliacion", methods=["GET", "POST"])
@@ -49,7 +57,7 @@ def conciliacion():
             except Exception as e:  # noqa: BLE001
                 s.rollback()
                 flash(f"No se pudo importar el extracto: {explicar(e)}", "error")
-        return redirect(url_for("bancos.conciliacion", banco=banco.id))
+        return _volver_a_conciliacion(banco.id)
     estado = request.args.get("estado", "pendiente")
     q = s.query(MovimientoBanco).filter_by(banco_id=banco.id)
     if estado != "todos":
@@ -73,7 +81,8 @@ def conciliacion():
         corte=corte, categorias=s.query(CategoriaGasto).filter_by(activa=True).order_by(CategoriaGasto.nombre).all(),
         clientes=s.query(Tercero).filter_by(es_cliente=True).order_by(Tercero.nombre).all(),
         proveedores=s.query(Tercero).filter_by(es_proveedor=True).order_by(Tercero.nombre).all(),
-        certificaciones=participacion_pendientes(s))
+        certificaciones=participacion_pendientes(s), corte_elegido=fecha_arg("corte"),
+        origenes={m.id: documento_origen(s, m.origen_tipo, m.origen_id) for m in movs if m.estado == "conciliado"})
 
 
 @bp.route("/movimiento/<int:id>", methods=["POST"])
@@ -87,8 +96,7 @@ def accion(id):
             bancos.deshacer(s, mov)
             s.commit()
             flash("Movimiento devuelto a pendiente.", "ok")
-            return redirect(url_for("bancos.conciliacion", banco=mov.banco_id,
-                                    estado=request.form.get("volver_estado", "pendiente")))
+            return _volver_a_conciliacion(mov.banco_id)
         if mov.estado != "pendiente":
             raise ValueError("La línea ya fue conciliada o ignorada; use 'Deshacer' primero.")
         if accion == "vincular":
@@ -206,7 +214,7 @@ def accion(id):
     except Exception as e:  # noqa: BLE001
         s.rollback()
         flash(f"No se pudo aplicar: {explicar(e)}", "error")
-    return redirect(url_for("bancos.conciliacion", banco=mov.banco_id, estado=request.form.get("volver_estado", "pendiente")))
+    return _volver_a_conciliacion(mov.banco_id)
 
 
 @bp.route("/facturas-proveedor")

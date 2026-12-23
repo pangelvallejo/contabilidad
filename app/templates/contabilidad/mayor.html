@@ -18,7 +18,7 @@
   <table class="mayor">
     <thead><tr><th>Fecha</th><th>Comprobante</th>{% if varias %}<th>Cuenta</th>{% endif %}<th>Descripción</th><th>Tercero</th><th class="n">Débito</th><th class="n">Crédito</th><th class="n saldo">Saldo</th></tr></thead>
     <tbody>
-    <tr class="grupo"><td colspan="{{ 7 if varias else 6 }}">Saldo inicial</td><td class="n saldo">{{ inicial|pesos }}</td></tr>
+    <tr class="grupo"><td colspan="{{ 7 if varias else 6 }}">Saldo inicial</td><td class="n saldo">{{ inicial|monto(cero='$ 0') }}</td></tr>
     {% for m, saldo in filas %}
     {% set tercero = m.tercero.nombre if m.tercero else '' %}
     {% set desc = m.descripcion or m.asiento.descripcion or '' %}
@@ -30,7 +30,7 @@
       <td class="n">{{ m.debito|pesos if m.debito else '' }}</td><td class="n">{{ m.credito|pesos if m.credito else '' }}</td><td class="n saldo">{{ saldo|monto }}</td></tr>
     {% else %}<tr><td colspan="{{ 8 if varias else 7 }}" class="vacio">Sin movimientos en el periodo.</td></tr>
     {% endfor %}
-    <tr class="total"><td colspan="{{ 7 if varias else 6 }}">Saldo final</td><td class="n">{{ final|pesos }}</td></tr>
+    <tr class="total"><td colspan="{{ 7 if varias else 6 }}">Saldo final</td><td class="n">{{ final|monto(cero='$ 0') }}</td></tr>
     </tbody>
   </table>
 </div>

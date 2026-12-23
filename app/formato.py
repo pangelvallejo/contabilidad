@@ -1,4 +1,5 @@
 """Formatos de presentación en español de Colombia."""
+import re
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 
@@ -40,22 +41,68 @@ def fecha_larga(valor):
 
 def entrada(valor):
     """Valor para un campo de formulario, con separador de miles: 1274400.00 -> 1.274.400; 1234.5 -> 1.234,50.
-    contab.d() interpreta ambos formatos al guardar."""
+    leer_pesos() interpreta ambos formatos al guardar."""
     if isinstance(valor, Decimal):
         texto = pesos(valor, decimales=valor != valor.to_integral_value(), signo=False)
         return texto.replace("\u2212", "-")  # en un campo se escribe con el guion del teclado
     return "" if valor is None else valor
 
 
-def monto(valor, signo=True, salida=False):
+# Lectura de cifras escritas a mano. La misma regla está en base.html (leerPesos): si cambia una, cambia la otra.
+_ENTERO = re.compile(r"[0-9]+")
+_MILES_PUNTO = re.compile(r"[1-9][0-9]{0,2}(\.[0-9]{3})+(,[0-9]+)?")       # 4.711.000 · 1.234,50
+_MILES_COMA = re.compile(r"[1-9][0-9]{0,2}(,[0-9]{3})+\.[0-9]+|[1-9][0-9]{0,2}(,[0-9]{3}){2,}")  # 6,000.00 · 4,711,000
+_AMBIGUO = re.compile(r"[1-9][0-9]{0,2},[0-9]{3}")                         # 1,500: ¿mil quinientos o uno y medio?
+_CIENTIFICO = re.compile(r"[0-9]+(\.[0-9]+)?[eE]\+?[0-9]{1,3}")            # 1.5E+9, como lo copia Excel
+_DECIMAL_COMA = re.compile(r"[0-9]*,[0-9]+")                               # 1234,5
+_DECIMAL_PUNTO = re.compile(r"[0-9]*\.([0-9]{1,2}|[0-9]{4,})")             # 1234.5
+
+
+def leer_pesos(texto) -> Decimal:
+    """Valor en pesos de un campo de formulario. Vacío es cero.
+
+    El formato es el colombiano (1.234.567,89), y también se entienden sin duda '4711000', '1234.5' y las cifras con
+    comas de miles que se pegan de Excel o de un extracto en inglés ('4,711,000', '1,500,000.00'). Una sola coma
+    seguida de tres cifras ('1,500') se puede leer de dos maneras: se rechaza en vez de adivinar."""
+    if texto is None or isinstance(texto, (int, Decimal)):
+        return Decimal(texto or 0)
+    original = str(texto).strip()
+    t = re.sub(r"[$\s]", "", original).replace("\u2212", "-")
+    if not t:
+        return Decimal("0")
+    negativo, t = t.startswith("-"), t.removeprefix("-")
+    if _AMBIGUO.fullmatch(t):
+        entero, dec = t.split(",")
+        raise ValueError(f"El valor '{original}' se puede leer de dos maneras: escriba {entero}.{dec} si son miles de "
+                         f"pesos, o {entero},{dec.rstrip('0') or '0'} si son decimales.")
+    if _MILES_PUNTO.fullmatch(t) or _DECIMAL_COMA.fullmatch(t):
+        t = t.replace(".", "").replace(",", ".")
+    elif _MILES_COMA.fullmatch(t):
+        t = t.replace(",", "")
+    elif not (_ENTERO.fullmatch(t) or _DECIMAL_PUNTO.fullmatch(t) or _CIENTIFICO.fullmatch(t)):
+        raise ValueError(f"El valor '{original}' no es un número válido (use 1.234.567,89).")
+    return -Decimal(t) if negativo else Decimal(t)
+
+
+def leer_porcentaje(texto) -> Decimal:
+    """Porcentaje o tarifa: nunca lleva separador de miles, así que el punto y la coma son siempre el decimal
+    ('33.333' y '33,333 %' son 33,333)."""
+    t = re.sub(r"[%\s]", "", str(texto or "")).replace(",", ".")
+    if not re.fullmatch(r"-?([0-9]+(\.[0-9]*)?|\.[0-9]+)", t):
+        raise ValueError(f"'{texto}' no es un porcentaje válido (por ejemplo 19 o 33,33).")
+    return Decimal(t)
+
+
+def monto(valor, signo=True, salida=False, cero=None):
     """Cifra de una celda de detalle: el cero sale como '—' atenuado y el negativo entre paréntesis.
     En totales, liquidaciones, talón y KPI se usa |pesos, porque allí un cero es un resultado.
+    En la fila de total de una tabla cuyo detalle usa |monto: |monto(cero='$ 0'), con el mismo negativo del detalle.
     salida=True: paréntesis sin rojo, para egresos (flujo de efectivo)."""
     if valor is None or valor == "":
         return ""
     v = Decimal(str(valor))
     if v == 0:
-        return Markup('<span class="cero">—</span>')
+        return Markup('<span class="cero">—</span>') if cero is None else cero
     if v < 0:
         clase = "salida" if salida else "neg"
         return Markup('<span class="%s">(%s)</span>') % (clase, pesos(abs(v), signo=signo))

@@ -15,7 +15,7 @@
     <div><label>Periodo certificado: desde</label><input type="date" name="periodo_desde" value="{{ v.get('periodo_desde') or (c.periodo_desde if c and c.periodo_desde else '') }}"></div>
     <div><label>Periodo certificado: hasta</label><input type="date" name="periodo_hasta" value="{{ v.get('periodo_hasta') or (c.periodo_hasta if c and c.periodo_hasta else '') }}"></div>
     <div><label>Ingresos del contrato en el periodo <span class="nota">(opcional)</span></label><div class="pesos"><input class="n" name="ingresos_contrato" id="base" inputmode="decimal" value="{{ v.get('ingresos_contrato') or (c.ingresos_contrato|entrada if c and c.ingresos_contrato is not none else '') }}" placeholder="Opcional" title="Lo que facturó el gestor en el periodo"></div></div>
-    <div><label>% de participación</label><input class="n" name="porcentaje" id="pct" data-sin-miles inputmode="decimal" value="{{ v.get('porcentaje') or ((c.porcentaje|string).rstrip('0').rstrip('.') if c and c.porcentaje else '') }}"></div>
+    <div><label>% de participación</label><input class="n" name="porcentaje" id="pct" data-sin-miles inputmode="decimal" value="{{ v.get('porcentaje') or ((c.porcentaje|string).rstrip('0').rstrip('.')|replace('.', ',') if c and c.porcentaje else '') }}"></div>
     <div><label>Ingreso certificado a su favor</label><div class="pesos"><input class="n" name="valor" id="valor" required inputmode="decimal" value="{{ v.get('valor') or (c.valor|entrada if c else '') }}" placeholder="0"></div></div>
     <div><label>Referencia (número de la certificación)</label><input name="referencia" value="{{ v.get('referencia') or (c.referencia if c and c.referencia else '') }}"></div>
     <div><label>Certificación (PDF)</label><input type="file" name="soporte">{% if c and c.soporte_archivo %}<span class="nota">Actual: <a href="/archivo/{{ c.soporte_archivo }}" target="_blank">ver</a></span>{% endif %}</div>
@@ -64,9 +64,11 @@ const base = document.getElementById('base'), pct = document.getElementById('pct
 const formula = document.getElementById('formula');
 const miles = v => v.toLocaleString('es-CO', {maximumFractionDigits: 2});
 // Línea viva: 97.500.000 × 40 % = 39.000.000
-const mostrar = () => { const b = num(base.value), p = num(pct.value);
-  formula.textContent = b > 0 && p > 0 ? `${miles(b)} × ${miles(p)} % = ${miles(Math.round(b * p / 100))}` : ''; };
-const calc = () => { const b = num(base.value), p = num(pct.value); if (b > 0 && p > 0) valor.value = Math.round(b * p / 100).toLocaleString('es-CO'); mostrar(); };
+const porciento = () => { const p = tasa(pct.value); return p <= 100 ? p : 0; };  // más de 100 % no se calcula: es un error
+const mostrar = () => { const b = num(base.value), p = porciento();
+  formula.textContent = b > 0 && p > 0 ? `${miles(b)} × ${p.toLocaleString('es-CO', {maximumFractionDigits: 6})} % = ${miles(Math.round(b * p / 100))}`
+    : tasa(pct.value) > 100 ? 'El porcentaje de participación no puede ser mayor que 100 %.' : ''; };
+const calc = () => { const b = num(base.value), p = porciento(); if (b > 0 && p > 0) valor.value = Math.round(b * p / 100).toLocaleString('es-CO'); mostrar(); };
 base.addEventListener('input', calc); pct.addEventListener('input', calc);
 const sugerirPct = () => { const o = k.selectedOptions[0]; if (o && o.dataset.pct && !pct.value) pct.value = String(parseFloat(o.dataset.pct)).replace('.', ','); };
 k.addEventListener('change', () => { pct.value = ''; sugerirPct(); calc(); }); sugerirPct(); mostrar();

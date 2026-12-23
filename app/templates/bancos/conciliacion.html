@@ -2,6 +2,8 @@
 {% from "_iconos.html" import subir, check %}
 {% block titulo %}Conciliación bancaria{% endblock %}
 {% block contenido %}
+{# Lo que cada acción debe conservar al volver: pestaña, página y, si se eligió, la fecha de corte #}
+{% set volver %}<input type="hidden" name="volver_estado" value="{{ estado }}">{% if pagina > 1 %}<input type="hidden" name="volver_pagina" value="{{ pagina }}">{% endif %}{% if corte_elegido %}<input type="hidden" name="volver_corte" value="{{ corte_elegido.isoformat() }}">{% endif %}{% endset %}
 <div class="encabezado">
   <div><h1>Conciliación bancaria · {{ banco.nombre }}</h1>
     <p class="sub">Importe el extracto (CSV o Excel) del banco.</p></div>
@@ -24,12 +26,12 @@
 
 <div class="tarjeta barra-concil">
   <form class="filtros importar-extracto" method="post" enctype="multipart/form-data" action="/bancos/conciliacion?banco={{ banco.id }}">
-    <input type="hidden" name="banco" value="{{ banco.id }}">
+    <input type="hidden" name="banco" value="{{ banco.id }}">{% if corte_elegido %}<input type="hidden" name="volver_corte" value="{{ corte_elegido.isoformat() }}">{% endif %}
     <div class="archivo"><label>Extracto de {{ banco.nombre }} (CSV o Excel)</label><input type="file" name="extracto" accept=".csv,.xlsx,.txt"></div>
     <button class="primario">{{ subir() }}Importar y conciliar</button>
   </form>
   <form class="filtros corte">
-    <input type="hidden" name="banco" value="{{ banco.id }}"><input type="hidden" name="estado" value="{{ estado }}">
+    <input type="hidden" name="banco" value="{{ banco.id }}"><input type="hidden" name="estado" value="{{ estado }}">{% if pagina > 1 %}<input type="hidden" name="pagina" value="{{ pagina }}">{% endif %}
     <div><label>Saldos al</label><input type="date" name="corte" value="{{ corte.isoformat() }}"></div>
     <button class="sutil">Filtrar</button>
   </form>
@@ -40,8 +42,6 @@
     {% for e, n in [('pendiente', 'Pendientes'), ('conciliado', 'Conciliados'), ('ignorado', 'Ignorados'), ('todos', 'Todos')] %}<a href="{{ url_con(estado=e, pagina=None) }}" class="{{ 'activo' if e == estado }}">{{ n }}{% if e == 'pendiente' and pendientes %} <span class="cuenta-pestana">{{ pendientes }}</span>{% endif %}</a>{% endfor %}
   </nav>
   {% if movs %}
-  {% set enlaces = {'gasto': '/gastos/', 'recaudo': '/recaudos/', 'otroingreso': '/bancos/ingresos/', 'asiento': '/contabilidad/asiento/'} %}
-  {% set nombres = {'gasto': 'Gasto', 'recaudo': 'Recaudo', 'otroingreso': 'Ingreso sin factura', 'asiento': 'Asiento', 'pagogasto': 'Pago a proveedor', 'pagoparticipacion': 'Pago cuentas en participación', 'impuesto': 'Pago de impuesto'} %}
   <table class="concil">
     <tr><th>Fecha</th><th>Descripción</th><th class="n">Entrada</th><th class="n">Salida</th><th>{{ 'Acción' if estado == 'pendiente' else 'Estado y acción' }}</th></tr>
     {% for m in movs %}
@@ -53,7 +53,7 @@
         {% if m.estado == 'pendiente' %}
         {% set sug = sugerencias.get(m.id, []) %}
         <form method="post" action="/bancos/movimiento/{{ m.id }}" class="filtros fila-accion">
-          <input type="hidden" name="volver_estado" value="{{ estado }}">
+          {{ volver }}
           {# Una sola acción sugerida a la vista; las demás en «Otras opciones» #}
           {% if sug %}
           <select name="origen" aria-label="Movimiento registrado que corresponde">{% for tipo, oid, texto, valor in sug %}<option value="{{ tipo }}:{{ oid }}">{{ texto }} · {{ valor|pesos }}</option>{% endfor %}</select>
@@ -89,9 +89,9 @@
         </form>
         {% else %}
         <div class="estado-linea">{% if m.estado == 'conciliado' %}<span class="etiqueta ok">conciliado</span>
-          {% if m.origen_tipo in enlaces %}<a class="nota" href="{{ enlaces[m.origen_tipo] }}{{ m.origen_id }}">{{ nombres[m.origen_tipo] }}</a>{% else %}<span class="nota">{{ nombres.get(m.origen_tipo, m.origen_tipo) }}</span>{% endif %}
+          {% set o = origenes[m.id] %}{% if o[1] %}<a class="nota" href="{{ o[1] }}">{{ o[0] }}</a>{% else %}<span class="nota">{{ o[0] }}</span>{% endif %}
           {% else %}<span class="etiqueta Nota">ignorado</span>{% endif %}
-          <form method="post" action="/bancos/movimiento/{{ m.id }}"><input type="hidden" name="volver_estado" value="{{ estado }}"><button class="peq sutil" name="accion" value="pendiente" title="Devolver la línea a pendiente">Deshacer</button></form></div>
+          <form method="post" action="/bancos/movimiento/{{ m.id }}">{{ volver }}<button class="peq sutil" name="accion" value="pendiente" title="Devolver la línea a pendiente">Deshacer</button></form></div>
         {% endif %}
       </td></tr>
     {% endfor %}

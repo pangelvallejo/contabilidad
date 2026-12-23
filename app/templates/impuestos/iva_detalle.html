@@ -23,7 +23,7 @@
       <tr><td>(−) IVA descontable</td><td class="n">{{ r.iva_descontable|pesos }}</td></tr>
       <tr><td>(−) ReteIVA practicada por clientes</td><td class="n">{{ r.reteiva|pesos }}</td></tr>
       {% if r.saldo_favor_anterior %}<tr><td>(−) Saldo a favor del bimestre anterior</td><td class="n">{{ r.saldo_favor_anterior|pesos }}</td></tr>{% endif %}
-      <tr class="final"><td>{{ 'Saldo a pagar' if r.neto_con_arrastre >= 0 else 'Saldo a favor' }}</td><td class="n">{{ (r.neto_con_arrastre if r.neto_con_arrastre >= 0 else -r.neto_con_arrastre)|pesos }}</td></tr>
+      <tr class="final"><td>{{ 'Saldo a pagar' if r.neto_con_arrastre >= 0 else 'Saldo a favor' }}</td><td class="n">{{ (r.neto_con_arrastre if r.neto_con_arrastre >= 0 else -r.neto_con_arrastre)|monto(cero='$ 0') }}</td></tr>
       <tr><td>Valor para el recibo 2593 (múltiplo de mil)</td><td class="n">{{ r.a_pagar|pesos }}</td></tr>
     </table>
     {% if r.iva_no_descontable %}<p class="nota">IVA no descontable llevado como mayor valor del gasto: {{ r.iva_no_descontable|pesos }}</p>{% endif %}
@@ -34,7 +34,7 @@
       {% for v in r.retenciones %}{% set sr.v = sr.v + (-v.reteiva_reversada if v.tipo == 'NC' else v.reteiva_valor) %}<tr><td><a href="/ventas/{{ v.id }}">{{ v.numero }}</a></td><td class="nombre" title="{{ v.cliente.nombre }}">{{ v.cliente.nombre }}</td>{% if v.tipo == 'NC' %}<td class="n">{{ (-v.reteiva_reversada)|monto }}</td>
         <td class="nota">Reversión por nota crédito de {{ v.referencia.numero if v.referencia else '' }}</td></tr>{% else %}<td class="n">{{ v.reteiva_valor|monto }}</td>
         <td>{% if v.cert_recibido %}<span class="etiqueta ok">Recibido</span>{% else %}<span class="etiqueta adv">Pendiente</span>{% endif %}</td></tr>{% endif %}{% endfor %}
-      <tr class="total"><td colspan="2">Total</td><td class="n">{{ sr.v|pesos }}</td><td></td></tr></table></div>
+      <tr class="total"><td colspan="2">Total</td><td class="n">{{ sr.v|monto(cero='$ 0') }}</td><td></td></tr></table></div>
     {% else %}<p class="vacio">Sin retenciones.</p>{% endif %}
   </div>
 </div>
@@ -43,7 +43,7 @@
     {% set sv = namespace(base=0, iva=0) %}
     {% for v in r.ventas %}{% set sv.base = sv.base + v.signo * v.ingreso %}{% set sv.iva = sv.iva + v.signo * v.iva %}<tr><td><a href="/ventas/{{ v.id }}">{{ v.tipo }} {{ v.numero }}</a></td><td class="f">{{ v.fecha|fecha }}</td><td class="nombre" title="{{ v.cliente.nombre }}">{{ v.cliente.nombre }}</td>
       <td class="n">{{ (v.signo * v.ingreso)|monto }}</td><td class="n">{{ (v.signo * v.iva)|monto }}</td></tr>{% endfor %}
-    <tr class="total"><td colspan="3">Total</td><td class="n">{{ sv.base|pesos }}</td><td class="n">{{ sv.iva|pesos }}</td></tr></table></div>
+    <tr class="total"><td colspan="3">Total</td><td class="n">{{ sv.base|monto(cero='$ 0') }}</td><td class="n">{{ sv.iva|monto(cero='$ 0') }}</td></tr></table></div>
   {% else %}<p class="vacio">Sin facturas en el bimestre.</p>{% endif %}
 </div>
 <div class="tarjeta"><h2>IVA descontable</h2>
@@ -52,7 +52,7 @@
     {% for g in r.gastos %}{% set sg.base = sg.base + g.signo * g.subtotal %}{% set sg.iva = sg.iva + g.signo * g.iva %}{% set sg.desc = sg.desc + g.signo * g.iva_desc_valor %}<tr><td class="f">{{ g.fecha|fecha }}</td><td class="nombre" title="{{ g.proveedor.nombre if g.proveedor else '' }}">{{ g.proveedor.nombre if g.proveedor else '—' }}</td><td><a class="doc" href="/gastos/{{ g.id }}">{{ g.numero or '—' }}</a></td>
       <td class="nowrap">{{ g.categoria.nombre }}</td><td class="n">{{ (g.signo * g.subtotal)|monto }}</td><td class="n">{{ (g.signo * g.iva)|monto }}</td>
       <td class="n">{{ (g.signo * g.iva_desc_valor)|monto }}</td></tr>{% endfor %}
-    <tr class="total"><td colspan="4">Total</td><td class="n">{{ sg.base|pesos }}</td><td class="n">{{ sg.iva|pesos }}</td><td class="n">{{ sg.desc|pesos }}</td></tr></table></div>
+    <tr class="total"><td colspan="4">Total</td><td class="n">{{ sg.base|monto(cero='$ 0') }}</td><td class="n">{{ sg.iva|monto(cero='$ 0') }}</td><td class="n">{{ sg.desc|monto(cero='$ 0') }}</td></tr></table></div>
   {% else %}<p class="vacio">Sin gastos en el bimestre.</p>{% endif %}
 </div>
 {% endblock %}

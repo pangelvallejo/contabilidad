@@ -9,7 +9,7 @@
 {% include "contabilidad/_libros.html" %}
 {# Tres columnas: concepto | detalle por cuenta | total del grupo. Subtotal (filete simple) distinto del resultado final #}
 {% macro detalle(filas) %}{% for c, v in filas %}<tr class="{{ 'cierra' if loop.last }}"><td class="sangria"><a href="/contabilidad/mayor?cuenta={{ c.codigo }}&desde={{ desde.isoformat() }}&hasta={{ hasta.isoformat() }}">{{ c.codigo }}</a> {{ c.nombre }}</td><td class="n det">{{ v|monto }}</td><td class="n"></td></tr>{% endfor %}{% endmacro %}
-{% macro grupo(nombre, total) %}<tr class="grupo"><td>{{ nombre }}</td><td class="n det"></td><td class="n">{{ total|pesos }}</td></tr>{% endmacro %}
+{% macro grupo(nombre, total) %}<tr class="grupo"><td>{{ nombre }}</td><td class="n det"></td><td class="n">{{ total|monto(cero='$ 0') }}</td></tr>{% endmacro %}
 <div class="tarjeta hoja-estado">
   <form class="filtros">{% include "contabilidad/_periodo.html" %}<button class="sutil">Filtrar</button></form>
   <table class="liquidacion estado">
@@ -18,12 +18,12 @@
     {{ grupo('(−) Gastos operacionales de administración', er.gastos_admin) }}
     {{ detalle(er.det_gastos_admin) }}
     {% if er.gastos_ventas %}{{ grupo('(−) Gastos operacionales de ventas', er.gastos_ventas) }}{{ detalle(er.det_gastos_ventas) }}{% endif %}
-    <tr class="subtotal"><td>Utilidad operacional</td><td class="n det"></td><td class="n">{{ er.utilidad_operacional|pesos }}</td></tr>
+    <tr class="subtotal"><td>Utilidad operacional</td><td class="n det"></td><td class="n">{{ er.utilidad_operacional|monto(cero='$ 0') }}</td></tr>
     {% if er.ingresos_no_op %}{{ grupo('(+) Ingresos no operacionales', er.ingresos_no_op) }}{{ detalle(er.det_ingresos_no_op) }}{% endif %}
     {% if er.gastos_no_op %}{{ grupo('(−) Gastos no operacionales', er.gastos_no_op) }}{{ detalle(er.det_gastos_no_op) }}{% endif %}
-    <tr class="subtotal"><td>Utilidad antes de impuestos</td><td class="n det"></td><td class="n">{{ er.antes_impuestos|pesos }}</td></tr>
-    <tr><td>(−) Impuesto unificado SIMPLE</td><td class="n det"></td><td class="n">{{ er.impuesto|pesos }}</td></tr>
-    <tr class="final"><td>Utilidad neta</td><td class="n det"></td><td class="n">{{ er.utilidad_neta|pesos }}</td></tr>
+    <tr class="subtotal"><td>Utilidad antes de impuestos</td><td class="n det"></td><td class="n">{{ er.antes_impuestos|monto(cero='$ 0') }}</td></tr>
+    <tr><td>(−) Impuesto unificado SIMPLE</td><td class="n det"></td><td class="n">{{ er.impuesto|monto(cero='$ 0') }}</td></tr>
+    <tr class="final"><td>Utilidad neta</td><td class="n det"></td><td class="n">{{ er.utilidad_neta|monto(cero='$ 0') }}</td></tr>
   </table>
   {% if not er.impuesto %}<p class="nota">El impuesto SIMPLE se causa al cierre del año desde <a href="/impuestos/f260">Declaración SIMPLE</a>; mientras tanto los anticipos quedan como activo.</p>{% endif %}
 </div>
