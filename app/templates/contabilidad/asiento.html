@@ -3,15 +3,10 @@
 {% block migas %}{% if a %}<a href="/contabilidad/diario?desde={{ a.fecha.replace(month=1, day=1) }}&hasta={{ a.fecha.replace(month=12, day=31) }}">Libro diario {{ a.fecha.year }}</a>{% endif %}{% endblock %}
 {% block contenido %}
 {% set editable = a is none or a.manual %}
-{# Documento que originó un asiento automático: nombre legible y, si existe, enlace a la pantalla del documento #}
-{% set origenes = {'venta': ('la factura de venta', '/ventas/'), 'gasto': ('el gasto', '/gastos/'), 'recaudo': ('el recaudo', '/recaudos/'),
-   'otroingreso': ('el ingreso sin factura', '/bancos/ingresos/'), 'participacion': ('la certificación de cuentas en participación', '/participacion/certificacion/'),
-   'pagoparticipacion': ('un pago de cuentas en participación', ''), 'pagogasto': ('un pago a proveedor', ''), 'cruce': ('un cruce de anticipo', ''),
-   'impuesto': ('un pago de impuestos', ''), 'simple': ('la causación del impuesto SIMPLE', ''), 'cierre': ('el cierre del año', ''), 'depre': ('la depreciación de un activo', '')} %}
 <div class="encabezado">
   <div><h1>{% if a %}Comprobante {{ a.tipo }}-{{ a.numero }}{% else %}Asiento manual{% endif %}</h1>
-    <p class="sub">{% if a and not a.manual %}{% set partes = (a.origen or '').split(':') %}{% set o = origenes.get(partes[0]) %}
-      Asiento automático generado por {% if o and o[1] and partes[1]|default('')|int(0) %}<a href="{{ o[1] }}{{ partes[1] }}">{{ o[0] }}</a>{% elif o %}{{ o[0] }}{% else %}{{ a.origen }}{% endif %}. Para cambiarlo, edite el documento de origen.
+    <p class="sub">{% if not editable %}{# origen: (nombre, enlace) del documento, ver documento_origen en app/routes #}
+      Asiento automático de: {% if origen[1] %}<a href="{{ origen[1] }}">{{ origen[0] }}</a>{% else %}{{ origen[0] }}{% endif %}. Para cambiarlo, edite el documento de origen.
     {% else %}Para ajustes, aportes de capital, depreciaciones, intereses bancarios y otros movimientos sin documento.{% endif %}</p></div>
 </div>
 {% if not editable %}
@@ -34,24 +29,24 @@
 {% else %}
 <form class="tarjeta form-asiento" method="post">
   <div class="cabeza-asiento">
-    <div><label for="fecha">Fecha</label><input type="date" id="fecha" name="fecha" value="{{ (a.fecha if a else hoy).isoformat() }}"></div>
-    <div><label for="descripcion">Descripción</label><input id="descripcion" name="descripcion" value="{{ a.descripcion if a else '' }}" placeholder="Ej.: Aporte de capital del socio"></div>
+    <div><label for="fecha">Fecha</label><input type="date" id="fecha" name="fecha" value="{{ v.fecha }}"></div>
+    <div><label for="descripcion">Descripción</label><input id="descripcion" name="descripcion" value="{{ v.descripcion }}" placeholder="Ej.: Aporte de capital del socio"></div>
   </div>
-  {# Un solo datalist para cuentas y otro para terceros: el campo acepta código o nombre #}
+  {# Un solo datalist para cuentas y otro para terceros. El valor de cada opción es único: el código de la cuenta, y el
+     nombre con el NIT del tercero (dos terceros pueden llamarse igual) #}
   <datalist id="puc">{% for c in cuentas %}<option value="{{ c.codigo }}">{{ c.nombre }}</option>{% endfor %}</datalist>
-  <datalist id="lista-terceros">{% for t in terceros %}<option value="{{ t.nombre }}" data-id="{{ t.id }}">{{ t.nit_completo }}</option>{% endfor %}</datalist>
+  <datalist id="lista-terceros">{% for t in terceros %}<option value="{{ rotulo(t) }}" data-id="{{ t.id }}" data-nit="{{ t.nit }}" data-nombre="{{ t.nombre }}"></option>{% endfor %}</datalist>
   <div class="tabla-scroll"><table id="lineas" class="asiento">
     <thead><tr><th class="c-cuenta">Cuenta</th><th>Tercero</th><th>Detalle</th><th class="n c-valor">Débito</th><th class="n c-valor">Crédito</th></tr></thead>
     <tbody>
-    {% set lineas = a.lineas if a else [] %}
-    {% for i in range([lineas|length + 3, 2]|max) %}
-    {% set m = lineas[i] if i < lineas|length else none %}
+    {% for i in range([v.lineas|length + (0 if v.lineas|length >= 5 and not a else 3), 2]|max) %}
+    {% set m = v.lineas[i] if i < v.lineas|length else {} %}
     <tr class="linea">
-      <td><input name="cuenta" list="puc" value="{{ m.cuenta if m else '' }}" placeholder="Código o nombre…" autocomplete="off"><small class="nota nombre-cta">{{ m.cuenta_rel.nombre if m and m.cuenta_rel else '' }}</small></td>
-      <td><input class="tercero-txt" list="lista-terceros" value="{{ m.tercero.nombre if m and m.tercero else '' }}" placeholder="Opcional" autocomplete="off" aria-label="Tercero"><input type="hidden" name="tercero" value="{{ m.tercero_id if m and m.tercero_id else '' }}"></td>
-      <td><input name="detalle" value="{{ m.descripcion or '' if m else '' }}" aria-label="Detalle"></td>
-      <td><div class="pesos"><input class="n deb" name="debito" inputmode="decimal" value="{{ m.debito|entrada if m and m.debito else '' }}" aria-label="Débito"></div></td>
-      <td><div class="pesos"><input class="n cre" name="credito" inputmode="decimal" value="{{ m.credito|entrada if m and m.credito else '' }}" aria-label="Crédito"></div></td>
+      <td><input name="cuenta" list="puc" value="{{ m.cuenta }}" placeholder="Código o nombre…" autocomplete="off"><small class="nota nombre-cta">{{ m.nombre }}</small></td>
+      <td><input class="tercero-txt" name="tercero_txt" list="lista-terceros" value="{{ m.tercero_txt }}" title="{{ m.tercero_txt }}" placeholder="Nombre o NIT (opcional)" autocomplete="off" aria-label="Tercero"><input type="hidden" name="tercero" value="{{ m.tercero }}"></td>
+      <td><input name="detalle" value="{{ m.detalle }}" aria-label="Detalle"></td>
+      <td><div class="pesos"><input class="n deb" name="debito" inputmode="decimal" value="{{ m.debito }}" aria-label="Débito"></div></td>
+      <td><div class="pesos"><input class="n cre" name="credito" inputmode="decimal" value="{{ m.credito }}" aria-label="Crédito"></div></td>
     </tr>
     {% endfor %}
     </tbody>
@@ -72,11 +67,20 @@
 {% if a is none or a.manual %}
 <script>
 (() => {
-  const n = v => (window.num ? window.num(v) : parseFloat(String(v || '').replace(/\./g, '').replace(',', '.')) || 0);
+  const n = window.num;
   const fmt = v => '$ ' + v.toLocaleString('es-CO', {minimumFractionDigits: Number.isInteger(v) ? 0 : 2, maximumFractionDigits: 2});
   const tabla = document.getElementById('lineas');
-  const nombres = new Map(Array.from(document.querySelectorAll('#puc option'), o => [o.value, o.textContent]));
-  const ids = new Map(Array.from(document.querySelectorAll('#lista-terceros option'), o => [o.value, o.dataset.id]));
+  const llano = v => v.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim().replace(/\s+/g, ' ');
+  const opcionesCta = Array.from(document.querySelectorAll('#puc option'), o => ({codigo: o.value, nombre: o.textContent}));
+  const nombres = new Map(opcionesCta.map(o => [o.codigo, o.nombre]));
+  const terceros = Array.from(document.querySelectorAll('#lista-terceros option'), o => ({...o.dataset, rotulo: o.value}));
+  // Tercero de lo escrito: la opción de la lista, el NIT o un nombre que solo tenga una persona
+  function buscarTercero(texto) {
+    const v = llano(texto);
+    const exacto = terceros.find(t => llano(t.rotulo) === v || t.nit === v || t.rotulo.endsWith(' · ' + v));
+    if (exacto) return [exacto];
+    return terceros.filter(t => llano(t.nombre) === v);
+  }
   function sumar() {
     const d = Array.from(tabla.querySelectorAll('.deb')).reduce((s, i) => s + n(i.value), 0);
     const c = Array.from(tabla.querySelectorAll('.cre')).reduce((s, i) => s + n(i.value), 0);
@@ -87,19 +91,30 @@
     else if (Math.abs(d - c) < 0.005) { dif.textContent = 'iguales'; dif.className = 'etiqueta ok'; }
     else { dif.textContent = 'Diferencia ' + fmt(Math.abs(d - c)); dif.className = 'neg diferencia'; }
   }
-  function linea(tr) {
-    const cta = tr.querySelector('[name=cuenta]'), ter = tr.querySelector('.tercero-txt');
-    tr.querySelector('.nombre-cta').textContent = nombres.get(cta.value.trim()) || '';
-    tr.querySelector('[name=tercero]').value = ids.get(ter.value) || '';
-    ter.setCustomValidity(ter.value && !ids.has(ter.value) ? 'Elija un tercero de la lista o deje el campo vacío.' : '');
+  function mostrarCuenta(cta) {
+    const v = cta.value.trim(), porNombre = opcionesCta.filter(o => llano(o.nombre) === llano(v));
+    cta.closest('td').querySelector('.nombre-cta').textContent =
+      nombres.get(v) || (v && porNombre.length === 1 ? porNombre[0].codigo : porNombre.length > 1 ? 'Hay varias: escriba el código' : '');
   }
-  tabla.addEventListener('input', e => { const tr = e.target.closest('tr.linea'); if (tr) linea(tr); sumar(); });
+  function elegirTercero(ter) {
+    const halladas = ter.value.trim() ? buscarTercero(ter.value) : [];
+    ter.nextElementSibling.value = halladas.length === 1 ? halladas[0].id : '';
+    ter.title = halladas.length === 1 ? halladas[0].rotulo : '';
+    ter.setCustomValidity(!ter.value.trim() || halladas.length === 1 ? ''
+      : halladas.length ? 'Hay más de un tercero con ese nombre: elija en la lista el que corresponde por su NIT.'
+      : 'Elija un tercero de la lista o deje el campo vacío.');
+  }
+  tabla.addEventListener('input', e => {
+    if (e.target.matches('[name=cuenta]')) mostrarCuenta(e.target);
+    if (e.target.matches('.tercero-txt')) elegirTercero(e.target);  // solo aquí: cambiar otro dato no toca el tercero
+    sumar();
+  });
   tabla.addEventListener('focusout', () => setTimeout(sumar, 0));
   sumar();
   document.getElementById('mas').addEventListener('click', () => {
     const filas = tabla.querySelectorAll('tbody tr.linea'), ultima = filas[filas.length - 1];
     const nueva = ultima.cloneNode(true);
-    nueva.querySelectorAll('input').forEach(i => i.value = ''); nueva.querySelector('.nombre-cta').textContent = '';
+    nueva.querySelectorAll('input').forEach(i => { i.value = ''; i.title = ''; i.classList.remove('dudosa'); }); nueva.querySelector('.nombre-cta').textContent = '';
     ultima.after(nueva); nueva.querySelector('[name=cuenta]').focus();
   });
 })();

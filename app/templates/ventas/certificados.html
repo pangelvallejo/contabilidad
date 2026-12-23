@@ -16,7 +16,7 @@
       <td class="acc">{% if d.cert_recibido %}{% if d.cert_archivo %}<a class="btn peq sutil" href="/archivo/{{ d.cert_archivo }}" target="_blank">Ver certificado</a>{% endif %}
         {% else %}<a class="btn peq" href="/ventas/{{ d.id }}#reteiva">Adjuntar certificado</a>{% endif %}</td></tr>
     {% endfor %}
-    <tr class="total"><td colspan="4">Total</td><td class="n">{{ total|pesos }}</td><td colspan="2"></td></tr>
+    <tr class="total"><td colspan="4">Total</td><td class="n">{{ total|monto(cero='$ 0') }}</td><td colspan="2"></td></tr>
   </table>
   {% else %}
   <div class="vacio"><b>No hay facturas con reteIVA</b><span>Cuando un cliente le retenga IVA, márquelo en la factura y aquí verá si llegó el certificado.</span></div>

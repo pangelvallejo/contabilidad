@@ -45,8 +45,8 @@
         {%- endif %}</td>
     </tr>
     {% endfor %}
-    <tr class="total"><td colspan="3">Total</td><td class="n">{{ totales.base|pesos }}</td><td class="n">{{ totales.iva|pesos }}</td>
-      <td class="n col-total">{{ totales.total|pesos }}</td><td class="n">{{ totales.reteiva|pesos }}</td><td class="n">{{ totales.saldo|pesos }}</td><td></td></tr>
+    <tr class="total"><td colspan="3">Total</td><td class="n">{{ totales.base|monto(cero='$ 0') }}</td><td class="n">{{ totales.iva|monto(cero='$ 0') }}</td>
+      <td class="n col-total">{{ totales.total|monto(cero='$ 0') }}</td><td class="n">{{ totales.reteiva|monto(cero='$ 0') }}</td><td class="n">{{ totales.saldo|monto(cero='$ 0') }}</td><td></td></tr>
   </table>
   {% if filas|selectattr('0.reteiva_aplica')|rejectattr('0.cert_recibido')|list %}<p class="nota leyenda"><span class="punto advertencia" aria-hidden="true"></span> Certificado de reteIVA pendiente</p>{% endif %}
   {% include "_paginacion.html" %}

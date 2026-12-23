@@ -17,7 +17,7 @@
       <td class="n">{% if ant %}{% set var = ((t - ant) / ant * 100)|round(0)|int %}<span class="{{ 'neg' if var < 0 }}">{{ var }} %</span>{% endif %}</td></tr>
     {% endfor %}
     <tr class="total"><td>Total</td>{% for v in totales_mes %}<td class="n">{{ miles(v) }}</td>{% endfor %}
-      <td class="n">{{ total|pesos }}</td><td class="n">{{ total_anterior|pesos }}</td><td class="n">{% if total_anterior %}{{ ((total - total_anterior) / total_anterior * 100)|round(0)|int }} %{% endif %}</td></tr>
+      <td class="n">{{ total|monto(cero='$ 0') }}</td><td class="n">{{ total_anterior|monto(cero='$ 0') }}</td><td class="n">{% if total_anterior %}{{ ((total - total_anterior) / total_anterior * 100)|round(0)|int }} %{% endif %}</td></tr>
     </tbody>
   </table>
   <p class="nota">Los valores mensuales están en miles de pesos.</p>

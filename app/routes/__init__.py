@@ -5,6 +5,7 @@ from datetime import date
 from flask import Response, request
 
 from ..contab import d, redondear
+from ..formato import leer_porcentaje, leer_pesos
 
 
 def fecha_arg(nombre, defecto=None):
@@ -36,14 +37,19 @@ def anio_arg():
     return anio if 2000 <= anio <= 2100 else date.today().year
 
 
+def a_pesos(texto):
+    """Pesos con dos decimales de un texto escrito por el usuario (ver formato.leer_pesos). El tope se aplica al valor
+    ya redondeado, que es el que se guarda."""
+    return d(redondear(leer_pesos(texto)))
+
+
+# Tarifas que se guardan con dinero(): son decimales, no pesos ('9.660' por mil es 9,66)
+TARIFAS = {"ica_por_mil"}
+
+
 def dinero(nombre):
     texto = (request.form.get(nombre) or "0").strip()
-    try:
-        return d(redondear(d(texto)))  # lo que se guarda son pesos con dos decimales: el tope se aplica ya redondeado
-    except Exception as e:  # noqa: BLE001 — Decimal lanza InvalidOperation; d() ValueError (NaN, tope)
-        if "demasiado grande" in str(e):
-            raise ValueError(str(e)) from e
-        raise ValueError(f"El valor '{texto}' no es un número válido (use 1.234.567,89).") from e
+    return redondear(leer_porcentaje(texto)) if nombre in TARIFAS else a_pesos(texto)
 
 
 def entero_requerido(nombre, mensaje):
@@ -66,6 +72,61 @@ def explicar(e: Exception) -> str:
     if "sqlite3." in texto or "[SQL:" in texto:
         return "La base de datos rechazó la operación: " + texto.split("[SQL:")[0].split(")", 1)[-1].strip()[:200]
     return texto
+
+
+def documento_origen(s, origen, oid=None):
+    """(nombre, enlace) del documento que originó un asiento o que se vinculó a una línea del extracto. Se llama con el
+    origen del asiento ('gasto:12', 'depre:7:202603') o con el tipo y el número por separado. Es el único lugar que
+    traduce los orígenes: un tipo nuevo se agrega aquí. El enlace es '' si el documento ya no existe."""
+    from ..models import (Asiento, CertificacionParticipacion, CruceAnticipo, DocumentoVenta, Gasto, NominaEmpleado,
+                          OtroIngreso, PagoGasto, PagoImpuesto, PagoParticipacion, PlanillaPila, Recaudo)
+    tipo, _, resto = (origen or "").partition(":")
+    numero = str(oid) if oid is not None else resto.partition(":")[0]
+    n = int(numero) if numero.isdecimal() else 0
+
+    def gasto(g):
+        return f"gasto {g.numero}" if g.numero else f"gasto del {g.fecha:%d/%m/%Y}"
+
+    def impuesto(p):
+        if p.formulario == "2593":
+            return f"Pago del recibo 2593, bimestre {p.bimestre} de {p.anio}", f"/impuestos/simple?anio={p.anio}"
+        return f"Pago del F{p.formulario} de {p.anio}", f"/impuestos/f{p.formulario}?anio={p.anio}"
+
+    clases = {"FV": "Factura de venta", "NC": "Nota crédito", "ND": "Nota débito"}
+    # tipo: (modelo, nombre si el documento ya no está, función que da nombre y enlace)
+    documentos = {
+        "venta": (DocumentoVenta, "Factura de venta", lambda x: (f"{clases.get(x.tipo, x.tipo)} {x.numero}", f"/ventas/{x.id}")),
+        "recaudo": (Recaudo, "Recaudo", lambda x: (f"Recaudo de {x.cliente.nombre}", f"/recaudos/{x.id}")),
+        "cruce": (CruceAnticipo, "Cruce de anticipo",
+                  lambda x: (f"Cruce de anticipo con la factura {x.documento.numero}", f"/ventas/{x.documento_id}")),
+        "gasto": (Gasto, "Gasto", lambda x: (f"G{gasto(x)[1:]}", f"/gastos/{x.id}")),
+        "pagogasto": (PagoGasto, "Pago a proveedor", lambda x: (f"Pago a proveedor del {gasto(x.gasto)}", f"/gastos/{x.gasto_id}")),
+        "depre": (Gasto, "Depreciación de un activo", lambda x: (f"Depreciación del {gasto(x)}", f"/gastos/{x.id}")),
+        "otroingreso": (OtroIngreso, "Ingreso sin factura",
+                        lambda x: (f"Ingreso sin factura: {x.concepto}", f"/bancos/ingresos/{x.id}")),
+        "participacion": (CertificacionParticipacion, "Certificación de cuentas en participación",
+                          lambda x: ("Certificación de cuentas en participación", f"/participacion/certificacion/{x.id}")),
+        "pagoparticipacion": (PagoParticipacion, "Pago de cuentas en participación",
+                              lambda x: ("Pago de cuentas en participación",
+                                         f"/participacion/certificacion/{x.certificacion_id}")),
+        "impuesto": (PagoImpuesto, "Pago de impuesto", impuesto),
+        "pila": (PlanillaPila, "Planilla PILA", lambda x: (f"Planilla PILA {x.numero}", f"/pila/{x.id}")),
+        "pilacausa": (PlanillaPila, "Planilla PILA",
+                      lambda x: (f"Planilla PILA {x.numero} (aportes del mes trabajado)", f"/pila/{x.id}")),
+        "nomina": (NominaEmpleado, "Nómina", lambda x: (f"Nómina de {x.empleado.nombre}, {x.periodo}", f"/nomina/{x.periodo}")),
+        "pagonomina": (NominaEmpleado, "Pago de nómina",
+                       lambda x: (f"Pago de la nómina de {x.empleado.nombre}, {x.periodo}", f"/nomina/{x.periodo}")),
+        "asiento": (Asiento, "Asiento manual", lambda x: (f"Asiento {x.tipo}-{x.numero}", f"/contabilidad/asiento/{x.id}")),
+    }
+    if tipo == "simple":
+        return f"Causación del impuesto SIMPLE {n}", f"/impuestos/f260?anio={n}"
+    if tipo == "cierre":
+        return f"Cierre del año {n}", f"/contabilidad/cierre?anio={n}"
+    if tipo not in documentos:
+        return "Documento automático", ""
+    modelo, nombre, describir = documentos[tipo]
+    documento = s.get(modelo, n) if n else None
+    return describir(documento) if documento is not None else (nombre, "")
 
 
 def check(nombre):

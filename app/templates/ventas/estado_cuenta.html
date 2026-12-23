@@ -24,7 +24,7 @@
       <td class="n">{{ f.total|monto }}</td>{% if con_rete %}<td class="n">{{ f.reteiva|monto }}</td>{% endif %}{% if con_notas %}<td class="n">{{ f.notas|monto }}</td>{% endif %}<td class="n">{{ f.abonos|monto }}</td>
       <td class="n">{{ f.saldo|monto }}</td><td class="n">{% if f.dias > 0 %}<span class="etiqueta {{ 'crit' if f.dias > 60 else 'adv' }}">{{ f.dias }}</span>{% else %}<span class="cero">—</span>{% endif %}</td></tr>
     {% endfor %}
-    <tr class="total"><td colspan="{{ 5 + (1 if con_rete else 0) + (1 if con_notas else 0) }}">Total a pagar</td><td class="n">{{ total|pesos }}</td><td></td></tr>
+    <tr class="total"><td colspan="{{ 5 + (1 if con_rete else 0) + (1 if con_notas else 0) }}">Total a pagar</td><td class="n">{{ total|monto(cero='$ 0') }}</td><td></td></tr>
   </table>
   {% else %}
   <div class="vacio"><b>El cliente está al día</b><span>No tiene facturas con saldo al {{ corte|fecha }}.</span></div>
