@@ -217,10 +217,11 @@ def archivos_de(session, ids, tipo):
 def avisar_sin_descargar(session):
     """Una sola fila para todos los mensajes que el buzón no dejó descargar."""
     n = session.query(CorreoProcesado).filter(CorreoProcesado.resultado.like(SIN_DESCARGAR + "%")).count()
-    guardar(session, "correo", "Mensajes sin descargar", None, "error",
+    p = guardar(session, "correo", "Mensajes sin descargar", None, "error",
             (f"{n} mensajes del buzón no se pudieron descargar" if n != 1 else "Un mensaje del buzón no se pudo descargar")
             + ": puede que trajera una factura. Vuelva a leerlo o adjunte aquí el archivo.",
             huella=huella_de("correo-sin-descargar"), origen="correo")
+    p.estado = "pendiente"  # aunque se hubiera descartado: hay un mensaje nuevo que el usuario no ha visto
 
 
 def registrados_de(mensaje, aviso=None):

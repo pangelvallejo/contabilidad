@@ -378,6 +378,11 @@ class ContratoParticipacion(Base):
     activo: Mapped[bool] = mapped_column(Boolean, default=True)
     notas: Mapped[str | None] = mapped_column(Text)
     soporte_archivo: Mapped[str | None] = mapped_column(String(250))
+    # Quién firma por el gestor la certificación que genera el programa. Sin escribir, el espacio queda en blanco
+    firma_representante: Mapped[str | None] = mapped_column(String(120))
+    firma_representante_doc: Mapped[str | None] = mapped_column(String(40))
+    firma_contador: Mapped[str | None] = mapped_column(String(120))
+    firma_contador_tp: Mapped[str | None] = mapped_column(String(40))
     creado: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
 
     gestor: Mapped[Tercero] = relationship()

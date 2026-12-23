@@ -8,6 +8,7 @@
     <p class="sub">El socio gestor es quien factura al cliente y le certifica a usted la parte de los ingresos que le corresponde.</p></div>
 </div>
 <form method="post" enctype="multipart/form-data" class="tarjeta">
+  <input type="hidden" name="volver" value="{{ volver }}">
   <div class="campos">
     <div><label>Nombre del contrato</label><input name="nombre" required placeholder="Cuentas en participación AM Legal" value="{{ v.get('nombre') or (c.nombre if c else '') }}"></div>
     <div><label>Socio gestor</label>
@@ -18,11 +19,16 @@
     <div><label>Fecha de inicio (opcional)</label><input type="date" name="fecha_inicio" value="{{ v.get('fecha_inicio') or (c.fecha_inicio if c and c.fecha_inicio else '') }}"></div>
     <div><label>Contrato firmado (PDF)</label><input type="file" name="soporte">{% if c and c.soporte_archivo %}<span class="nota">Actual: <a href="/archivo/{{ c.soporte_archivo }}" target="_blank">ver</a></span>{% endif %}</div>
     {% if c %}<div><label class="check"><input type="checkbox" name="activo" {{ 'checked' if c.activo }}> Contrato activo</label></div>{% endif %}
+    <div class="campo ancho" id="firmas"><b>Quién firma la certificación del gestor</b> <span class="nota">(opcional: si no lo escribe, sale en blanco)</span></div>
+    <div><label>Representante legal</label><input name="firma_representante" maxlength="120" value="{{ v.get('firma_representante', c.firma_representante or '' if c else '') }}"></div>
+    <div><label>Documento del representante</label><input name="firma_representante_doc" maxlength="40" value="{{ v.get('firma_representante_doc', c.firma_representante_doc or '' if c else '') }}"></div>
+    <div><label>Contador o revisor fiscal</label><input name="firma_contador" maxlength="120" value="{{ v.get('firma_contador', c.firma_contador or '' if c else '') }}"></div>
+    <div><label>Tarjeta profesional</label><input name="firma_contador_tp" maxlength="40" value="{{ v.get('firma_contador_tp', c.firma_contador_tp or '' if c else '') }}"></div>
     <div class="campo ancho"><label>Notas</label><textarea name="notas" rows="2">{{ v.get('notas') or (c.notas if c and c.notas else '') }}</textarea></div>
   </div>
   <div class="botonera">
     <button class="primario">{{ 'Guardar cambios' if c else 'Registrar contrato' }}</button>
-    <a class="btn" href="/participacion/">Cancelar</a>
+    <a class="btn" href="{{ volver }}">Cancelar</a>
     {% if c %}<button class="peligro" name="accion" value="borrar" data-confirmar="¿Eliminar este contrato?">Eliminar</button>{% endif %}
   </div>
 </form>

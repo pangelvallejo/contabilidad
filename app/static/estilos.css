@@ -635,6 +635,12 @@ table.certificaciones td .nota { white-space: nowrap; }
 .tarjeta > details.como { margin-top: 12px; }
 /* Certificación de cuentas en participación: campos alineados abajo, fórmula viva y pagos como liquidación */
 .form-certificacion .campos { align-items: end; }
+/* Certificaciones del gestor: los datos se completan en la misma tabla */
+table.certificado input.n { width: 100%; min-width: 118px; }
+table.certificado input.pct { min-width: 64px; }
+table.certificado td { vertical-align: middle; }
+.nota.faltan { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; }
+.nota.faltan > span { white-space: nowrap; }
 .form-certificacion #formula { min-height: 1.4em; margin: -4px 0 0; font-variant-numeric: tabular-nums; }
 table.pagos-gestor { max-width: 640px; margin-bottom: 16px; }
 table.pagos-gestor td.n { white-space: nowrap; }

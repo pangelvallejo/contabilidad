@@ -17,11 +17,12 @@ from ..db import Session
 from ..formato import entrada, pesos
 from ..models import (CERO, Banco, CertificacionParticipacion, ContratoParticipacion, DocumentoPendiente, MovimientoBanco,
                       PagoImpuesto, PagoParticipacion, Tercero)
-from . import a_pesos, anio_arg, avisar_por_resolver, descargar, dinero, entero_requerido, explicar, fecha_arg
+from . import a_pesos, anio_arg, avisar_por_resolver, descargar, destino_seguro, dinero, entero_requerido, explicar, fecha_arg
 
 bp = Blueprint("participacion", __name__, url_prefix="/participacion")
 
 CIEN = d("100")
+FIRMAS = {"firma_representante": 120, "firma_representante_doc": 40, "firma_contador": 120, "firma_contador_tp": 40}
 
 
 def _porcentaje(nombre):
@@ -178,6 +179,7 @@ def contrato(id=None):
     c = s.get(ContratoParticipacion, id) if id else None
     if id and c is None:
         abort(404)
+    volver = destino_seguro(request.values.get("volver"), url_for("participacion.lista"))
     if request.method == "POST":
         try:
             if request.form.get("accion") == "borrar":
@@ -204,6 +206,8 @@ def contrato(id=None):
             c.porcentaje = _porcentaje("porcentaje")
             c.fecha_inicio = _fecha_opcional("fecha_inicio")
             c.activo = request.form.get("activo") is not None if not nuevo else True
+            for campo, largo in FIRMAS.items():
+                setattr(c, campo, request.form.get(campo, "").strip()[:largo] or None)
             c.notas = request.form.get("notas", "").strip() or None
             s.add(c)
             s.flush()
@@ -212,13 +216,121 @@ def contrato(id=None):
                 c.soporte_archivo = soporte
             s.commit()
             flash("Contrato registrado." if nuevo else "Contrato actualizado.", "ok")
-            return redirect(url_for("participacion.lista"))
+            return redirect(volver)
         except Exception as e:  # noqa: BLE001
             s.rollback()
             flash(f"No se pudo guardar: {explicar(e)}", "error")
             c = s.get(ContratoParticipacion, id) if id else None
-    return render_template("participacion/contrato.html", c=c, form=request.form,
+    return render_template("participacion/contrato.html", c=c, form=request.form, volver=volver,
                            terceros=s.query(Tercero).order_by(Tercero.nombre).all())
+
+
+# ------------------------------------------------------------------ certificación del gestor para periodos pasados
+
+def _guardar_datos(certificados):
+    """Los datos del contrato que solo salen en la certificación (ingresos, porcentaje, costos y gastos). No cambian el
+    ingreso reconocido ni la contabilidad, así que se pueden completar en bimestres declarados y en años cerrados."""
+    cambios = 0
+    for c in (f.cert for x in certificados for f in x.filas if f.cert):
+        nombre = f"{c.contrato.nombre}, {certificaciones.periodo_de(c)[0]:%d/%m/%Y}"
+        for campo in ("ingresos_contrato", "costos_contrato", "gastos_contrato", "porcentaje"):
+            clave = f"{'pct' if campo == 'porcentaje' else campo}_{c.id}"
+            # Solo lo que se cambió en esa pantalla: si estaba vieja, no pisa lo guardado después en otra
+            if clave not in request.form or request.form[clave].strip() == request.form.get(f"antes_{clave}"):
+                continue
+            try:
+                v = _porcentaje(clave) if campo == "porcentaje" else dinero(clave) if request.form[clave].strip() else None
+                if v is not None and v < 0:
+                    raise ValueError("los valores no pueden ser negativos.")
+                if campo == "ingresos_contrato" and v is not None and v < c.valor:
+                    raise ValueError(f"los ingresos del contrato no pueden ser menores que su parte ({pesos(c.valor)}).")
+            except ValueError as e:
+                raise ValueError(f"{nombre}: {e}") from e
+            if v != getattr(c, campo):
+                setattr(c, campo, v)
+                cambios += 1
+    return cambios
+
+
+def _del_periodo(s):
+    """(año, bimestre o None, certificados) de lo pedido en la dirección."""
+    anio, bimestre = anio_arg(), request.args.get("bimestre", type=int)
+    if bimestre not in range(1, 7):
+        bimestre = None
+    desde, hasta = impuestos.rango_bimestre(anio, bimestre) if bimestre else (date(anio, 1, 1), date(anio, 12, 31))
+    return anio, bimestre, certificaciones.certificados(s, desde, hasta, date.today())
+
+
+def _elegidos(certificados, que):
+    """Los que pide `que`: «pdf» (todos los gestores), «pdf-<contrato>» o «periodos-<contrato>» (uno por periodo)."""
+    modo, _, contrato_id = que.partition("-")
+    res = [x for x in certificados if x.filas and (not contrato_id or str(x.contrato.id) == contrato_id)]
+    if modo not in ("pdf", "periodos") or not res:
+        raise ValueError("No hay ingresos registrados para certificar en ese periodo.")
+    return [y for x in res for y in x.por_periodo] if modo == "periodos" else res
+
+
+@bp.route("/certificaciones", methods=["GET", "POST"])
+def certificados():
+    """La certificación del art. 18 de cada gestor, de un año o de un bimestre, con lo que ya está registrado."""
+    s = Session()
+    anio, bimestre, lista_ = _del_periodo(s)
+    aqui = {"anio": anio, "bimestre": bimestre}
+    if request.method == "POST":
+        accion = request.form.get("accion", "guardar")
+        modo, _, cual = accion.partition("-")
+        try:
+            cambios = _guardar_datos(lista_)
+            if modo in ("sin", "con"):  # marcar un bimestre sin ingresos, o deshacerlo
+                contrato_id, _, b = cual.partition("-")
+                x = next((x for x in lista_ if str(x.contrato.id) == contrato_id), None)
+                posibles = [] if x is None else [p.bimestre for p in x.faltan if p.marcable] if modo == "sin" else \
+                    [f.bimestre for f in x.filas if f.cert is None]
+                if b not in map(str, posibles):
+                    raise ValueError("Ese bimestre ya no está pendiente.")
+                certificaciones.marcar_sin_ingresos(s, x.contrato.id, anio, int(b), modo == "sin")
+            elif modo in ("pdf", "periodos"):
+                if any(f.no_cuadra for x in _elegidos(lista_, accion) for f in x.filas):
+                    flash("Hay periodos en los que los ingresos del contrato por el porcentaje no dan su parte. Revíselos antes de "
+                          "pasar el documento a firma.", "adv")
+                aqui["descargar"] = accion
+            s.commit()
+            if modo == "firmas":
+                return redirect(url_for("participacion.contrato", id=int(cual),
+                                        volver=url_for("participacion.certificados", **aqui)) + "#firmas")
+            if modo == "guardar":
+                flash("Datos guardados." if cambios else "No había cambios por guardar.", "ok" if cambios else "info")
+            # Se vuelve a la pantalla y la descarga empieza desde allí: así muestra lo guardado y sus avisos
+            return redirect(url_for("participacion.certificados", **aqui))
+        except Exception as e:  # noqa: BLE001
+            s.rollback()
+            flash(f"No se pudo: {explicar(e)}", "error")
+            lista_ = _del_periodo(s)[2]
+    return render_template("participacion/certificados.html", anio=anio, bimestre=bimestre, certificados=lista_, form=request.form,
+                           bimestres=[certificaciones.nombre_bimestre(anio, b) for b in range(1, 7)])
+
+
+@bp.route("/certificaciones/pdf")
+def certificados_pdf():
+    s = Session()
+    anio, bimestre, lista_ = _del_periodo(s)
+    que = request.args.get("que", "pdf")
+    try:
+        elegidos = _elegidos(lista_, que)
+    except ValueError as e:
+        flash(str(e), "error")
+        return redirect(url_for("participacion.certificados", anio=anio, bimestre=bimestre))
+    nombre = ["Certificacion"]
+    if que == "pdf":
+        nombre.append("gestores")
+    else:
+        k = elegidos[0].contrato
+        nombre.append(k.gestor.nombre)
+        if s.query(ContratoParticipacion).filter_by(gestor_id=k.gestor_id).count() > 1:
+            nombre.append(k.nombre)
+    nombre += [str(anio)] + ([f"bimestre_{bimestre}"] if bimestre else []) + (["por_periodo"] if que.startswith("periodos") else [])
+    return descargar(exportar.certificaciones_gestor_pdf(exportar._empresa_dict(s), elegidos),
+                     "_".join(re.sub(r"\W+", "_", n).strip("_") for n in nombre) + ".pdf", "application/pdf")
 
 
 # ------------------------------------------------------------------ certificaciones y pagos
@@ -345,7 +457,7 @@ def soporte(id):
     c = s.get(CertificacionParticipacion, id)
     if c is None:
         abort(404)
-    pdf = exportar.certificacion_gestor_pdf(exportar._empresa_dict(s), c, *certificaciones.periodo_de(c))
+    pdf = exportar.certificaciones_gestor_pdf(exportar._empresa_dict(s), [certificaciones.certificado_de(c)])
     return descargar(pdf, f"Certificacion_gestor_{certificaciones.periodo_de(c)[1]:%Y-%m}.pdf", "application/pdf")
 
 
@@ -492,7 +604,8 @@ def certificacion(id=None):
                 adjunta, elegir_de_nuevo = _conservar(s, c, adjunta)
     contratos = (s.query(ContratoParticipacion).options(selectinload(ContratoParticipacion.gestor))
                  .filter((ContratoParticipacion.activo.is_(True))
-                         | (ContratoParticipacion.id == (c.contrato_id if c else 0)))
+                         # También el inactivo que se pide desde sus certificaciones: si no, quedaría elegido otro
+                         | (ContratoParticipacion.id == (c.contrato_id if c else request.args.get("contrato", 0, type=int))))
                  .order_by(ContratoParticipacion.nombre).all())
     if not contratos and c is None:
         flash("Primero registre el contrato de cuentas en participación con el socio gestor.", "info")

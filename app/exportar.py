@@ -213,12 +213,20 @@ def desprendible_pdf(empresa, n, mes) -> bytes:
                        [("Concepto", 106, "L"), ("Devengado", 45, "R"), ("Deducciones", 45, "R")], filas, notas=notas)
 
 
-def certificacion_gestor_pdf(empresa, c, desde, hasta) -> bytes:
-    """Borrador de la certificación del socio gestor (parágrafo 1 del art. 18 E.T.) con los datos registrados. Lo que no
-    se ha escrito queda en blanco para llenarlo a mano: el documento solo vale con las firmas del gestor."""
-    k, gestor, blanco = c.contrato, c.contrato.gestor, "_" * 24
-    pdf = _Informe({"nombre": gestor.nombre, "nit": gestor.nit_completo, "ciudad": gestor.ciudad}, "Certificación del socio gestor",
-                   f"Cuentas en participación · {fecha(desde)} a {fecha(hasta)}")
+def certificaciones_gestor_pdf(empresa, certificados) -> bytes:
+    """Borrador de la certificación del socio gestor (parágrafo 1 del art. 18 E.T.) con los datos registrados, una por
+    página o más si el detalle no cabe. Lo que no se ha escrito queda en blanco para llenarlo a mano: el documento solo
+    vale con las firmas del gestor."""
+    pdf = _Informe({}, "Certificación del socio gestor")
+    for x in certificados:
+        _certificacion_gestor(pdf, empresa, x)
+    return bytes(pdf.output())
+
+
+def _certificacion_gestor(pdf, empresa, x):
+    k, gestor, blanco = x.contrato, x.contrato.gestor, "_" * 24
+    pdf.empresa = {"nombre": gestor.nombre, "nit": gestor.nit_completo, "ciudad": gestor.ciudad}
+    pdf.subtitulo = f"Cuentas en participación · {fecha(x.desde)} a {fecha(x.hasta)}"
     pdf.add_page()
 
     def parrafo(texto):
@@ -226,36 +234,81 @@ def certificacion_gestor_pdf(empresa, c, desde, hasta) -> bytes:
         pdf.multi_cell(0, 5.5, _latin1(texto), new_x="LMARGIN", new_y="NEXT")
         pdf.ln(3)
 
+    def tasa(p):
+        return f"{p.normalize():f} %".replace(".", ",") if p else None
+
     parrafo(f"{gestor.nombre}, con NIT {gestor.nit_completo}, socio gestor del contrato de cuentas en participación "
             f"\"{k.nombre}\", certifica a {empresa['nombre']}, con NIT {empresa['nit']}, en su calidad de partícipe, la "
-            f"siguiente información del contrato entre el {fecha(desde)} y el {fecha(hasta)}, de conformidad con el "
+            f"siguiente información del contrato entre el {fecha(x.desde)} y el {fecha(x.hasta)}, de conformidad con el "
             "parágrafo 1 del artículo 18 del Estatuto Tributario:")
-    porcentaje = f"{c.porcentaje.normalize():f} %".replace(".", ",") if c.porcentaje else None
-    filas = [("Ingresos del contrato en el periodo", c.ingresos_contrato), ("Costos del contrato en el periodo", c.costos_contrato),
-             ("Gastos del contrato en el periodo", c.gastos_contrato), ("Participación del partícipe", porcentaje),
-             ("Ingresos que corresponden al partícipe", c.valor)]
-    if c.retencion:
-        filas.append(("Retención en la fuente trasladada al partícipe", c.retencion))
+    if len(x.filas) == 1:
+        _renglones(pdf, [("Ingresos del contrato en el periodo", x.total("ingresos_contrato")),
+                         ("Costos del contrato en el periodo", x.total("costos_contrato")),
+                         ("Gastos del contrato en el periodo", x.total("gastos_contrato")),
+                         ("Participación del partícipe", tasa(x.filas[0].porcentaje)),
+                         ("Ingresos que corresponden al partícipe", x.total("valor"))], blanco)
+    else:
+        _detalle(pdf, x, tasa)
+    if x.con_retencion:
+        _renglones(pdf, [("Retención en la fuente trasladada al partícipe", x.total("retencion"))], blanco)
+    pdf.ln(5)
+    if x.huecos:
+        parrafo(f"No incluye información completa de: {', '.join(x.huecos)}.")
+    parrafo("Los valores se tomaron de la contabilidad del socio gestor, que facturó las operaciones a su nombre.")
+    if pdf.get_y() + 70 > pdf.page_break_trigger:  # la fecha y las firmas no se separan
+        pdf.add_page()
+    parrafo(f"Fecha de expedición: {blanco}")  # la del día en que se firme, también para periodos pasados
+    pdf.ln(14)
+    y = pdf.get_y()
+    for izquierda, cargo, nombre, documento in (
+            (pdf.l_margin, "Representante legal del socio gestor", k.firma_representante, f"Documento: {k.firma_representante_doc or ''}"),
+            (pdf.l_margin + 100, "Contador público o revisor fiscal", k.firma_contador, f"Tarjeta profesional: {k.firma_contador_tp or ''}")):
+        for i, renglon in enumerate(("_" * 38, cargo, f"Nombre: {nombre or ''}", documento)):
+            pdf.set_xy(izquierda, y + 6 * i)
+            _celda(pdf, 92, 6, renglon, "L", 10)
+    pdf.set_xy(pdf.l_margin, y + 34)
+    pdf.set_font("helvetica", "I", 8)
+    pdf.multi_cell(0, 4, _latin1("Borrador preparado por el partícipe para revisión del socio gestor. Antes de firmar, compare los "
+                                 "valores con la contabilidad del gestor. Sin las firmas no es una certificación."))
+
+
+def _celda(pdf, ancho, alto, texto, alinear, tam, **kw):
+    """Una celda cuyo texto se encoge antes que salirse."""
+    texto = _latin1(texto)
+    pdf.set_font_size(tam)
+    while tam > 5 and pdf.get_string_width(texto) > ancho - 2:
+        tam -= 0.5
+        pdf.set_font_size(tam)
+    pdf.cell(ancho, alto, texto, align=alinear, **kw)
+
+
+def _renglones(pdf, filas, blanco):
     for etiqueta, v in filas:
         pdf.set_font("helvetica", "B" if etiqueta.startswith("Ingresos que") else "", 10)
         pdf.cell(125, 7, _latin1(etiqueta), border="B")
         pdf.cell(0, 7, _latin1(blanco if v is None else pesos(v) if isinstance(v, Decimal) else v), border="B", align="R",
                  new_x="LMARGIN", new_y="NEXT")
-    pdf.ln(5)
-    parrafo("Los valores se tomaron de la contabilidad del socio gestor, que facturó las operaciones a su nombre.")
-    parrafo(f"Fecha de expedición: {fecha(c.fecha_emision) if c.fecha_emision else blanco}")
-    pdf.ln(14)
-    y = pdf.get_y()
-    for x, cargo, documento in ((pdf.l_margin, "Representante legal del socio gestor", "Documento:"),
-                                (pdf.l_margin + 100, "Contador público o revisor fiscal", "Tarjeta profesional:")):
-        for i, renglon in enumerate(("_" * 38, cargo, "Nombre:", documento)):
-            pdf.set_xy(x, y + 6 * i)
-            pdf.cell(90, 6, _latin1(renglon))
-    pdf.set_xy(pdf.l_margin, y + 34)
-    pdf.set_font("helvetica", "I", 8)
-    pdf.multi_cell(0, 4, _latin1("Borrador preparado por el partícipe para revisión del socio gestor. Antes de firmar, compare los "
-                                 "valores con la contabilidad del gestor. Sin las firmas no es una certificación."))
-    return bytes(pdf.output())
+
+
+def _detalle(pdf, x, tasa):
+    """Certificación de varios periodos: un renglón por cada uno y el total."""
+    columnas = [("Periodo", 42, "L"), ("Ingresos del contrato", 36, "R"), ("Costos", 32, "R"), ("Gastos", 32, "R"),
+                ("Participación", 20, "R"), ("Ingresos del partícipe", 34, "R")]
+
+    def renglon(celdas, estilo=""):
+        if pdf.get_y() + 7 > pdf.page_break_trigger:
+            pdf.add_page()
+        pdf.set_font("helvetica", estilo, 9)
+        for (_, ancho, alinear), v in zip(columnas, celdas):
+            _celda(pdf, ancho, 7, "_" * 14 if v is None else pesos(v) if isinstance(v, Decimal) else v, alinear, 9, border="B")
+        pdf.ln()
+
+    renglon([c[0] for c in columnas], "B")
+    for f in x.filas:
+        periodo = f"{fecha(f.desde)} a {fecha(f.hasta)}"
+        renglon([periodo, f.dato("ingresos_contrato"), f.dato("costos_contrato"), f.dato("gastos_contrato"),
+                 "Sin ingresos" if f.cert is None else tasa(f.porcentaje), f.dato("valor")])
+    renglon(["Total", x.total("ingresos_contrato"), x.total("costos_contrato"), x.total("gastos_contrato"), "", x.total("valor")], "B")
 
 
 def recibo_de_caja_pdf(empresa, rec) -> bytes:

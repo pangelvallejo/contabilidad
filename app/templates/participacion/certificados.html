@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% from "_iconos.html" import descargar %}
+{% block titulo %}Certificaciones del gestor {{ anio }}{% endblock %}
+{% block migas %}<a href="/participacion/?anio={{ anio }}">Cuentas en participación {{ anio }}</a>{% endblock %}
+{% macro tasa(p) %}{{ (p|string).rstrip('0').rstrip('.')|replace('.', ',') if p else '' }}{% endmacro %}
+{% set con_datos = certificados|selectattr('filas')|list %}
+{% block contenido %}
+<div class="encabezado">
+  <div><h1>Certificaciones del gestor {{ anio }}</h1>
+    <p class="sub">La certificación del artículo 18 del Estatuto Tributario, con los ingresos que ya están registrados. Descárguela, compárela con la contabilidad del gestor y hágala firmar.</p></div>
+  <div class="acciones">{% include "_anio.html" %}</div>
+</div>
+<form class="filtros">
+  <input type="hidden" name="anio" value="{{ anio }}">
+  <div><label for="bimestre">Periodo</label><select name="bimestre" id="bimestre"><option value="">Todo el año</option>{% for b in bimestres %}<option value="{{ loop.index }}" {{ 'selected' if loop.index == bimestre }}>{{ b|capitalize }}</option>{% endfor %}</select></div>
+  <button class="sutil">Ver</button>
+</form>
+{% if certificados %}
+{% if request.args.get('descargar') %}{% set enlace = url_for('participacion.certificados_pdf', anio=anio, bimestre=bimestre, que=request.args.get('descargar')) %}
+<div class="mensaje ok">La certificación se está descargando. Si no empieza, <a href="{{ enlace }}" id="descarga">descárguela aquí</a>.</div>{% endif %}
+<form method="post" class="certificados" action="{{ url_for('participacion.certificados', anio=anio, bimestre=bimestre) }}">
+  <button name="accion" value="guardar" style="display:none"></button>{# lo que hace Enter en un campo #}
+  {% for x in certificados %}{% set k = x.contrato %}
+  <section class="tarjeta" id="contrato-{{ k.id }}">
+    <h2>{{ k.gestor.nombre }} <span class="nota">NIT {{ k.gestor.nit_completo }} · {{ k.nombre }}{{ ' · contrato inactivo' if not k.activo }}</span></h2>
+    {% if x.filas %}
+    <div class="tabla-scroll"><table class="certificado">
+      <thead><tr><th>Periodo</th><th class="n">Ingresos del contrato</th><th class="n">Costos</th><th class="n">Gastos</th><th class="n">%</th><th class="n">Su parte</th></tr></thead>
+      {% for f in x.filas %}{% set c = f.cert %}
+      <tr><td class="nowrap">{% if c %}<a href="/participacion/certificacion/{{ c.id }}">{{ f.desde|fecha }} – {{ f.hasta|fecha }}</a>{% else %}{{ f.desde|fecha }} – {{ f.hasta|fecha }}{% endif %}{% if f.no_cuadra %}<div class="nota adv">Ingresos × % no da su parte</div>{% endif %}{% if f.cruza %}<div class="nota adv">Otro ingreso cubre este periodo: verifique que no sea el mismo</div>{% endif %}</td>
+        {% if c %}{% for campo, nombre in (('ingresos_contrato', 'Ingresos del contrato'), ('costos_contrato', 'Costos'), ('gastos_contrato', 'Gastos')) %}{% set clave = '%s_%d'|format(campo, c.id) %}{% set guardado = c[campo]|entrada if c[campo] is not none else '' %}
+        <td class="n"><input class="n" name="{{ clave }}" inputmode="decimal" aria-label="{{ nombre }}, {{ f.desde|fecha }}" placeholder="Sin escribir" value="{{ form.get(clave, guardado) }}"><input type="hidden" name="antes_{{ clave }}" value="{{ form.get('antes_' ~ clave, guardado) }}"></td>{% endfor %}
+        <td class="n"><input class="n pct" name="pct_{{ c.id }}" data-sin-miles inputmode="decimal" aria-label="Porcentaje, {{ f.desde|fecha }}" placeholder="{{ tasa(f.porcentaje) }}" value="{{ form.get('pct_%d'|format(c.id), tasa(c.porcentaje)) }}"><input type="hidden" name="antes_pct_{{ c.id }}" value="{{ form.get('antes_pct_%d'|format(c.id), tasa(c.porcentaje)) }}"></td>
+        <td class="n nowrap">{{ c.valor|pesos }}</td>
+        {% else %}<td colspan="4"><span class="etiqueta Nota">sin ingresos</span> <button class="peq sutil" name="accion" value="con-{{ k.id }}-{{ f.bimestre }}">Deshacer</button></td><td class="n">{{ 0|pesos }}</td>{% endif %}</tr>
+      {% endfor %}
+      {% if x.filas|length > 1 %}<tr class="total"><td colspan="5">Total</td><td class="n">{{ x.total('valor')|pesos }}</td></tr>{% endif %}
+    </table></div>
+    {% endif %}
+    {% if x.con_retencion %}<p class="nota">Retención en la fuente trasladada: {% if x.total('retencion') is none %}falta en {% for f in x.filas if f.cert and f.cert.retencion is none %}<a href="/participacion/certificacion/{{ f.cert.id }}">{{ f.desde|fecha }}</a>{{ ', ' if not loop.last }}{% endfor %}; el total sale en blanco. Escriba 0 si no hubo.{% else %}{{ x.total('retencion')|pesos }}.{% endif %}</p>{% endif %}
+    {% if x.faltan %}<div class="nota adv faltan">Sin información completa{{ ', y el documento lo dice' if x.huecos }}:
+      {% for p in x.faltan %}<span><a href="{{ p.enlace }}">{{ p.nombre }}</a>{% if p.marcable %} <button class="peq sutil" name="accion" value="sin-{{ k.id }}-{{ p.bimestre }}">No tuvo ingresos</button>{% endif %}</span>{% endfor %}</div>{% endif %}
+    {% for c in x.parciales %}<p class="nota adv">No se incluye <a href="/participacion/certificacion/{{ c.id }}">{{ c.valor|pesos }} de {{ c.periodo_desde|fecha }} a {{ c.periodo_hasta|fecha }}</a>: su periodo se sale del elegido.</p>{% endfor %}
+    {% if x.filas %}
+    <div class="botonera">
+      <button class="primario" name="accion" value="pdf-{{ k.id }}">{{ descargar() }}Descargar certificación</button>
+      {% if x.por_periodo|length > 1 %}<button name="accion" value="periodos-{{ k.id }}" title="Un solo PDF con una certificación por cada periodo registrado">Una por periodo</button>{% endif %}
+      <button class="sutil" name="accion" value="guardar">Guardar datos</button>
+      <button class="sutil" name="accion" value="firmas-{{ k.id }}">{{ 'Cambiar quién firma' if k.firma_representante or k.firma_contador else 'Escribir quién firma' }}</button>
+    </div>{% endif %}
+  </section>
+  {% endfor %}
+  {% if con_datos|length > 1 %}<p><button name="accion" value="pdf">{{ descargar() }}Descargar las de todos los gestores en un PDF</button></p>{% endif %}
+  <p class="nota">Con cualquiera de estos botones se guarda lo que haya escrito. Estos datos no cambian el ingreso reconocido, los impuestos ni la contabilidad. Lo que deje sin escribir sale en blanco para llenarlo a mano, y la fecha de expedición es la del día en que se firme.</p>
+</form>
+{% else %}
+<div class="tarjeta"><div class="vacio"><b>No hay ingresos registrados en este periodo</b><span>Elija otro año o bimestre, o registre primero el ingreso del periodo.</span>
+  <a class="btn" href="/participacion/certificacion/nueva">Reconocer ingreso</a></div></div>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+<script>
+const datos = document.querySelector('form.certificados'), bajar = document.getElementById('descarga');
+let cambiado = {{ 'true' if form else 'false' }};  // tras un error, lo escrito sigue sin guardar
+if (datos) { datos.addEventListener('input', () => { cambiado = true; }); datos.addEventListener('submit', () => { cambiado = false; }); }
+window.addEventListener('beforeunload', e => { if (cambiado) e.preventDefault(); });
+if (bajar) {  // se quita de la dirección para que recargar no descargue otra vez
+  const u = new URL(location.href); u.searchParams.delete('descargar'); history.replaceState(null, '', u);
+  location.href = bajar.href;
+}
+</script>
+{% endblock %}

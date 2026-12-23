@@ -143,6 +143,9 @@ CAMPOS_LEGIBLES = {
     "es_proveedor": "Es proveedor", "estado": "Estado", "fecha": "Fecha", "fecha_inicio": "Fecha de inicio", "fecha_emision": "Fecha de emisión",
     "forma_pago": "Forma de pago", "formulario": "Formulario", "gestor_id": "Socio gestor",
     "honorarios_pactados": "Honorarios pactados", "ingresos_contrato": "Ingresos del contrato",
+    "costos_contrato": "Costos del contrato", "gastos_contrato": "Gastos del contrato",
+    "firma_representante": "Representante legal del gestor", "firma_representante_doc": "Documento del representante",
+    "firma_contador": "Contador o revisor fiscal del gestor", "firma_contador_tp": "Tarjeta profesional",
     "ingresos_declarados": "Ingresos declarados", "iva": "IVA", "iva_descontable": "IVA descontable",
     "iva_descontable_def": "IVA descontable", "iva_pct": "Tarifa de IVA", "medio_electronico": "Medio electrónico",
     "nit": "NIT", "nombre": "Nombre", "notas": "Notas", "numero": "Número",
@@ -182,7 +185,7 @@ CAMPOS_LEGIBLES = {
 }
 # Campos cuyo valor es dinero: en el detalle se les antepone '$'. Los demás (NIT, cuenta, número) quedan tal cual.
 CAMPOS_PESOS = {"aportes_pension", "base", "base_gravada", "credito", "debito", "descuentos", "honorarios_pactados",
-                "ingresos_contrato", "ingresos_declarados", "iva", "iva_descontable", "otros_impuestos",
+                "ingresos_contrato", "costos_contrato", "gastos_contrato", "ingresos_declarados", "iva", "iva_descontable", "otros_impuestos",
                 "retainer_mensual", "retencion", "reteiva_valor", "subtotal", "total", "valor", "valor_iva", "valor_simple"}
 
 

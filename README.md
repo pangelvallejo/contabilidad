@@ -19,7 +19,7 @@ del equipo, salvo las copias de seguridad en OneDrive.
 | **Exógena** | Formatos 1001, 1005, 1006, 1007, 1008 y 1009 en Excel, y los datos de la nómina para el 2276. Compara los ingresos con el tope de 2.400 UVT, calcula el DV de los NIT y permite completar de una vez los datos de los terceros. |
 | **Contabilidad** | Partida doble con PUC: asientos automáticos por cada documento, asientos manuales, libro diario, libro mayor, balance de prueba, estado de resultados y balance general. Exportación a Excel. |
 | **Respaldo** | Copia automática diaria (base de datos y soportes) a OneDrive; se conservan las últimas 30. Restauración desde el programa. |
-| **Entradas automáticas** | Lectura del buzón de correo (IMAP, p. ej. Gmail con contraseña de aplicación) y carpeta vigilada: los XML/ZIP se importan solos. Revisión en lote de lo importado. |
+| **Entradas automáticas** | Lectura del buzón de correo (IMAP, p. ej. Gmail con contraseña de aplicación) y carpeta vigilada: los XML/ZIP se importan solos. El botón *Buscar en el correo* del Tablero lo revisa en el momento. Revisión en lote de lo importado. |
 | **Adjuntar documentos** | Un solo lugar para facturas electrónicas, PILA, 2593, certificaciones y extractos: el programa reconoce cada archivo. Lo que no se puede registrar solo (periodo bloqueado, posible duplicado, falta el banco) queda en una lista con su motivo, también lo que llega por correo o a la carpeta vigilada. |
 | **Bancos** | Importación de extractos (CSV o Excel de cualquier banco) y conciliación: cruce automático con recaudos y pagos; cada línea propone la nómina, la factura, la certificación o el traslado entre bancos propios que le corresponde; 4x1000, comisiones y pagos faltantes se registran con un clic. |
 | **Planeación** | Flujo de caja proyectado a 6 meses, proyección del impuesto anual, aviso de gastos mensuales no registrados y de clientes con honorarios fijos sin facturar. |
@@ -123,6 +123,9 @@ pruebas, construye el paquete portable con Windows y lo adjunta al lanzamiento
    reconoció con el 2593, el soporte firmado se adjunta en ese mismo registro. En *Exógena* puede anotar los
    costos del contrato que le corresponden a la firma (concepto 5103 del 1001, desde 2026): consulte con el contador si
    debe reportarlos.
+   Con *Certificaciones* genera la de cada gestor (parágrafo 1 del art. 18 del E.T.) de un bimestre o de un año completo,
+   también de años anteriores, con los ingresos ya registrados. Es un borrador para que el gestor lo revise y lo firme:
+   lo que no se ha escrito sale en blanco.
    El ingreso queda en el **bimestre certificado**, aunque el documento llegue después: la fecha de emisión se anota
    aparte. Si el periodo abarca varios bimestres, el programa propone una certificación por cada uno. Si el 2593 de ese
    bimestre ya se pagó, pide permiso y dice cuánto cambia el anticipo; no toca el pago registrado, así que revise con el

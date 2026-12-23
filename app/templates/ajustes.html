@@ -99,6 +99,7 @@
 
 <div class="tarjeta" id="correo">
   <h2>Facturas de proveedores por correo</h2>
+  {% if request.args.get('falta') == 'correo' and request.method == 'GET' %}<div class="mensaje info">Para buscar facturas en el correo, escriba primero los datos de su buzón. Se hace una sola vez.</div>{% endif %}
   <p class="nota">El programa revisa el buzón cada 15 minutos y registra los XML/ZIP adjuntos. Para Gmail: active la verificación en dos pasos y cree una
     <b>contraseña de aplicación</b> (Cuenta de Google → Seguridad → Contraseñas de aplicaciones); use esa clave aquí, no la del correo.</p>
   <form method="post"><input type="hidden" name="accion" value="empresa"><input type="hidden" name="seccion" value="correo">
