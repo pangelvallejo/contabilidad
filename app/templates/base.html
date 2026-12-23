@@ -158,7 +158,12 @@ document.addEventListener('focusout', e => {
 });
 // Filtros (formularios GET): cambiar un selector o una casilla aplica el filtro sin pulsar el botón. Las fechas esperan
 // a que se salga de ellas: escritas con el teclado disparan «change» en cada segmento, y con «desde» y «hasta» enviar
-// al terminar la primera recargaba la página antes de poder escribir la segunda.
+// al terminar la primera recargaba la página antes de poder escribir la segunda. Si se sale presionando un enlace o un
+// botón, el filtro no se envía: recargar la página en ese momento se tragaría el clic. Un enlace de Excel o PDF de la
+// misma pantalla descarga el periodo que está escrito en las fechas.
+let presionado = false;
+document.addEventListener('pointerdown', e => { presionado = !!e.target.closest('a[href], button, summary, input[type=submit]'); }, true);
+['pointerup', 'pointercancel'].forEach(t => document.addEventListener(t, () => setTimeout(() => { presionado = false; }, 0), true));
 document.querySelectorAll('form.filtros').forEach(f => {
   if (f.method !== 'get' || f.closest('td')) return;
   const fechas = Array.from(f.querySelectorAll('input[type=date]'));
@@ -167,10 +172,18 @@ document.querySelectorAll('form.filtros').forEach(f => {
   const listas = () => fechas.every(i => !i.validity.badInput && (!i.value || (i.value >= '1900' && i.value < '2101')))
     && fechas.some(i => i.value !== i.defaultValue);
   f.addEventListener('focusout', e => {
-    if (e.target.type !== 'date') return;
+    if (e.target.type !== 'date' || presionado) return;
     // El foco pasa a otro campo o botón del mismo filtro: todavía no
     setTimeout(() => { if (document.hasFocus() && !f.contains(document.activeElement) && listas()) f.requestSubmit(); }, 0);
   });
+  document.addEventListener('click', e => {
+    const a = e.target.closest('a[href]');
+    if (!a || !listas()) return;
+    const u = new URL(a.href);
+    if (u.pathname !== location.pathname || !(u.searchParams.has('xlsx') || u.searchParams.has('pdf'))) return;
+    fechas.forEach(i => { if (i.name) u.searchParams.set(i.name, i.value); });
+    a.href = u.href;
+  }, true);
 });
 // Una tabla que cabe en su tarjeta no necesita barra de desplazamiento, y así su encabezado puede quedar fijo arriba
 (() => {

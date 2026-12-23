@@ -28,7 +28,7 @@
   <div class="encabezado" style="margin:0 0 10px">
     <div><h2 style="margin:0;border:0;padding:0"><a href="/nomina/empleados/{{ n.empleado_id }}">{{ n.empleado.nombre }}</a></h2>
       <p class="sub">Documento {{ n.empleado.documento }} · {{ n.dias }} días · salario mensual {{ n.empleado.salario|pesos }}{% if n.empleado.salario_integral %} (integral){% endif %}{% if n.planilla %} · <a href="/pila/{{ n.planilla_id }}">PILA {{ n.planilla.numero }}</a>{% if n.ajustada %} · ajustada a mano{% endif %}{% else %} · <span class="etiqueta adv">sin PILA: descuentos estimados</span>{% endif %}</p></div>
-    <div class="acciones">{% if n.pago_fecha %}<span class="etiqueta {{ 'ok' if n.pago_valor == n.neto else 'adv' }}">Pagado el {{ n.pago_fecha|fecha }} · {{ n.pago_valor|pesos }}</span>{% else %}<span class="etiqueta adv">Sin pagar</span>{% endif %}</div>
+    <div class="acciones">{% if n.pago_fecha %}<span class="etiqueta {{ 'ok' if n.pago_valor == n.neto else 'adv' }}">Pagado el {{ n.pago_fecha|fecha }} · {{ n.pago_valor|pesos }}</span>{% elif n.neto == 0 %}<span class="etiqueta">Sin neto por pagar</span>{% else %}<span class="etiqueta adv">{{ 'Sin pagar' if n.neto > 0 else 'Neto negativo' }}</span>{% endif %}</div>
   </div>
   {% for a in avisos[n.id] %}<div class="mensaje adv">{{ a }}</div>{% endfor %}
   {% if retencion[n.id] %}<div class="mensaje adv">Por el valor del mes puede requerir retención en la fuente por salarios (art. 383 E.T., pagos desde 95 UVT después de deducciones). Calcúlela con su contador y agréguela en «Otro descuento».</div>{% endif %}

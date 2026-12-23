@@ -200,11 +200,29 @@ class Aporte:
         return not (self.ibc or self.salud or self.pension or self.sln_ibc)
 
 
+def _ibc_corregido(ibc, pension, salud, ibc_antes, pension_antes):
+    """Diferencia de IBC de una corrección (planilla N) que no trae el registro anterior. El aporte pagado es solo la
+    diferencia, y el IBC puede venir completo: entonces la diferencia es la que corresponde a ese aporte. Una corrección
+    de tarifa, de riesgos o de caja repite el IBC y no cambia el salario.
+    `salud`: la parte del trabajador (4 %); solo se usa con quien no cotiza a pensión (los pensionados)."""
+    if pension:
+        aporte, tasa = pension, Decimal("0.16")
+    elif pension_antes or not salud:
+        return CERO
+    else:
+        aporte, tasa = salud, Decimal("0.04")
+    if abs(ibc * tasa - aporte) <= 100:
+        return ibc
+    if abs(ibc - ibc_antes) <= TOLERANCIA:
+        return CERO
+    return min(ibc, (aporte / tasa).quantize(Decimal("1"), ROUND_HALF_UP))
+
+
 def _sumar_planilla(res, p, documento=None):
     """Acumula en `res` {documento: Aporte} los registros de una planilla. Varias filas del mismo empleado (vacaciones,
     incapacidad, cambio de salario van en registro aparte) se suman; los días, con tope de 30."""
     administradora = {l.codigo: l.tercero_id for l in p.lineas if l.subsistema in ("salud", "pension")}
-    dias = {}
+    dias, antes = {}, {doc: (a.ibc, a.pension) for doc, a in res.items()}
     for c in p.cotizantes:
         doc = str(c["documento"])
         if documento is not None and doc != documento:
@@ -214,11 +232,7 @@ def _sumar_planilla(res, p, documento=None):
         ibc, dias_c = contab.d(c.get("ibc")), int(c.get("dias") or 0)
         salud, pension = contab.d(c.get("salud_trabajador")), contab.d(c.get("pension_trabajador"))
         if p.tipo == "N" and not c.get("correccion"):
-            # Corrección sin el registro anterior: el aporte pagado es solo la diferencia; si el IBC viene completo,
-            # la diferencia de IBC es la que corresponde a ese aporte
-            por_aporte = contab.d(c.get("pension")) / Decimal("0.16")
-            if por_aporte and abs(ibc * Decimal("0.16") - contab.d(c.get("pension"))) > 100:
-                ibc = min(ibc, por_aporte.quantize(Decimal("1"), ROUND_HALF_UP))
+            ibc = _ibc_corregido(ibc, contab.d(c.get("pension")), salud, *antes.get(doc, (CERO, CERO)))
         if "SLN" in (c.get("novedades") or []):
             a.sln_ibc += signo * ibc
             a.sln_dias += signo * dias_c
@@ -241,11 +255,12 @@ def _sumar_planilla(res, p, documento=None):
 
 def aportes_del_mes(session, periodo, documento=None, sin=None):
     """{documento: Aporte} con todas las planillas del mes trabajado cuyo detalle cuadra. `sin`: id de una planilla que
-    no se cuenta."""
+    no se cuenta. Tampoco cuentan las que quedaron en la fecha de pago porque el año estaba cerrado: no pasan por la
+    nómina. Las correcciones van al final, después de lo que corrigen."""
     res = {}
-    for p in (session.query(PlanillaPila).filter_by(periodo_pension=periodo)
-              .order_by(PlanillaPila.fecha, PlanillaPila.id)):
-        if p.id != sin and p.detalle_cuadra is not False:
+    planillas = session.query(PlanillaPila).filter_by(periodo_pension=periodo).all()
+    for p in sorted(planillas, key=lambda p: (p.tipo == "N", p.fecha, p.id)):
+        if p.id != sin and p.causacion != "pago" and p.detalle_cuadra is not False:
             _sumar_planilla(res, p, documento)
     return {d_: a for d_, a in res.items() if not a.vacio}
 
@@ -254,12 +269,12 @@ def aporte_de(session, n, sin=None):
     return aportes_del_mes(session, n.periodo, n.empleado.documento, sin).get(n.empleado.documento)
 
 
-def reparto_terceros(session, n, subsistema):
+def reparto_terceros(session, n, subsistema, aporte=None):
     """[(tercero, valor)] del descuento de salud o pensión: la EPS o el fondo de cada parte según las planillas del
     mes; None (el propio empleado) mientras no haya planilla. Si el usuario ajustó el descuento, la diferencia queda en
     la administradora principal."""
     total = n.salud if subsistema == "salud" else n.pension
-    a = aporte_de(session, n) if n.planilla_id else None
+    a = (aporte or aporte_de(session, n)) if n.planilla_id else None
     partes = {t: v for (sub, t), v in a.terceros.items() if sub == subsistema and v > 0} if a else {}
     if not partes:
         return [(None, total)]
@@ -362,7 +377,36 @@ def _aplicar(session, n, a, antes=None):
     session.flush()
     ajustar_auxilio(session, n, dias)
     session.flush()
-    contab.contabilizar_nomina(session, n)
+    contab.contabilizar_nomina(session, n, a)
+
+
+def planillas_que_se_mueven(session, periodo, eliminada=None):
+    """Planillas ya registradas en su fecha de pago (año cerrado) cuyos asientos pueden cambiar al registrar otra del
+    mes `periodo` o al eliminar `eliminada`: si el año se reabrió, las de ese mes pasan a él; si se elimina una de un
+    año cerrado, las demás de ese año se vuelven a calcular."""
+    q = session.query(PlanillaPila).filter_by(causacion="pago")
+    if eliminada is not None:
+        if eliminada.causacion != "pago":
+            return []
+        q = q.filter(PlanillaPila.periodo_pension.like(f"{periodo[:4]}-%"), PlanillaPila.id != eliminada.id)
+    elif contab.anio_cerrado(session, int(periodo[:4])):
+        return []
+    else:
+        q = q.filter_by(periodo_pension=periodo)
+    return q.order_by(PlanillaPila.fecha, PlanillaPila.id).all()
+
+
+def pasar_a_su_mes(session, periodo, avisos=None, recien_creados=None):
+    """Año reabierto: las planillas del mes que se habían registrado en su fecha de pago pasan a causarse en su mes y a
+    la nómina, para que la que se va a registrar se sume a ellas y nada quede contado dos veces."""
+    for p in planillas_que_se_mueven(session, periodo):
+        p.causacion = "mes"
+        session.flush()
+        contab.contabilizar_pila(session, p)
+        if avisos is not None:
+            avisos.append(f"La planilla {p.numero} se había registrado con {periodo[:4]} cerrado; como ese año ya está "
+                          f"abierto, sus aportes pasaron a {periodo} y a la nómina de ese mes.")
+        desde_pila(session, p, avisos, recien_creados)
 
 
 def desde_pila(session, planilla, avisos=None, recien_creados=None):
@@ -428,6 +472,7 @@ def quitar_pila(session, planilla):
     conservadas, borradas = [], 0
     periodo = planilla.periodo_pension
     if planilla.causacion == "pago":  # el año del mes trabajado estaba cerrado: no se tocó su nómina
+        contab.recontabilizar_pilas_anio_cerrado(session, int(periodo[:4]), sin=[planilla.id])
         return conservadas, borradas
     documentos = {str(c["documento"]) for c in planilla.cotizantes}
     ahora, sin = aportes_del_mes(session, periodo), aportes_del_mes(session, periodo, sin=planilla.id)

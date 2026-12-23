@@ -22,7 +22,7 @@
     {% for m in filas %}
     <tr><td><a href="/nomina/{{ m.periodo }}">{{ m.nombre }}</a>{% if m.sin_pila %}<div class="nota">{{ m.sin_pila }} sin PILA (descuentos estimados)</div>{% endif %}</td><td class="n">{{ m.empleados }}</td>
       <td class="n">{{ m.salario|monto }}</td><td class="n">{{ m.adicionales|monto }}</td><td class="n">{{ m.deducciones|monto }}</td><td class="n">{{ m.neto|pesos }}</td><td class="n">{{ m.pagado|monto }}</td>
-      <td>{% if m.sin_pagar %}<span class="etiqueta adv">{{ m.sin_pagar }} sin pagar</span>{% endif %}{% if m.saldo %} <span class="etiqueta adv" title="El neto cambió después de registrar el pago">{% if m.saldo > 0 %}Saldo por pagar {{ m.saldo|pesos }}{% else %}Pagado de más {{ (-m.saldo)|pesos }}{% endif %}</span>{% elif not m.sin_pagar %}<span class="etiqueta ok">Pagada</span>{% endif %}</td></tr>
+      <td>{% if m.sin_pagar %}<span class="etiqueta adv">{{ m.sin_pagar }} sin pagar</span>{% endif %}{% if m.negativos %} <span class="etiqueta adv" title="Los descuentos son mayores que lo devengado">{{ m.negativos }} con neto negativo</span>{% endif %}{% if m.saldo %} <span class="etiqueta adv" title="El neto cambió después de registrar el pago">{% if m.saldo > 0 %}Saldo por pagar {{ m.saldo|pesos }}{% else %}Pagado de más {{ (-m.saldo)|pesos }}{% endif %}</span>{% elif not m.sin_pagar and not m.negativos %}<span class="etiqueta ok">Pagada</span>{% endif %}</td></tr>
     {% endfor %}
     <tr class="total"><td colspan="2">Total</td><td class="n">{{ tot.salario|pesos }}</td><td class="n">{{ tot.adicionales|pesos }}</td><td class="n">{{ tot.deducciones|pesos }}</td><td class="n">{{ tot.neto|pesos }}</td><td class="n">{{ tot.pagado|pesos }}</td><td></td></tr>
   </table>

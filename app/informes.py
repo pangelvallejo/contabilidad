@@ -640,7 +640,9 @@ def informe_conciliacion(session, banco: Banco, corte: date, saldo_extracto: Dec
 
     Lo registrado en libros antes de la primera línea importada (saldos iniciales, movimientos de meses cuyo extracto
     no se importó) se da por incluido en el saldo con que empieza ese extracto. La excepción es lo que ya se vinculó
-    con una línea posterior al corte: un pago del 30 que el banco cobró el 3 estaba en tránsito y se lista."""
+    con una línea posterior al corte: un pago del 30 que el banco cobró el 3 estaba en tránsito y se lista.
+    También cuenta como anterior el asiento manual de saldos iniciales (contra patrimonio) con la misma fecha de esa
+    primera línea, salvo que el extracto traiga ese día una línea por el mismo valor (un aporte que sí entró)."""
     saldo_libros = reportes.saldo_cuenta(session, banco.cuenta, corte)
     # Solo cuentan las líneas del extracto hasta el corte: una partida de libros cruzada con una línea posterior
     # todavía no aparece en el extracto de esa fecha.
@@ -650,6 +652,7 @@ def informe_conciliacion(session, banco: Banco, corte: date, saldo_extracto: Dec
     primera_linea = lineas_banco.order_by(MovimientoBanco.fecha).first()
     desde_extracto = primera_linea.fecha if primera_linea else None
     vinculados = {(m.origen_tipo, m.origen_id) for m in lineas_banco.filter_by(estado="conciliado")}
+    ese_dia = {m.valor for m in lineas_banco.filter_by(fecha=desde_extracto)} if desde_extracto else set()
     en_libros_sin_extracto, anteriores = [], []
     movs = (session.query(Movimiento).join(Asiento).options(selectinload(Movimiento.asiento))
             .filter(Movimiento.cuenta == banco.cuenta, Asiento.fecha <= corte).all())
@@ -664,7 +667,9 @@ def informe_conciliacion(session, banco: Banco, corte: date, saldo_extracto: Dec
             clave = ("asiento", a.id)
         if clave in conciliados:
             continue
-        if desde_extracto and a.fecha < desde_extracto and clave not in vinculados:
+        saldo_inicial = (a.fecha == desde_extracto and a.origen is None and m.debito - m.credito not in ese_dia
+                         and any(l.cuenta.startswith("3") for l in a.lineas))
+        if desde_extracto and (a.fecha < desde_extracto or saldo_inicial) and clave not in vinculados:
             anteriores.append((a, m.debito - m.credito))
         else:
             en_libros_sin_extracto.append((a, m.debito - m.credito))

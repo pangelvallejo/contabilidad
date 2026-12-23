@@ -66,8 +66,8 @@
     <div class="det">Vencida {{ (tot_cartera.total - tot_cartera['Por vencer'])|pesos }}</div></div>
   <div class="kpi" style="--tono: var(--ok)" title="{{ det_bancos }}"><div class="etq">Saldo en bancos</div><div class="val{{ ' neg' if total_bancos < 0 }}">{{ total_bancos|pesos }}</div>
     <div class="det">{{ det_bancos }} <a class="nowrap" href="/bancos/">Ver bancos</a></div></div>
-  <div class="kpi" style="--tono: var(--serie-2)"><div class="etq">Gastos del mes</div><div class="val{{ ' cero' if not gastos_mes }}">{{ gastos_mes|pesos }}</div>
-    <div class="det">Año {{ gastos_anio|pesos }}</div></div>
+  <div class="kpi" style="--tono: var(--serie-2)"{% if por_causar[1] %} title="Año {{ gastos_anio|pesos }}. Incluye {{ por_causar[1]|pesos }} de nómina y aportes ya registrados con fecha {{ por_causar[0]|fecha }}, el último día del mes."{% endif %}><div class="etq">Gastos del mes</div><div class="val{{ ' cero' if not gastos_mes }}">{{ gastos_mes|pesos }}</div>
+    <div class="det">Año {{ gastos_anio|pesos }}{% if por_causar[1] %}. Incluye la nómina del mes, con fecha {{ por_causar[0]|fecha }}{% endif %}</div></div>
   <div class="kpi" style="--tono: var(--texto-3)"><div class="etq">Impuestos del año, estimado</div><div class="val">{{ proyeccion.carga_total|pesos }}</div>
     <div class="det">SIMPLE {{ proyeccion.simple_proyectado|pesos }} <a class="nowrap" href="/flujo-caja">Ver proyección</a></div></div>
 </div>

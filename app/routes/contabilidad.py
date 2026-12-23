@@ -252,11 +252,12 @@ def paquete():
              .options(selectinload(CertificacionParticipacion.pagos),
                       selectinload(CertificacionParticipacion.contrato).selectinload(ContratoParticipacion.gestor))
              .filter(CertificacionParticipacion.fecha.between(desde, hasta)).order_by(CertificacionParticipacion.fecha).all())
-    from ..models import CONCEPTOS_NOMINA, Empleado, LineaPila, NominaEmpleado, PlanillaPila
+    from ..models import CONCEPTOS_NOMINA, DESCUENTOS_NOMINA, Empleado, LineaPila, NominaEmpleado, PlanillaPila
     from ..pila import NOMBRES_SUBSISTEMA
     entre = (f"{desde.year}-{desde.month:02d}", f"{hasta.year}-{hasta.month:02d}")
     nominas = [n for n in (s.query(NominaEmpleado)
-                           .options(selectinload(NominaEmpleado.lineas), selectinload(NominaEmpleado.pago_banco),
+                           .options(selectinload(NominaEmpleado.lineas), selectinload(NominaEmpleado.descuentos),
+                                    selectinload(NominaEmpleado.pago_banco),
                                     selectinload(NominaEmpleado.planilla),
                                     selectinload(NominaEmpleado.empleado).selectinload(Empleado.tercero))
                            .filter(NominaEmpleado.periodo.between(*entre)).order_by(NominaEmpleado.periodo, NominaEmpleado.id))
@@ -308,11 +309,14 @@ def paquete():
              for c in certs for cob in [sum((p.valor for p in c.pagos if p.fecha <= hasta), CERO)]]),  # al corte
         "Nómina": (["Mes trabajado", "Empleado", "Documento", "Días", "Salario"]
                    + [c[0] for c in CONCEPTOS_NOMINA.values()]
-                   + ["Total devengado", "Salud del trabajador", "Pensión del trabajador", "Neto a pagar",
-                      "Fecha de pago", "Banco", "Pagado", "Planilla PILA"],
+                   + ["Total devengado", "Salud del trabajador", "Pensión del trabajador"]
+                   + [c[0] for c in DESCUENTOS_NOMINA.values()]
+                   + ["Neto a pagar", "Fecha de pago", "Banco", "Pagado", "Planilla PILA"],
                    [[n.periodo, n.empleado.nombre, n.empleado.documento, n.dias, n.salario]
                     + [sum((l.valor for l in n.lineas if l.concepto == c), CERO) for c in CONCEPTOS_NOMINA]
-                    + [n.devengado, n.salud, n.pension, n.neto, n.pago_fecha or "",
+                    + [n.devengado, n.salud, n.pension]
+                    + [sum((x.valor for x in n.descuentos if x.concepto == c), CERO) for c in DESCUENTOS_NOMINA]
+                    + [n.neto, n.pago_fecha or "",
                        n.pago_banco.nombre if n.pago_fecha and n.pago_banco else "", n.pago_valor or CERO,
                        n.planilla.numero if n.planilla else ""] for n in nominas]),
         "Seguridad social (PILA)": (

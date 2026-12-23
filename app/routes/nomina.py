@@ -45,14 +45,16 @@ def lista():
     for n in nominas:
         m = meses.setdefault(n.periodo, {"periodo": n.periodo, "nombre": nombre_periodo(n.periodo), "empleados": 0,
                                          "salario": CERO, "adicionales": CERO, "deducciones": CERO, "neto": CERO,
-                                         "pagado": CERO, "sin_pagar": 0, "sin_pila": 0, "saldo": CERO})
+                                         "pagado": CERO, "sin_pagar": 0, "negativos": 0, "sin_pila": 0, "saldo": CERO})
         m["empleados"] += 1
         m["salario"] += n.salario
         m["adicionales"] += n.adicionales
         m["deducciones"] += n.deducciones
         m["neto"] += n.neto
         m["pagado"] += n.pago_valor or CERO
-        m["sin_pagar"] += 0 if n.pago_fecha else 1
+        if not n.pago_fecha:  # en cero (licencia no remunerada todo el mes) no hay nada que pagar
+            m["sin_pagar"] += n.neto > 0
+            m["negativos"] += n.neto < 0
         if n.pago_fecha:  # pagada por un valor distinto del neto (por ejemplo, un pago adicional agregado después)
             m["saldo"] += n.neto - n.pago_valor
         m["sin_pila"] += 0 if n.planilla_id else 1
@@ -260,9 +262,15 @@ def _accion(s, periodo, accion, n):
         if fecha is None:
             raise ValueError("Indique la fecha del pago.")
         del_mes = s.query(NominaEmpleado).filter_by(periodo=periodo).all()
-        objetivo = [n] if accion == "pagar" else [x for x in del_mes if not x.pago_fecha]
+        pendientes = [x for x in del_mes if not x.pago_fecha]
+        # En cero (licencia no remunerada todo el mes) no hay nada que pagar
+        objetivo = [n] if accion == "pagar" else [x for x in pendientes if x.neto > 0]
+        negativos = [x.empleado.nombre for x in pendientes if x.neto < 0] if accion == "pagar_todos" else []
+        aviso = f"{', '.join(negativos)}: neto negativo; revise los descuentos." if negativos else ""
         if accion == "pagar" and n is None:
             raise ValueError("Empleado no válido.")
+        if not objetivo and pendientes:
+            raise ValueError(f"No queda nada por pagar en el mes. {aviso}".strip())
         if not objetivo:
             distintos = [x.empleado.nombre for x in del_mes if x.pago_valor != x.neto]
             raise ValueError("Todos los empleados ya tienen un pago registrado." + (
@@ -276,6 +284,8 @@ def _accion(s, periodo, accion, n):
             s.flush()
             bancos.exigir_sin_conciliar(s, "pagonomina", x.id, antes, (valor, banco_id, fecha), fecha_antes=antes[2])
             contab.contabilizar_pago_nomina(s, x)
+        if aviso:
+            flash(f"No se registró el pago de {aviso}", "adv")
         return f"Pago registrado a {len(objetivo)} empleado(s)."
     if accion == "anular_pago":
         if n is None or not n.pago_fecha:

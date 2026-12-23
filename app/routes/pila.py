@@ -77,10 +77,12 @@ def _propuesta(s, p, archivo):
             "marcada": bool(p.fecha_pago) and not ajena, "subsistemas": p.por_subsistema()}
 
 
-def _fechas_registro(s, periodo_pension, fecha):
-    """Fechas donde quedan los asientos de una planilla: el pago y, si su año sigue abierto, el mes trabajado."""
+def _fechas_registro(s, periodo_pension, fecha, eliminada=None):
+    """Fechas donde quedan los asientos de una planilla: el pago y, si su año sigue abierto, el mes trabajado. También
+    las de otras planillas que se vuelven a contabilizar al registrarla o al eliminarla."""
     causacion = fin_de_mes(periodo_pension)
-    return [fecha] if contab.anio_cerrado(s, causacion.year) else [fecha, causacion]
+    otras = [p.fecha for p in nomina.planillas_que_se_mueven(s, periodo_pension, eliminada)]
+    return [fecha, *otras] + ([] if contab.anio_cerrado(s, causacion.year) else [causacion])
 
 
 def _guardar_planilla(s, p, archivo, fecha, banco_id):
@@ -128,6 +130,7 @@ def _registrar(anio):
                     raise ValueError("indique la fecha de pago.")
                 # Cada planilla en su propio punto de restauración: si una no se puede registrar, las demás sí
                 with contab.bloqueo_movido(s, _fechas_registro(s, p.periodo_pension, fecha), mover), s.begin_nested():
+                    nomina.pasar_a_su_mes(s, p.periodo_pension, propios, creados)
                     nuevas = nomina.desde_pila(s, _guardar_planilla(s, p, archivo, fecha, banco_id), propios, creados)
             except Exception as e:  # noqa: BLE001
                 fallas.append(f"Planilla {p.numero}: {explicar(e)}")
@@ -202,7 +205,7 @@ def detalle(id):
     return render_template("pila/detalle.html", p=p, asiento=asientos["pila"], causacion=asientos["pilacausa"],
                            nombres=pila.NOMBRES_SUBSISTEMA, cuentas=contab.CUENTAS_PILA,
                            pasivo=contab.cuenta_pasivo_pila, tope=tope,
-                           bloqueado=bool(tope) and min(_fechas_registro(s, p.periodo_pension, p.fecha)) <= tope,
+                           bloqueado=bool(tope) and min(_fechas_registro(s, p.periodo_pension, p.fecha, p)) <= tope,
                            con_nomina=s.query(NominaEmpleado).filter_by(periodo=p.periodo_pension).count())
 
 
@@ -212,7 +215,7 @@ def eliminar(id):
     p = s.get(PlanillaPila, id) or abort(404)
     anio = p.fecha.year
     try:
-        with contab.bloqueo_movido(s, _fechas_registro(s, p.periodo_pension, p.fecha),
+        with contab.bloqueo_movido(s, _fechas_registro(s, p.periodo_pension, p.fecha, p),
                                    bool(request.form.get("mover_bloqueo"))):
             bancos.liberar(s, "pila", p.id)
             conservadas, borradas = nomina.quitar_pila(s, p)
