@@ -13,6 +13,7 @@ from . import contab
 from .models import CERO, Asiento, AplicacionRecaudo, DocumentoVenta, Gasto, Movimiento, PagoImpuesto, Recaudo
 
 MIL = Decimal("1000")
+ICA_BOGOTA_POR_MIL = Decimal("9.66")  # actividades jurídicas (CIIU 6910) en Bogotá; se puede cambiar en Configuración
 
 
 def redondeo_dian(valor: Decimal) -> Decimal:
@@ -51,6 +52,17 @@ def tarifa(ingresos: Decimal, anio: int, tabla, session=None) -> Decimal:
         if en_uvt < hasta:
             return Decimal(str(t))
     return Decimal(str(tabla[-1][1]))
+
+
+def ica_por_mil(session) -> Decimal:
+    return contab.d(contab.config(session, "ica_por_mil", str(ICA_BOGOTA_POR_MIL)))
+
+
+def pension_empleador_pagada(session, inicio: date, fin: date) -> Decimal:
+    """Aportes a pensión a cargo del empleador de las planillas PILA pagadas en el periodo (sin mora)."""
+    from .models import PlanillaPila
+    return sum((p.pension_empleador for p in session.query(PlanillaPila).options(selectinload(PlanillaPila.lineas))
+                .filter(PlanillaPila.fecha.between(inicio, fin))), CERO)
 
 
 # ------------------------------------------------------------------------- IVA
@@ -182,6 +194,7 @@ class ProyeccionAnual:
     iva_neto_proyectado: Decimal
     supera_limite: bool
     dias: int = 0
+    descuento_pension: Decimal = CERO  # aportes a pensión descontados (o por descontar) en los 2593 hasta el corte
 
     @property
     def confiable(self):
@@ -189,7 +202,7 @@ class ProyeccionAnual:
 
     @property
     def simple_pendiente(self):
-        return max(self.simple_proyectado - self.anticipos_pagados, CERO)
+        return max(self.simple_proyectado - self.anticipos_pagados - self.descuento_pension, CERO)
 
     @property
     def carga_total(self):
@@ -210,9 +223,10 @@ def proyeccion_anual(session, anio, corte: date | None = None) -> ProyeccionAnua
     t = tarifa(proyectados, anio, cfg.SIMPLE_TARIFA_ANUAL, session)
     anticipos = sum((p.valor_simple for p in session.query(PagoImpuesto).filter_by(formulario="2593", anio=anio)), CERO)
     iva = resumen_iva(session, inicio, corte)
+    pension = sum((x.tomado for x in descuentos_pension(session, anio, bimestre_de(corte))), CERO)
     return ProyeccionAnual(anio, corte, ingresos, proyectados, t, redondeo_dian(max(proyectados, CERO) * t), anticipos,
                            iva.neto, contab.redondear(iva.neto * factor, "1"),
-                           proyectados >= uvt(anio, session) * cfg.SIMPLE_LIMITE_UVT, dias)
+                           proyectados >= uvt(anio, session) * cfg.SIMPLE_LIMITE_UVT, dias, pension)
 
 
 # ---------------------------------------------------------------------- SIMPLE
@@ -310,6 +324,49 @@ def _saldo_clase(session, inicio, fin, prefijo):
 
 
 @dataclass
+class DescuentoPension:
+    """Aportes a pensión del empleador que se pueden descontar en el 2593 de un bimestre (art. 903 par. 4 E.T.)."""
+    pagada: Decimal = CERO        # pensión del empleador de las PILA pagadas en el bimestre (casilla 45)
+    anterior: Decimal = CERO      # lo que no se alcanzó a descontar en los bimestres anteriores del año (casilla 46)
+    limite: Decimal = CERO        # componente nacional del anticipo: el descuento no cubre el ICA consolidado
+    tomado: Decimal = CERO        # lo descontado en el recibo pagado o, si no se ha pagado, lo que se puede descontar
+
+    @property
+    def disponible(self):
+        return self.pagada + self.anterior
+
+
+def _anticipo_simple(session, anio, bim):
+    ingresos = ingresos_brutos(session, *rango_bimestre(anio, bim))
+    t = tarifa(ingresos, anio, cfg.SIMPLE_TARIFA_BIMESTRAL, session)
+    return ingresos, t, redondeo_dian(max(ingresos, CERO) * t)
+
+
+def descuentos_pension(session, anio, hasta_bim=6) -> list[DescuentoPension]:
+    """Descuento de pensión de los bimestres 1 a `hasta_bim`. En un bimestre pagado vale lo que descontó el recibo;
+    en uno sin pagar se estima con las PILA pagadas en el bimestre más el excedente que venía. El excedente no se pasa
+    de un año a otro: el programa no lo supone."""
+    res, excedente = [], CERO
+    pagada = {b: pension_empleador_pagada(session, *rango_bimestre(anio, b)) for b in range(1, hasta_bim + 1)}
+    recibos = session.query(PagoImpuesto).filter_by(formulario="2593", anio=anio).all()
+    for b in range(1, hasta_bim + 1):
+        x = DescuentoPension(pagada[b], excedente)
+        pagos = [p for p in recibos if p.bimestre == b]
+        if pagos or x.disponible:
+            ingresos, _, anticipo = _anticipo_simple(session, anio, b)
+            ica = sum((p.componente_ica or CERO for p in pagos), CERO) or \
+                redondeo_dian(max(ingresos, CERO) * ica_por_mil(session) / MIL)
+            x.limite = max(anticipo - ica, CERO)
+            if pagos:
+                x.tomado = min(sum((p.aportes_pension or CERO for p in pagos), CERO), max(anticipo, CERO))
+            else:
+                x.tomado = min(redondeo_dian(x.disponible), x.limite)
+        excedente = max(x.disponible - x.tomado, CERO)
+        res.append(x)
+    return res
+
+
+@dataclass
 class Recibo2593:
     anio: int
     bimestre: int
@@ -321,19 +378,41 @@ class Recibo2593:
     iva: ResumenIVA
     pagos: list
     vencimiento: date | None
+    pension: DescuentoPension = field(default_factory=DescuentoPension)
 
     @property
     def iva_a_pagar(self):
         return self.iva.a_pagar
 
     @property
+    def pension_pila(self):
+        """Aportes a pensión del empleador en las PILA pagadas durante el bimestre."""
+        return self.pension.pagada
+
+    @property
+    def pension_anterior(self):
+        """Excedente de aportes a pensión de bimestres anteriores del año que aún no se ha descontado."""
+        return self.pension.anterior
+
+    @property
+    def componente_nacional(self):
+        """Parte del anticipo que admite el descuento de pensión (el anticipo menos el ICA consolidado)."""
+        return self.pension.limite
+
+    @property
     def aportes_pension(self):
-        """Aportes a pensión descontados del anticipo en los 2593 pagados del bimestre (art. 903 par. 4 E.T.)."""
-        return min(sum((p.aportes_pension or CERO for p in self.pagos), CERO), max(self.anticipo_simple, CERO))
+        """Aportes a pensión que se restan del anticipo (art. 903 par. 4 E.T.): los descontados en los 2593 pagados
+        del bimestre o, si aún no se paga, los que la PILA permite descontar."""
+        return self.pension.tomado
+
+    @property
+    def anticipo_neto(self):
+        """Anticipo SIMPLE a pagar, después del descuento de pensión."""
+        return self.anticipo_simple - self.aportes_pension
 
     @property
     def total(self):
-        return self.anticipo_simple - self.aportes_pension + self.iva_a_pagar
+        return self.anticipo_neto + self.iva_a_pagar
 
     @property
     def pagado(self):
@@ -343,14 +422,12 @@ class Recibo2593:
 def recibo_2593(session, anio, bim) -> Recibo2593:
     from .models import Vencimiento
     inicio, fin = rango_bimestre(anio, bim)
-    ingresos = ingresos_brutos(session, inicio, fin)
-    t = tarifa(ingresos, anio, cfg.SIMPLE_TARIFA_BIMESTRAL, session)
-    anticipo = redondeo_dian(max(ingresos, CERO) * t)
+    ingresos, t, anticipo = _anticipo_simple(session, anio, bim)
     pagos = session.query(PagoImpuesto).filter_by(formulario="2593", anio=anio, bimestre=bim).all()
     venc = (session.query(Vencimiento).filter(Vencimiento.obligacion.like("Recibo 2593%"),
                                               Vencimiento.periodo.like(f"Bimestre {bim} %{anio}")).first())
     return Recibo2593(anio, bim, inicio, fin, ingresos, t, anticipo, resumen_iva_bimestre(session, anio, bim),
-                      pagos, venc.fecha if venc else None)
+                      pagos, venc.fecha if venc else None, descuentos_pension(session, anio, bim)[-1])
 
 
 @dataclass

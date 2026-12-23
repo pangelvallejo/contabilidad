@@ -265,10 +265,33 @@ def es_activo_fijo(categoria) -> bool:
     return categoria.cuenta.startswith("15")
 
 
+CATEGORIA_PERSONAL = "Personal y seguridad social"
+CATEGORIA_OTROS = "Otros gastos contables"
+
+
+def total_gastos(session, desde, hasta) -> Decimal:
+    """Gastos del periodo según el estado de resultados: clases 51, 52 y 53, sin el impuesto SIMPLE (54) ni el cierre."""
+    s = _sumas_por_cuenta(session, desde, hasta, incluir_cierre=False)
+    return sum((_saldo_prefijo(s, p, "D") for p in ("51", "52", "53")), CERO)
+
+
+def gastos_personal(session, desde, hasta) -> Decimal:
+    """Gastos de personal (5105) de la nómina, la PILA y los asientos manuales. Lo registrado como gasto con una
+    categoría de la 5105 no entra aquí, porque ya sale en su propia categoría."""
+    dbt, cr = (session.query(func.sum(Movimiento.debito), func.sum(Movimiento.credito)).join(Asiento)
+               .filter(Movimiento.cuenta.like("5105%"), Asiento.fecha.between(desde, hasta), Asiento.tipo != "CI",
+                       func.coalesce(Asiento.origen, "").notlike("gasto:%")).one())
+    return contab.redondear(dbt or 0) - contab.redondear(cr or 0)
+
+
 def gastos_por_categoria(session, desde, hasta):
+    """Gastos por categoría, de mayor a menor. Además de las facturas y cuentas de cobro incluye el personal y los
+    demás gastos contables (depreciación, intereses, ajustes): la suma es la del estado de resultados."""
     totales = defaultdict(lambda: CERO)
-    for g in session.query(Gasto).filter(Gasto.fecha.between(desde, hasta)):
-        if es_activo_fijo(g.categoria):
+    for g in (session.query(Gasto).options(joinedload(Gasto.categoria)).filter(Gasto.fecha.between(desde, hasta))):
+        if g.categoria.cuenta[:2] not in ("51", "52", "53"):  # activos fijos (balance) e impuesto SIMPLE
             continue
         totales[g.categoria.nombre] += g.signo * (g.total - g.iva_desc_valor)
+    totales[CATEGORIA_PERSONAL] += gastos_personal(session, desde, hasta)
+    totales[CATEGORIA_OTROS] += total_gastos(session, desde, hasta) - sum(totales.values(), CERO)
     return sorted(((k, v) for k, v in totales.items() if v), key=lambda x: -x[1])

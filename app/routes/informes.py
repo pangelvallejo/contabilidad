@@ -355,7 +355,7 @@ def presupuesto():
             if not anio_txt.isdecimal() or not 2000 <= int(anio_txt) <= 2100:
                 raise ValueError("El año no es válido.")
             anio = int(anio_txt)
-            valores = {"ingresos": dinero("ingresos")}
+            valores = {k: dinero(k) for k in ("ingresos", "personal") if k == "ingresos" or k in request.form}
             from ..models import CategoriaGasto
             validas = {f"categoria:{c.id}" for c in s.query(CategoriaGasto)}
             for k in request.form:
@@ -432,6 +432,9 @@ def conciliacion():
         filas.append({"celdas": ["(+) En el extracto y pendiente de registrar", inf["total_pendientes"]], "estilo": "grupo"})
         filas += [[f"   {m.fecha:%d/%m} {m.descripcion}", m.valor] for m in inf["pendientes"]]
         filas.append({"celdas": ["Saldo que debe mostrar el extracto", inf["extracto_esperado"]], "estilo": "total"})
+        if inf["anteriores"]:
+            filas.append([f"   Incluye lo registrado en libros antes del primer extracto importado "
+                          f"({inf['desde_extracto']:%d/%m/%Y})", inf["total_anteriores"]])
         if saldo is not None:
             filas.append(["Saldo según extracto", saldo])
             filas.append({"celdas": ["Diferencia sin explicar", inf["diferencia"]], "estilo": "total"})
