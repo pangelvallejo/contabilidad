@@ -337,8 +337,9 @@ class DescuentoPension:
 
 
 def excedente_pension_anterior(session, anio) -> Decimal:
-    """Pensión del empleador pagada en años anteriores que no se alcanzó a descontar: el parágrafo 4 del art. 903 E.T.
-    permite tomarla en los recibos siguientes. Los años sin ningún 2593 registrado no arrastran: no se sabe qué se
+    """Pensión del empleador pagada en años anteriores que no se alcanzó a descontar. Es solo un aviso: el parágrafo 4
+    del art. 903 E.T. permite tomar el exceso en los recibos siguientes, pero no es claro que pase de un año gravable
+    a otro, así que ningún cálculo la resta. Los años sin ningún 2593 registrado no cuentan: no se sabe qué se
     descontó."""
     from .models import PlanillaPila
     recibos = (session.query(PagoImpuesto).filter(PagoImpuesto.formulario == "2593", PagoImpuesto.anio < anio,
@@ -371,9 +372,9 @@ def _anticipo_simple(session, anio, bim):
 
 def descuentos_pension(session, anio, hasta_bim=6) -> list[DescuentoPension]:
     """Descuento de pensión de los bimestres 1 a `hasta_bim`. En un bimestre pagado vale lo que descontó el recibo;
-    en uno sin pagar se estima con las PILA pagadas en el bimestre más el excedente que venía, también del
-    año anterior (la misma cuenta de la pantalla Seguridad social)."""
-    res, excedente = [], excedente_pension_anterior(session, anio)
+    en uno sin pagar se estima con las PILA pagadas en el bimestre más el excedente de los bimestres anteriores del
+    mismo año (la misma cuenta de la pantalla Seguridad social)."""
+    res, excedente = [], CERO
     pagada = {b: pension_empleador_pagada(session, *rango_bimestre(anio, b)) for b in range(1, hasta_bim + 1)}
     recibos = session.query(PagoImpuesto).filter_by(formulario="2593", anio=anio).all()
     for b in range(1, hasta_bim + 1):

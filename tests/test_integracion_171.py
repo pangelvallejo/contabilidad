@@ -57,7 +57,7 @@ def test_exogena_reparte_el_nombre_de_empleados_con_otro_documento(cliente_web, 
 
 
 def test_excedente_de_pension_igual_en_pila_y_en_el_2593(cliente_web, s):
-    """Lo que no se descontó en 2025 se puede tomar en 2026, y las dos pantallas muestran la misma cifra."""
+    """Lo que no se descontó en 2025 se avisa pero no se resta en 2026, y las dos pantallas dan la misma cifra."""
     from app.routes.pila import _bimestres
     _pila(cliente_web, s, trabajado="2025-10", cotizantes=UNO)
     assert impuestos.excedente_pension_anterior(s, 2026) == 0  # sin ningún 2593 no se sabe qué se descontó
@@ -65,7 +65,11 @@ def test_excedente_de_pension_igual_en_pila_y_en_el_2593(cliente_web, s):
                        valor_iva=0, aportes_pension=D("100000"), banco_id=1))
     s.commit()
     assert impuestos.excedente_pension_anterior(s, 2026) == D("80000")
-    assert _bimestres(s, 2026)[0]["anterior"] == impuestos.recibo_2593(s, 2026, 1).pension_anterior == D("80000")
+    assert _bimestres(s, 2026)[0]["anterior"] == impuestos.recibo_2593(s, 2026, 1).pension_anterior == 0
+    assert "De 2025 quedaron $ 80.000" in cliente_web.get("/pila/?anio=2026").get_data(as_text=True)
+    _pila(cliente_web, s, numero="55556666", trabajado="2026-01", cotizantes=UNO)  # pagada en febrero: bimestre 1
+    b1, b2 = _bimestres(s, 2026)[:2]
+    assert b1["saldo"] == b2["anterior"] == impuestos.recibo_2593(s, 2026, 2).pension_anterior == D("180000")
 
 
 def test_formulario_2593_propone_el_anticipo_neto_y_la_pension(cliente_web, s):

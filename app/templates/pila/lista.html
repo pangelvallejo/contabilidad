@@ -75,6 +75,8 @@
 <div class="tarjeta tabla-scroll">
   <h2>Pensión del empleador y descuento del SIMPLE</h2>
   <p class="nota">Los aportes a pensión a cargo del empleador pagados en el bimestre se descuentan del anticipo SIMPLE en el recibo 2593 (casilla 45; art. 903, parágrafo 4, E.T.). El descuento solo cubre el componente nacional, no el ICA; lo que no se alcance a descontar pasa a los recibos siguientes (casilla 46), por eso el saldo se arrastra.</p>
+  <p class="nota">Según el Concepto DIAN 15505 de 2026, solo dan derecho al descuento los trabajadores que participan directamente en la actividad que genera los ingresos. El programa suma los de todas las planillas: si alguno no participa, descuente menos en el recibo.</p>
+  {% if anio_previo > 1000 %}<p class="nota adv">De {{ anio - 1 }} quedaron {{ anio_previo|pesos }} de pensión sin descontar. El programa no los resta, porque no es claro que el excedente pase de un año a otro: consúltelo con el contador.</p>{% endif %}
   <table>
     <thead><tr><th>Bimestre</th><th class="n">Planillas pagadas</th><th class="n">Excedente anterior</th><th class="n">Pensión del empleador pagada</th><th class="n">Descuento tomado en el 2593</th><th class="n">Saldo por descontar</th></tr></thead>
     {% set ns = namespace(ultimo=0) %}{% for b in bimestres if b.planillas or b.recibos %}{% set ns.ultimo = b.bimestre %}{% endfor %}

@@ -127,7 +127,7 @@ pruebas, construye el paquete portable con Windows y lo adjunta al lanzamiento
    libranzas), y se registra el pago desde el banco. El salario mínimo y el subsidio de transporte de cada año se
    ajustan en la misma pantalla. Cada administradora queda como tercero para la exógena (1001, conceptos 5010, 5011 y
    5012). La PILA compara, bimestre a bimestre, la pensión a cargo del empleador con el descuento tomado en el
-   recibo 2593 (casilla 45, art. 903 par. 4 E.T.); lo que no se alcance a descontar pasa a los recibos siguientes.
+   recibo 2593 (casilla 45, art. 903 par. 4 E.T.); lo que no se alcance a descontar pasa a los recibos siguientes del mismo año.
    La causación de cesantías, prima y vacaciones no es automática: regístrelas como pago adicional.
 8. **Antes del vencimiento del 2593** → *Recibo 2593*: copie los valores al portal de la DIAN y pague.
    Luego descargue el formulario pagado y adjúntelo en *Adjuntar formularios 2593* (se pueden subir varios

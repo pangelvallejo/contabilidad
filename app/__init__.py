@@ -15,12 +15,13 @@ warnings.filterwarnings("ignore", message=".*Decimal objects natively.*")
 # Si Windows bloquea Pillow, fpdf2 avisa que no podrá insertar imágenes: el programa no las usa.
 warnings.filterwarnings("ignore", message="Pillow could not be imported.*")
 
-VERSION = "1.7.0"
+VERSION = "1.7.1"
 
 
 def _reparaciones_al_actualizar(session):
     """Correcciones de datos que una versión nueva aplica una sola vez sobre bases de versiones anteriores."""
     from . import contab
+    _corregir_fechas_2027(session)
     _pasar_pila_a_causacion(session)
     _reparar_reversion_reteiva(session)
     _marcar_nc_proveedor_mal_a_credito(session)
@@ -36,6 +37,25 @@ def _reparaciones_al_actualizar(session):
     except Exception as e:  # noqa: BLE001 — nunca impide arrancar
         session.rollback()
         print(f"[actualización] no se pudo revisar la reteIVA de los pagos 2593: {e}")
+
+
+def _corregir_fechas_2027(session):
+    """El F300 y el F260 del año gravable 2026 quedaron con fecha posterior al vencimiento (ver seed)."""
+    from . import contab, seed
+    if contab.config(session, "fechas_2027_corregidas") == "si":
+        return
+    session.info["sin_bitacora"] = True  # no son cambios del usuario
+    try:
+        n = seed.corregir_fechas_2027(session)
+        contab.set_config(session, "fechas_2027_corregidas", "si")
+        session.commit()
+        if n:
+            print(f"[actualización] {n} fecha(s) de 2027 corregidas en el calendario tributario")
+    except Exception as e:  # noqa: BLE001 — nunca impide arrancar
+        session.rollback()
+        print(f"[actualización] no se pudieron corregir las fechas de 2027: {e}")
+    finally:
+        session.info.pop("sin_bitacora", None)
 
 
 def _pasar_pila_a_causacion(session):

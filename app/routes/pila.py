@@ -24,9 +24,12 @@ def _leer_guardado(relativa):
     return pila.leer_pila(ruta.read_bytes())
 
 
-def _saldos_2593(s, anio, arrastre):
-    """Bimestres de un año, a partir del excedente que viene del anterior."""
-    filas = []
+def _bimestres(s, anio):
+    """Aportes a pensión a cargo del empleador pagados en cada bimestre (por fecha de pago) frente al descuento que se
+    tomó en el recibo 2593. Art. 903, parágrafo 4, E.T.: el descuento no cubre el componente ICA y el exceso se toma en
+    los recibos siguientes, así que el saldo se arrastra entre los bimestres del año. Lo que sobró del año anterior
+    solo se avisa (impuestos.excedente_pension_anterior)."""
+    filas, arrastre = [], CERO
     for b in BIMESTRES:
         inicio, fin = impuestos.rango_bimestre(anio, b)
         planillas = (s.query(PlanillaPila).options(selectinload(PlanillaPila.lineas))
@@ -46,13 +49,6 @@ def _saldos_2593(s, anio, arrastre):
                       "de_mas": max(tomado - disponible, CERO)})
         arrastre = saldo
     return filas
-
-
-def _bimestres(s, anio):
-    """Aportes a pensión a cargo del empleador pagados en cada bimestre (por fecha de pago) frente al descuento que se
-    tomó en el recibo 2593. Art. 903, parágrafo 4, E.T.: el descuento no cubre el componente ICA y el exceso se toma en
-    los recibos siguientes, así que el saldo se arrastra de un bimestre a otro y también desde el año anterior."""
-    return _saldos_2593(s, anio, impuestos.excedente_pension_anterior(s, anio))
 
 
 def _propuesta(s, p, archivo):
@@ -192,7 +188,7 @@ def lista():
                                    for x in propuestas)
     return render_template("pila/lista.html", anio=anio, planillas=planillas, tot=tot, propuestas=propuestas,
                            errores=errores, bancos=s.query(Banco).filter_by(activo=True).order_by(Banco.id).all(),
-                           bimestres=_bimestres(s, anio), nombres=pila.NOMBRES_SUBSISTEMA, tope=tope,
+                           bimestres=_bimestres(s, anio), anio_previo=impuestos.excedente_pension_anterior(s, anio), nombres=pila.NOMBRES_SUBSISTEMA, tope=tope,
                            bloqueado=bloqueado)
 
 

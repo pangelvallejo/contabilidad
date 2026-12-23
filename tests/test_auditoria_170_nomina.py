@@ -599,10 +599,11 @@ def test_excedente_de_pension_pasa_al_recibo_siguiente(cliente_web, s):
     _pila(cliente_web, s)  # abril: bimestre 2
     recibo(2026, 1, 500000, 100000, 0)
     b1, b2 = _bimestres(s, 2026)[:2]
-    assert (b1["anterior"], b1["saldo"], b1["sin_tomar"]) == (D("100000"), D("100000"), D("100000"))
-    assert (b2["anterior"], b2["pagado"], b2["saldo"]) == (D("100000"), D("360000"), D("460000"))
-    assert "460.000 sin descontar" in cliente_web.get("/pila/?anio=2026").get_data(as_text=True)
-    recibo(2026, 3, 20000, 20000, 460000)
+    assert (b1["anterior"], b1["saldo"], b1["sin_tomar"]) == (0, 0, 0)  # lo de 2025 solo se avisa
+    assert (b2["anterior"], b2["pagado"], b2["saldo"]) == (0, D("360000"), D("360000"))
+    html = cliente_web.get("/pila/?anio=2026").get_data(as_text=True)
+    assert "360.000 sin descontar" in html and "De 2025 quedaron $ 100.000 de pensión sin descontar" in html
+    recibo(2026, 3, 20000, 20000, 360000)  # el excedente del bimestre 2 se toma en el 3
     assert _bimestres(s, 2026)[2]["saldo"] == 0
     assert "sin descontar</span>" not in cliente_web.get("/pila/?anio=2026").get_data(as_text=True)
 
