@@ -8,7 +8,7 @@ from sqlalchemy.orm import object_session
 from .formato import pesos
 from .models import (Asiento, Banco, Bitacora, CategoriaGasto, CertificacionParticipacion, Config, ContratoParticipacion,
                      CruceAnticipo, DocumentoVenta, Gasto, MovimientoBanco, OtroIngreso, PagoGasto, PagoImpuesto, PagoParticipacion,
-                     DescuentoNomina, Empleado, LineaNomina, NominaEmpleado, PlanillaPila,
+                     DescuentoNomina, DocumentoPendiente, Empleado, LineaNomina, NominaEmpleado, PagoPrestacion, PlanillaPila,
                      Recaudo, Tercero, Vencimiento)
 
 
@@ -21,8 +21,8 @@ def _nombre_de(o, relacion, modelo):
 
 
 def _empleado(o):
-    """Nombre de la persona de un Empleado o de una nómina."""
-    if isinstance(o, NominaEmpleado):
+    """Nombre de la persona de un Empleado, de una nómina o de un pago de prestaciones."""
+    if isinstance(o, (NominaEmpleado, PagoPrestacion)):
         o = _nombre_de(o, "empleado", Empleado)
     t = _nombre_de(o, "tercero", Tercero) if o is not None else None
     return t.nombre if t is not None else "empleado"
@@ -42,6 +42,7 @@ VIGILADOS = {
     NominaEmpleado: ("Nómina", lambda o: f"{o.periodo} {_empleado(o)} · salario {pesos(o.salario or 0)}"),
     LineaNomina: ("Pago adicional de nómina", _linea_nomina),
     DescuentoNomina: ("Descuento de nómina", _linea_nomina),
+    PagoPrestacion: ("Pago de prestaciones", lambda o: f"{o.nombre} {_empleado(o)} · {pesos(o.valor or 0)}"),
     Gasto: ("Gasto", lambda o: f"{o.numero or o.tipo_soporte} {o.fecha} {o.total}"),
     PagoGasto: ("Pago a proveedor", lambda o: f"{o.fecha} {o.valor}"),
     PagoImpuesto: ("Pago de impuesto", lambda o: f"{o.formulario} {o.anio} {o.fecha}"),
@@ -55,8 +56,10 @@ VIGILADOS = {
     ContratoParticipacion: ("Contrato de cuentas en participación", lambda o: o.nombre),
     CertificacionParticipacion: ("Certificación de cuentas en participación", lambda o: f"{o.fecha} {o.valor}"),
     PagoParticipacion: ("Pago de cuentas en participación", lambda o: f"{o.fecha} {o.valor}"),
+    DocumentoPendiente: ("Documento por resolver", lambda o: o.nombre),
 }
-IGNORAR_CAMPOS = {"creado", "importado", "xml_archivo", "pdf_archivo", "soporte_archivo", "previo", "detalle_cuadra", "causacion"}
+IGNORAR_CAMPOS = {"creado", "importado", "xml_archivo", "pdf_archivo", "soporte_archivo", "otros_soportes", "ya_registrados", "previo", "detalle_cuadra", "causacion",
+                  "antes_de_completar", "motivo", "mensaje", "huella", "gasto_id"}
 
 
 # Campos que guardan el número interno de otro registro: en el historial sale su nombre
@@ -86,7 +89,7 @@ def _texto(v):
 
 SENSIBLES = ("clave", "token", "password", "contrasena")
 # Marcas internas que cambian solas (respaldo automático, aviso de versión): no son acciones del usuario.
-CONFIG_SILENCIOSA = {"ultimo_respaldo", "actualizacion_disponible"}
+CONFIG_SILENCIOSA = {"ultimo_respaldo", "actualizacion_disponible", "gastos_distintos"}
 
 
 def _cambios(obj):

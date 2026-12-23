@@ -140,7 +140,7 @@ CAMPOS_LEGIBLES = {
     "credito": "Crédito", "cuenta": "Cuenta", "cuenta_pago": "Cuenta de pago", "cumplido": "Cumplido", "cufe": "CUFE",
     "debito": "Débito", "declarada_2593": "Declarada en el 2593", "descripcion": "Descripción",
     "descuentos": "Descuentos", "direccion": "Dirección", "dv": "DV", "email": "Correo", "es_cliente": "Es cliente",
-    "es_proveedor": "Es proveedor", "estado": "Estado", "fecha": "Fecha", "fecha_inicio": "Fecha de inicio",
+    "es_proveedor": "Es proveedor", "estado": "Estado", "fecha": "Fecha", "fecha_inicio": "Fecha de inicio", "fecha_emision": "Fecha de emisión",
     "forma_pago": "Forma de pago", "formulario": "Formulario", "gestor_id": "Socio gestor",
     "honorarios_pactados": "Honorarios pactados", "ingresos_contrato": "Ingresos del contrato",
     "ingresos_declarados": "Ingresos declarados", "iva": "IVA", "iva_descontable": "IVA descontable",
@@ -172,14 +172,18 @@ CAMPOS_LEGIBLES = {
     "iva_arrastre_saldo_favor": "Saldo a favor de IVA", "acceso_red": "Acceso desde la red",
     "clave_acceso": "Contraseña de acceso", "actualizaciones_repo": "Repositorio de actualizaciones",
     "github_token": "Token de GitHub", "ica_por_mil": "ICA por mil", "socio_tercero_id": "Socio que paga gastos",
+    "dia_civico_dian": "Día cívico de abril no hábil para la DIAN", "norma": "Norma",
     # nómina
     "ajustada": "Ajustada a mano", "salario_integral": "Salario integral", "fecha_de_pago": "Fecha de pago",
     "planilla_de_la_pila": "Planilla de la PILA", "dias": "Días", "pension": "Pensión",
+    "con_auxilio": "Con subsidio de transporte", "sin_auxilio": "Sin subsidio este mes",
+    "dias_sin_auxilio": "Días sin subsidio", "dias_vacaciones": "Días de vacaciones", "fecha_retiro": "Fecha de retiro",
+    "participa_actividad": "Participa directamente en la actividad", "retencion": "Retención trasladada por el gestor",
 }
 # Campos cuyo valor es dinero: en el detalle se les antepone '$'. Los demás (NIT, cuenta, número) quedan tal cual.
 CAMPOS_PESOS = {"aportes_pension", "base", "base_gravada", "credito", "debito", "descuentos", "honorarios_pactados",
                 "ingresos_contrato", "ingresos_declarados", "iva", "iva_descontable", "otros_impuestos",
-                "retainer_mensual", "reteiva_valor", "subtotal", "total", "valor", "valor_iva", "valor_simple"}
+                "retainer_mensual", "retencion", "reteiva_valor", "subtotal", "total", "valor", "valor_iva", "valor_simple"}
 
 
 def _fechas_legibles(texto):
@@ -221,6 +225,13 @@ def legible(texto, entidad=None):
     texto = str(texto)
     if texto in CAMPOS_LEGIBLES and entidad in (None, "Configuración"):  # cambio de configuración: la clave
         return CAMPOS_LEGIBLES[texto]
+    if entidad == "Configuración" and (m := re.fullmatch(r"(uvt|smmlv|auxilio_transporte)_(\d{4})", texto)):
+        return {"uvt": "UVT", "smmlv": "Salario mínimo", "auxilio_transporte": "Subsidio de transporte"}[m[1]] + f" de {m[2]}"
+    if entidad == "Configuración" and (m := re.fullmatch(r"costos_participacion_(\d{4})_\d+", texto)):
+        return f"Costos de cuentas en participación de {m[1]}"
+    if entidad == "Configuración" and (m := re.fullmatch(r"participacion_sin_ingresos_\d+_(\d{4})_([1-6])", texto)):
+        from .calendario import MESES_BIMESTRE
+        return f"Sin ingresos de cuentas en participación en {MESES_BIMESTRE[int(m[2]) - 1]} de {m[1]}"
     if re.match(r"^[a-z_0-9]+: ", texto) and " \u2192 " in texto:
         con_pesos = entidad != "Configuración"
         partes = []

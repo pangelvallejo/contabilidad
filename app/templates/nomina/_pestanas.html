@@ -1,0 +1,6 @@
+{# Pestañas de Nómina: los meses y las prestaciones sociales del año. Van después de .encabezado. #}
+<nav class="pestanas" aria-label="Nómina">
+  {% for destino, texto in [('/nomina/', 'Meses'), ('/nomina/prestaciones', 'Prestaciones sociales')] %}
+  <a href="{{ destino }}?anio={{ anio }}"{% if request.path == destino %} class="activo" aria-current="page"{% endif %}>{{ texto }}</a>
+  {% endfor %}
+</nav>

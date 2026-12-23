@@ -97,7 +97,7 @@ def test_porcentaje_de_participacion_con_su_propia_lectura(cliente_web, s):
     s.add_all([t, k])
     s.commit()
     cliente_web.post("/participacion/certificacion/nueva", data={
-        "contrato_id": k.id, "fecha": "2026-03-31", "ingresos_contrato": "60.000.000", "porcentaje": "33.333",
+        "contrato_id": k.id, "fecha": "2026-03-31", "periodo_desde": "2026-03-01", "periodo_hasta": "2026-03-31", "ingresos_contrato": "60.000.000", "porcentaje": "33.333",
         "valor": "19.999.800"})
     c = s.query(CertificacionParticipacion).one()
     assert (c.porcentaje, c.valor) == (D("33.333"), D("19999800"))

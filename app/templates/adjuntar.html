@@ -1,0 +1,93 @@
+{% extends "base.html" %}
+{% from "_iconos.html" import subir, clip %}
+{% block titulo %}Adjuntar documentos{% endblock %}
+{% block contenido %}
+<div class="encabezado">
+  <div><h1>Adjuntar documentos</h1>
+    <p class="sub">Facturas electrónicas (XML o ZIP), planilla PILA, formulario 2593, certificación de cuentas en participación y extracto del banco. El programa reconoce qué es cada archivo y lo lleva a su sitio.</p></div>
+</div>
+
+<form class="tarjeta" method="post" action="/adjuntar" enctype="multipart/form-data">
+  <label class="zona-carga" id="zona">
+    <input type="file" name="archivos" accept=".xml,.zip,.pdf,.csv,.xlsx,.txt,.png,.jpg,.jpeg,.heic,.webp" multiple required id="archivos" style="max-width:420px;margin:0 auto">
+    <p class="nota" id="seleccion">Arrastre aquí los archivos o haga clic para elegirlos. Pueden ser de distinto tipo.</p>
+  </label>
+  <div class="botonera"><button class="primario" data-espera="Leyendo…">{{ subir() }}Adjuntar</button></div>
+</form>
+
+{% if resultados is not none %}
+<div class="tarjeta tabla-scroll">
+  <h2>Resultado</h2>
+  {% if not resultados %}<div class="vacio"><b>No se recibió ningún archivo</b><span>Elija uno o varios archivos y pulse Adjuntar.</span></div>{% else %}
+  <table>
+    <thead><tr><th>Archivo</th><th>Qué es</th><th>Qué pasó</th><th class="acc"></th></tr></thead>
+    {% for r in resultados %}{% set e = ('ok', 'Registrado') if r.ok else (estados.get(r.motivo) or ('adv', 'Por resolver')) %}
+    <tr><td class="nombre" title="{{ r.archivo }}">{{ r.archivo }}</td><td class="nowrap">{{ nombres[r.tipo] }}</td>
+      <td><span class="etiqueta {{ e[0] }}">{{ e[1] }}</span> {{ r.mensaje }}</td>
+      <td class="acc">{% if r.pendiente and r.motivo == 'descartado' %}<form method="post" action="/adjuntar/{{ r.pendiente }}"><button class="peq" name="accion" value="reabrir">Reabrir</button></form>
+        {% elif r.pendiente %}<a class="btn peq" href="#doc-{{ r.pendiente }}">Resolver</a>{% elif r.url %}<a class="btn peq" href="{{ r.url }}">Abrir</a>{% endif %}</td></tr>
+    {% endfor %}
+  </table>{% endif %}
+</div>
+{% endif %}
+
+<div class="tarjeta" id="bandeja">
+  <h2>Por resolver{% if pendientes %} · {{ pendientes|length|plural('documento') }}{% endif %}</h2>
+  {% if not pendientes %}<div class="vacio"><b>No hay documentos por resolver</b><span>Aquí queda, con el motivo, lo que no se pueda registrar solo, también lo que llegue por correo o a la carpeta vigilada.</span></div>{% endif %}
+  {% for t, ids in listos.items() if ids|length > 1 %}
+  <p><a class="btn" href="{{ '/pila/' if t == 'pila' else '/impuestos/recibos' }}?{% for i in ids %}{{ '&' if not loop.first }}doc={{ i }}{% endfor %}">Revisar {{ ('las %d planillas PILA juntas' if t == 'pila' else 'los %d formularios 2593 juntos')|format(ids|length) }}</a></p>
+  {% endfor %}
+  {% for p in pendientes %}{% set m = motivos.get(p.motivo, ('adv', 'Por resolver')) %}{% set c = comparaciones.get(p.id) %}
+  {% set escaneado = p.tipo == 'otro' and (p.nombre|lower).endswith(('.pdf', '.png', '.jpg', '.jpeg', '.heic', '.webp')) %}
+  <section class="documento" id="doc-{{ p.id }}">
+    <div class="ficha">
+      <div><b>{{ nombres[p.tipo] }}</b> <span class="etiqueta {{ m[0] }}">{{ m[1] }}</span>
+        <p>{{ p.mensaje }}</p>
+        {% if escaneado %}<p class="nota">Si es una certificación de cuentas en participación, ábrala con el botón. Si es el soporte de un gasto (cuenta de cobro, recibo o tiquete), adjúntelo en la ficha de ese gasto o en <a href="/gastos/nuevo">Registrar gasto</a> y descártelo aquí.</p>{% endif %}
+        <p class="nota">{% if p.archivo %}<a href="/archivo/{{ p.archivo }}" target="_blank">{{ clip() }} {{ p.nombre }}</a>{% else %}{{ p.nombre }}{% endif %} · {{ origenes[p.origen] }} el {{ p.creado|fecha }}</p></div>
+      <div class="acciones-doc">
+        {% if p.motivo == 'por_confirmar' and p.tipo == 'pila' %}<a class="btn primario" href="/pila/?doc={{ p.id }}">Revisar y registrar</a>
+        {% elif p.motivo == 'por_confirmar' and p.tipo == '2593' %}<a class="btn primario" href="/impuestos/recibos?doc={{ p.id }}">Revisar y registrar</a>
+        {% elif p.motivo == 'eliminado' %}<form method="post" action="/adjuntar/{{ p.id }}"><button name="accion" value="reintentar">Registrarla de nuevo</button></form>
+        {% elif escaneado %}<a class="btn" href="/participacion/certificacion/nueva?doc={{ p.id }}">Es una certificación</a>
+        {% elif p.motivo == 'por_confirmar' %}<a class="btn primario" href="/participacion/certificacion/nueva?doc={{ p.id }}">Reconocer el ingreso</a>
+        {% elif p.motivo == 'elegir_banco' %}<form method="post" action="/adjuntar/{{ p.id }}" class="en-linea"><select name="banco_id" aria-label="Banco del extracto" required><option value="">Banco…</option>{% for b in bancos %}<option value="{{ b.id }}">{{ b.nombre }}</option>{% endfor %}</select><button class="primario" name="accion" value="extracto" data-espera="Importando…">Importar extracto</button></form>
+        {% elif p.motivo == 'error' or (p.motivo == 'posible_duplicado' and not (c and c.gastos)) %}<form method="post" action="/adjuntar/{{ p.id }}"><button name="accion" value="reintentar" data-espera="Leyendo…">{{ 'Volver a leer del correo' if p.tipo == 'correo' else 'Reintentar' }}</button></form>{% endif %}
+        <form method="post" action="/adjuntar/{{ p.id }}"><button class="sutil peligro" name="accion" value="descartar" data-confirmar="¿Descartar este documento sin registrarlo? El archivo se conserva.">Descartar</button></form>
+      </div>
+    </div>
+    {% if p.motivo == 'bloqueado' %}
+    <form method="post" action="/adjuntar/{{ p.id }}" class="bloqueado">
+      <label class="check"><input type="checkbox" name="mover_bloqueo" required> Permitir registrar en meses bloqueados{% if tope %} (hasta el {{ tope|fecha }}){% endif %}. Cambia un bimestre que ya declaró: revise con su contador si debe corregirlo.</label>
+      <button name="accion" value="reintentar">Registrar de todas formas</button>
+    </form>
+    {% elif c and c.gastos %}{% set volver = '/adjuntar' %}{% include "_comparacion_gasto.html" %}{% endif %}
+  </section>
+  {% endfor %}
+</div>
+
+{% if descartados %}
+<details class="tarjeta como"><summary>Descartados · {{ descartados|length|plural('documento') }}</summary>
+  <table>
+    {% for p in descartados %}
+    <tr><td class="nowrap">{{ nombres[p.tipo] }}</td><td>{% if p.archivo %}<a href="/archivo/{{ p.archivo }}" target="_blank">{{ p.nombre }}</a>{% else %}{{ p.nombre }}{% endif %}<div class="nota">{{ p.mensaje }}</div></td><td class="f">{{ p.creado|fecha }}</td>
+      <td class="acc"><form method="post" action="/adjuntar/{{ p.id }}"><button class="peq" name="accion" value="reabrir">Reabrir</button></form></td></tr>
+    {% endfor %}
+  </table>
+</details>
+{% endif %}
+{% endblock %}
+{% block scripts %}
+<script>
+const zona = document.getElementById('zona'), input = document.getElementById('archivos');
+['dragover','dragenter'].forEach(ev => zona.addEventListener(ev, e => { e.preventDefault(); zona.classList.add('sobre'); }));
+['dragleave','drop'].forEach(ev => zona.addEventListener(ev, () => zona.classList.remove('sobre')));
+zona.addEventListener('drop', e => { e.preventDefault(); input.files = e.dataTransfer.files; mostrar(); });
+input.addEventListener('change', mostrar);
+function mostrar() {
+  const n = input.files.length;
+  document.getElementById('seleccion').textContent = (n === 1 ? '1 archivo' : n + ' archivos') + ': ' +
+    Array.from(input.files).map(f => f.name).join(', ');
+}
+</script>
+{% endblock %}

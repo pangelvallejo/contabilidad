@@ -5,30 +5,58 @@
 {% from "_iconos.html" import papelera %}
 {% set v = form if form and not form.get('accion') in ('pago', 'borrar_pago') else {} %}
 <div class="encabezado">
-  <div><h1>{{ 'Certificación ' ~ (c.referencia or c.fecha|fecha) if c else 'Reconocer ingreso certificado por el socio gestor' }}</h1>
-    <p class="sub">{% if c %}{{ c.contrato.nombre }} · {{ c.contrato.gestor.nombre }}{% else %}El ingreso se reconoce con la certificación, sin factura de venta y sin IVA; suma a los ingresos brutos del SIMPLE.{% endif %}</p></div>
+  <div><h1>{{ 'Ingreso ' ~ (c.referencia or 'de ' ~ bimestre) if c else 'Reconocer ingreso de cuentas en participación' }}</h1>
+    <p class="sub">{% if c %}{{ c.contrato.nombre }} · {{ c.contrato.gestor.nombre }} · ingreso de {{ bimestre }}{% else %}Escriba lo que le corresponde según la contabilidad del gestor. Se reconoce en el bimestre del periodo, sin factura de venta y sin IVA, y suma a los ingresos brutos del SIMPLE.{% endif %}</p></div>
+  {% if c %}<div class="acciones"><a class="btn" href="/participacion/certificacion/{{ c.id }}/soporte" title="Con los datos registrados, para que el gestor lo revise y lo firme">Soporte para firma (PDF)</a></div>{% endif %}
 </div>
+{% if avisos %}<div class="aviso-certificacion">{% for a in avisos %}<p class="nota adv">{{ a }}</p>{% endfor %}</div>{% endif %}
+{% set elegido = v.get('contrato_id')|int if v.get('contrato_id') else (c.contrato_id if c else contrato_sugerido) %}
+{% set prop = propuestos.get(elegido) or (propuestos.get(contratos[0].id) if contratos) or (none, none) %}
+{% set req = ' required' if not c or (c.periodo_desde and c.periodo_hasta) else '' %}
 <form method="post" enctype="multipart/form-data" class="tarjeta form-certificacion">
   <div class="campos">
-    <div><label>Contrato</label><select name="contrato_id" id="contrato" required>{% for k in contratos %}<option value="{{ k.id }}" data-pct="{{ k.porcentaje if k.porcentaje else '' }}" {{ 'selected' if (v.get('contrato_id')|int if v.get('contrato_id') else (c.contrato_id if c else contrato_sugerido)) == k.id }}>{{ k.nombre }} · {{ k.gestor.nombre }}</option>{% endfor %}</select></div>
-    <div><label>Fecha de la certificación</label><input type="date" name="fecha" required value="{{ v.get('fecha') or (c.fecha if c else hoy) }}"></div>
-    <div><label>Periodo certificado: desde</label><input type="date" name="periodo_desde" value="{{ v.get('periodo_desde') or (c.periodo_desde if c and c.periodo_desde else '') }}"></div>
-    <div><label>Periodo certificado: hasta</label><input type="date" name="periodo_hasta" value="{{ v.get('periodo_hasta') or (c.periodo_hasta if c and c.periodo_hasta else '') }}"></div>
+    <div><label>Contrato</label><select name="contrato_id" id="contrato" required>{% for k in contratos %}<option value="{{ k.id }}" data-pct="{{ k.porcentaje if k.porcentaje else '' }}"{% if k.id in propuestos %} data-desde="{{ propuestos[k.id][0] }}" data-hasta="{{ propuestos[k.id][1] }}"{% endif %} {{ 'selected' if elegido == k.id }}>{{ k.nombre }} · {{ k.gestor.nombre }}</option>{% endfor %}</select></div>
+    <div><label>Periodo: desde</label><input type="date" name="periodo_desde"{{ req }} value="{{ v.get('periodo_desde') if v else (c.periodo_desde or '' if c else prop[0] or '') }}"></div>
+    <div><label>Periodo: hasta</label><input type="date" name="periodo_hasta"{{ req }} value="{{ v.get('periodo_hasta') if v else (c.periodo_hasta or '' if c else prop[1] or '') }}"></div>
+    <div><label>Fecha en que se reconoce el ingreso</label><input type="date" name="fecha" value="{{ v.get('fecha') if v else (c.fecha if c else prop[1] or '') }}" title="Por defecto, el último día del periodo certificado"></div>
+    <div><label>Fecha de emisión <span class="nota">(opcional)</span></label><input type="date" name="fecha_emision" value="{{ v.get('fecha_emision') if v else (c.fecha_emision or '' if c else '') }}" title="La fecha del documento. Es informativa: no cambia el bimestre"></div>
     <div><label>Ingresos del contrato en el periodo <span class="nota">(opcional)</span></label><div class="pesos"><input class="n" name="ingresos_contrato" id="base" inputmode="decimal" value="{{ v.get('ingresos_contrato') or (c.ingresos_contrato|entrada if c and c.ingresos_contrato is not none else '') }}" placeholder="Opcional" title="Lo que facturó el gestor en el periodo"></div></div>
+    <div><label>Costos del contrato en el periodo <span class="nota">(opcional)</span></label><div class="pesos"><input class="n" name="costos_contrato" inputmode="decimal" value="{{ v.get('costos_contrato') or (c.costos_contrato|entrada if c and c.costos_contrato is not none else '') }}" placeholder="Opcional" title="Solo sale en el soporte para firma: no cambia ningún cálculo"></div></div>
+    <div><label>Gastos del contrato en el periodo <span class="nota">(opcional)</span></label><div class="pesos"><input class="n" name="gastos_contrato" inputmode="decimal" value="{{ v.get('gastos_contrato') or (c.gastos_contrato|entrada if c and c.gastos_contrato is not none else '') }}" placeholder="Opcional" title="Solo sale en el soporte para firma: no cambia ningún cálculo"></div></div>
     <div><label>% de participación</label><input class="n" name="porcentaje" id="pct" data-sin-miles inputmode="decimal" value="{{ v.get('porcentaje') or ((c.porcentaje|string).rstrip('0').rstrip('.')|replace('.', ',') if c and c.porcentaje else '') }}"></div>
-    <div><label>Ingreso certificado a su favor</label><div class="pesos"><input class="n" name="valor" id="valor" required inputmode="decimal" value="{{ v.get('valor') or (c.valor|entrada if c else '') }}" placeholder="0"></div></div>
-    <div><label>Referencia (número de la certificación)</label><input name="referencia" value="{{ v.get('referencia') or (c.referencia if c and c.referencia else '') }}"></div>
-    <div><label>Certificación (PDF)</label><input type="file" name="soporte">{% if c and c.soporte_archivo %}<span class="nota">Actual: <a href="/archivo/{{ c.soporte_archivo }}" target="_blank">ver</a></span>{% endif %}</div>
+    <div><label>Ingreso que le corresponde</label><div class="pesos"><input class="n" name="valor" id="valor" required inputmode="decimal" value="{{ v.get('valor') or (c.valor|entrada if c else '') }}" placeholder="0"></div></div>
+    <div><label>Retención que le trasladó el gestor <span class="nota">(opcional)</span></label><div class="pesos"><input class="n" name="retencion" inputmode="decimal" value="{{ v.get('retencion') or (c.retencion|entrada if c and c.retencion is not none else '') }}" placeholder="Opcional" title="Retención en la fuente que practicaron al gestor sobre su parte. Es informativa: no cambia ningún cálculo"></div></div>
+    <div><label>Referencia <span class="nota">(opcional)</span></label><input name="referencia" value="{{ v.get('referencia') or (c.referencia if c and c.referencia else '') }}"></div>
+    <div><label>Soporte firmado <span class="nota">(opcional)</span></label><input type="file" name="soporte">{% if elegir_de_nuevo %}<span class="nota adv">Vuelva a elegir el PDF: no se alcanzó a guardar.</span>{% endif %}{% if adjunta %}<input type="hidden" name="doc" value="{{ adjunta.id }}"><span class="nota">Se guardará con <a href="/archivo/{{ adjunta.archivo }}" target="_blank">{{ adjunta.nombre }}</a>, el que adjuntó.</span>{% endif %}{% if c and c.soporte_archivo %}<span class="nota">Actual: <a href="/archivo/{{ c.soporte_archivo }}" target="_blank">ver</a></span>{% endif %}</div>
     <div class="campo ancho"><label>Notas</label><textarea name="notas" rows="2">{{ v.get('notas') or (c.notas if c and c.notas else '') }}</textarea></div>
   </div>
   <p class="nota" id="formula" aria-live="polite"></p>
+  <div id="bimestre" aria-live="polite">
+    <p class="nota" id="queda"></p>
+    <p class="nota adv" id="reconocida" hidden></p>
+    <p class="nota adv" id="repetida" hidden></p>
+    <p class="nota adv" id="aviso-fecha" hidden></p>
+    <label class="check" id="en-fecha"><input type="checkbox" name="reconocer_en_fecha" {{ 'checked' if v.get('reconocer_en_fecha') }}> <span>Reconocer todo el ingreso en el bimestre de la fecha</span></label>
+    <p class="nota adv" id="aviso-declarado" hidden></p>
+    <label class="check" id="permiso"><input type="checkbox" name="mover_bloqueo" {{ 'checked' if v.get('mover_bloqueo') }}> <span>Permitir cambiar un bimestre ya declarado o bloqueado</span></label>
+  </div>
+  {% if caja %}<p class="nota">Usted declara el SIMPLE por caja: el recibo 2593 cuenta este ingreso cuando el gestor se lo transfiera{{ ', salvo que ya se haya declarado en un 2593' if c and c.declarada_2593 }}. La contabilidad lo reconoce en el bimestre certificado.</p>{% endif %}
+  {% if partes %}<table class="liquidacion por-bimestre">
+    <tr class="seccion"><td colspan="2">Una certificación por bimestre</td></tr>
+    {% for nombre, valor in partes %}<tr><td>{{ nombre|capitalize }}</td><td class="n"><input class="n" name="parte_valor" inputmode="decimal" value="{{ valor }}" aria-label="Ingreso de {{ nombre }}"></td></tr>{% endfor %}
+  </table>
+  <p class="nota">Se propone en proporción a los meses. Cambie los valores por los que diga la certificación.</p>{% endif %}
   <div class="botonera">
-    <button class="primario">{{ 'Guardar cambios' if c else 'Reconocer ingreso' }}</button>
-    <a class="btn" href="/participacion/{{ '?anio=%d'|format(c.fecha.year) if c }}">Cancelar</a>
+    {% if partes %}<button class="primario" name="accion" value="por_bimestre">Registrar una por bimestre</button>{% endif %}
+    <button class="{{ 'sutil' if partes else 'primario' }}">{{ 'Guardar cambios' if c else 'Reconocer todo en una' if partes else 'Reconocer ingreso' }}</button>
+    <a class="btn" href="{{ '/adjuntar' if adjunta else '/participacion/' ~ ('?anio=%d'|format(c.fecha.year) if c else '') }}">Cancelar</a>
     {% if c %}<button class="peligro" name="accion" value="borrar" data-confirmar="¿Eliminar esta certificación y su asiento contable?">Eliminar</button>{% endif %}
   </div>
   <details class="nota como"><summary>Cómo se calcula y se contabiliza</summary>
-    <p>Si escribe los ingresos del contrato y el porcentaje, el valor a su favor se calcula solo; puede corregirlo para que quede igual a la certificación. Asiento: débito 138010 (por cobrar al gestor), crédito 415510 (ingresos por cuentas en participación).</p>
+    <p>Si escribe los ingresos del contrato y el porcentaje, el valor a su favor se calcula solo; puede corregirlo para que quede igual a la contabilidad del gestor. Asiento: débito 138010 (por cobrar al gestor), crédito 415510 (ingresos por cuentas en participación).</p>
+  </details>
+  <details class="nota como"><summary>Qué soporte conviene guardar</summary>
+    <p>El artículo 18 del Estatuto Tributario le pide al gestor certificar al partícipe la información del contrato. Guarde este ingreso, descargue el soporte para firma, compárelo con la contabilidad del gestor y adjúntelo aquí firmado por su representante legal y su contador o revisor fiscal. La certificación no es la única prueba: conserve también el detalle de las facturas del periodo.</p>
   </details>
 </form>
 
@@ -71,6 +99,50 @@ const mostrar = () => { const b = num(base.value), p = porciento();
 const calc = () => { const b = num(base.value), p = porciento(); if (b > 0 && p > 0) valor.value = Math.round(b * p / 100).toLocaleString('es-CO'); mostrar(); };
 base.addEventListener('input', calc); pct.addEventListener('input', calc);
 const sugerirPct = () => { const o = k.selectedOptions[0]; if (o && o.dataset.pct && !pct.value) pct.value = String(parseFloat(o.dataset.pct)).replace('.', ','); };
-k.addEventListener('change', () => { pct.value = ''; sugerirPct(); calc(); }); sugerirPct(); mostrar();
+k.addEventListener('change', () => { pct.value = ''; sugerirPct(); calc(); }); sugerirPct();
+// Al cambiar de contrato se propone su periodo siguiente, si las fechas siguen siendo las propuestas
+const fechas = ['periodo_desde', 'periodo_hasta', 'fecha'].map(n => k.form.elements[n]);
+const [desde, hasta, fecha] = fechas;
+const propuesta = o => o.dataset.desde ? [o.dataset.desde, o.dataset.hasta, o.dataset.hasta] : null;
+let anterior = propuesta(k.selectedOptions[0]);
+k.addEventListener('change', () => { const p = propuesta(k.selectedOptions[0]);
+  if (p && anterior && fechas.every((f, i) => f.value === anterior[i])) { fechas.forEach((f, i) => { f.value = p[i]; }); ultimoHasta = p[1]; }
+  anterior = p; revisar(); }); mostrar();
+// En qué bimestre queda el ingreso y qué conviene revisar antes de guardar
+const D = {{ declarados|tojson }}, original = {{ [(c.periodo_desde or '')|string, (c.periodo_hasta or '')|string, c.fecha|string]|tojson if c else 'null' }};
+const NOMBRES = ['ene-feb', 'mar-abr', 'may-jun', 'jul-ago', 'sep-oct', 'nov-dic'];
+const bim = f => { const [a, m] = f.split('-').map(Number); return a > 1999 ? a * 6 + Math.ceil(m / 2) - 1 : 0; };
+const finBim = b => new Date(Date.UTC(Math.floor(b / 6), (b % 6 + 1) * 2, 0)).toISOString().slice(0, 10);
+const nombreBim = b => `${NOMBRES[b % 6]} ${Math.floor(b / 6)}`, claveBim = b => `${Math.floor(b / 6)}-${b % 6 + 1}`;
+const aviso = (id, texto) => { const p = document.getElementById(id); p.textContent = texto; p.hidden = !texto; };
+const casilla = (id, ver) => { const l = document.getElementById(id); l.style.display = ver ? '' : 'none'; if (!ver) l.firstElementChild.checked = false; };
+function revisar() {
+  const f = fecha.value || hasta.value, b = bim(f), n = desde.value && hasta.value ? bim(hasta.value) - bim(desde.value) + 1 : 1;
+  const fuera = desde.value && hasta.value && f && (f < desde.value || f > hasta.value);
+  document.getElementById('queda').textContent = b ? `El ingreso queda en el bimestre ${nombreBim(b)}.` : '';
+  const intacta = original && fechas.every((x, i) => x.value === original[i]);  // ya se aceptó al registrarla
+  aviso('aviso-fecha', intacta ? '' : n > 1 ? `El periodo abarca ${n} bimestres. ${original ? 'Lo indicado es una certificación por bimestre' : 'Al guardar se le propone una certificación por bimestre'}, o marque la casilla para reconocerlo todo en ${nombreBim(b)}.`
+    : fuera ? 'La fecha está por fuera del periodo certificado: use el último día del periodo o marque la casilla.' : '');
+  casilla('en-fecha', !intacta && (n > 1 || fuera));
+  // Los bimestres que cambian: el de la fecha, el que tenía y, si se reparte, todos los del periodo
+  const dias = [f, original && original[2], ...(n > 1 && !original ? Array.from({length: Math.min(n, 12)}, (_, i) => finBim(bim(desde.value) + i)) : [])]
+    .filter(x => x && (D.pagados.includes(claveBim(bim(x))) || x <= D.tope));
+  const cerrados = [...new Set(dias.map(bim))].sort((x, y) => x - y);
+  aviso('aviso-declarado', cerrados.length ? `${cerrados.map(nombreBim).join(' y ')}: el recibo 2593 ya se pagó o el bimestre está bloqueado. Si cambia el valor o la fecha, marque la casilla y revise con el contador si debe corregir el recibo.` : '');
+  casilla('permiso', cerrados.length > 0);
+  const r = !original && D.reconocidas[claveBim(b)], p = document.getElementById('reconocida'); p.hidden = !r;
+  if (r) { const a = document.createElement('a'), doc = k.form.elements.doc;
+    a.href = `/participacion/certificacion/${r.id}${doc ? '?doc=' + doc.value : ''}`; a.textContent = 'ábralo y adjunte allí la certificación';
+    p.replaceChildren(`Al registrar el 2593 de ${nombreBim(b)} ya se reconoció un ingreso de ${r.valor}. Si es el mismo, `, a, ', sin crear otro.'); }
+  // El mismo periodo del mismo contrato ya registrado
+  const o = !r && desde.value && hasta.value && D.otras.find(x => x.contrato === +k.value && x.desde <= hasta.value && x.hasta >= desde.value);
+  const rep = document.getElementById('repetida'); rep.hidden = !o;
+  if (o) { const a = document.createElement('a'), doc = k.form.elements.doc;
+    a.href = `/participacion/certificacion/${o.id}${doc && !o.soporte ? '?doc=' + doc.value : ''}`; a.textContent = o.soporte ? 'ábrala' : 'ábrala y adjunte allí el PDF';
+    rep.replaceChildren(`Ya hay una certificación de ${o.nombre} por ${o.valor}. Si es la misma, `, a, ', sin crear otra.'); }
+}
+let ultimoHasta = hasta.value;
+hasta.addEventListener('change', () => { if (!fecha.value || fecha.value === ultimoHasta) fecha.value = hasta.value; ultimoHasta = hasta.value; });
+fechas.forEach(f => f.addEventListener('change', revisar)); revisar();
 </script>
 {% endblock %}

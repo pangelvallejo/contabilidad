@@ -167,7 +167,7 @@ def test_licencia_de_todo_el_mes_no_impide_pagar_a_los_demas(cliente_web, s, mon
     html = cliente_web.post("/nomina/2026-03", data=pago, follow_redirects=True).get_data(as_text=True)
     n = _nominas(s)
     assert "Pago registrado a 1 empleado" in html and n[UNO[0]].pago_fecha is None and "Sin neto por pagar" in html
-    assert n[DOS[0]].pago_valor == D("1840000") and _saldo(s, "250505") == 0
+    assert n[DOS[0]].pago_valor == D("1840000") + D("249095") and _saldo(s, "250505") == 0
     lista = cliente_web.get("/nomina/?anio=2026").get_data(as_text=True)
     assert "sin pagar" not in lista and ">Pagada<" in lista
     assert "No queda nada por pagar" in cliente_web.post("/nomina/2026-03", data=pago, follow_redirects=True).get_data(as_text=True)

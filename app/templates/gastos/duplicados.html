@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block titulo %}Gastos repetidos{% endblock %}
+{% block migas %}<a href="/gastos">Gastos</a>{% endblock %}
+{% block contenido %}
+<div class="encabezado">
+  <div><h1>Gastos que pueden estar repetidos</h1>
+    <p class="sub">Uno con factura electrónica y otro sin ella, por el mismo total, a 15 días o menos y del mismo proveedor (o sin proveedor). Nada se une hasta que usted lo confirme.</p></div>
+</div>
+{% macro pago(g) %}{% if g.forma_pago == 'contado' %}Pagado desde {{ cuentas.get(g.cuenta_pago, 'otra cuenta') }}{% elif g.saldo > 0 %}Por pagar {{ g.saldo|pesos }}{% else %}Pagado{% endif %}{% endmacro %}
+{% for a, b in pares %}
+<form method="post" class="tarjeta comparar">
+  <input type="hidden" name="con" value="{{ a.id }}"><input type="hidden" name="sin" value="{{ b.id }}">
+  <div class="tabla-scroll">
+  <table class="comparacion">
+    <thead><tr><th></th><th>Con factura electrónica (se conserva)</th><th>Sin factura (se elimina)</th></tr></thead>
+    <tr><td>Fecha</td><td><a href="/gastos/{{ a.id }}">{{ a.fecha|fecha }}</a></td><td><a href="/gastos/{{ b.id }}">{{ b.fecha|fecha }}</a></td></tr>
+    <tr><td>Proveedor</td>{% for g in (a, b) %}<td>{{ g.proveedor.nombre if g.proveedor else 'Sin proveedor' }}{% if g.numero %} · {{ g.numero }}{% endif %}</td>{% endfor %}</tr>
+    <tr><td>Concepto</td>{% for g in (a, b) %}<td>{{ g.descripcion or '—' }} <span class="nota">{{ g.categoria.nombre }}</span></td>{% endfor %}</tr>
+    <tr><td>IVA</td><td>{{ a.iva|pesos }}</td><td>{{ b.iva|pesos }}</td></tr>
+    <tr><td>Total</td><td><b>{{ a.total|pesos }}</b></td><td><b>{{ b.total|pesos }}</b></td></tr>
+    <tr><td>Pago</td><td>{{ pago(a) }}</td><td>{{ pago(b) }}</td></tr>
+  </table>
+  </div>
+  {% if tope and [a.fecha, b.fecha]|min <= tope %}<p><label class="check"><input type="checkbox" name="mover_bloqueo"> Permitir registrar en meses bloqueados (hasta el {{ tope|fecha }}). Cambia un bimestre que ya declaró: revise con su contador si debe corregirlo.</label></p>{% endif %}
+  <p class="nota">Al unirlos, el pago, la línea del extracto, el soporte y las notas del segundo pasan al primero, y su concepto queda en las notas.</p>
+  <div class="acciones-doc">
+    <button class="primario" name="accion" value="unir" data-confirmar="¿Unir los dos gastos? El que no tiene factura se elimina con sus asientos.">Es el mismo: unir</button>
+    <button name="accion" value="distintos">No son el mismo</button>
+  </div>
+</form>
+{% else %}
+<div class="tarjeta"><div class="vacio"><b>No hay gastos repetidos</b><span>Aquí aparecen los pagos registrados desde el banco cuya factura llegó después y se registró aparte.</span></div></div>
+{% endfor %}
+{% endblock %}

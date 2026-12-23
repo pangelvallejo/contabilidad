@@ -2,10 +2,11 @@
 import re
 from datetime import date
 
-from flask import Response, request
+from flask import Response, flash, request
+from markupsafe import Markup
 
 from ..contab import d, redondear
-from ..formato import leer_porcentaje, leer_pesos
+from ..formato import leer_porcentaje, leer_pesos, plural
 
 
 def fecha_arg(nombre, defecto=None):
@@ -79,7 +80,7 @@ def documento_origen(s, origen, oid=None):
     origen del asiento ('gasto:12', 'depre:7:202603') o con el tipo y el número por separado. Es el único lugar que
     traduce los orígenes: un tipo nuevo se agrega aquí. El enlace es '' si el documento ya no existe."""
     from ..models import (Asiento, CertificacionParticipacion, CruceAnticipo, DocumentoVenta, Gasto, NominaEmpleado,
-                          OtroIngreso, PagoGasto, PagoImpuesto, PagoParticipacion, PlanillaPila, Recaudo)
+                          OtroIngreso, PagoGasto, PagoImpuesto, PagoParticipacion, PagoPrestacion, PlanillaPila, Recaudo)
     tipo, _, resto = (origen or "").partition(":")
     numero = str(oid) if oid is not None else resto.partition(":")[0]
     n = int(numero) if numero.isdecimal() else 0
@@ -116,10 +117,15 @@ def documento_origen(s, origen, oid=None):
         "nomina": (NominaEmpleado, "Nómina", lambda x: (f"Nómina de {x.empleado.nombre}, {x.periodo}", f"/nomina/{x.periodo}")),
         "pagonomina": (NominaEmpleado, "Pago de nómina",
                        lambda x: (f"Pago de la nómina de {x.empleado.nombre}, {x.periodo}", f"/nomina/{x.periodo}")),
-        "asiento": (Asiento, "Asiento manual", lambda x: (f"Asiento {x.tipo}-{x.numero}", f"/contabilidad/asiento/{x.id}")),
+        "pagoprestacion": (PagoPrestacion, "Pago de prestaciones",
+                           lambda x: (f"{x.nombre} de {x.empleado.nombre}", f"/nomina/prestaciones?anio={x.anio}")),
+        "asiento": (Asiento, "Asiento manual", lambda x: (x.descripcion if x.descripcion.startswith("Traslado de ")
+                                                         else f"Asiento {x.tipo}-{x.numero}", f"/contabilidad/asiento/{x.id}")),
     }
     if tipo == "simple":
         return f"Causación del impuesto SIMPLE {n}", f"/impuestos/f260?anio={n}"
+    if tipo == "prestaciones":
+        return f"Prestaciones sociales por pagar de {n}", f"/nomina/prestaciones?anio={n}"
     if tipo == "cierre":
         return f"Cierre del año {n}", f"/contabilidad/cierre?anio={n}"
     if tipo not in documentos:
@@ -156,6 +162,15 @@ XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 def destino_seguro(valor, defecto):
     """Solo permite redirigir a rutas internas de la aplicación."""
     return valor if valor and valor.startswith("/") and not valor.startswith("//") else defecto
+
+
+def avisar_por_resolver(s, resueltos=True):
+    """Después de registrar un documento de la bandeja de Adjuntar: cuántos quedan, con el enlace para volver."""
+    from ..models import DocumentoPendiente
+    n = s.query(DocumentoPendiente).filter_by(estado="pendiente").count() if resueltos else 0
+    if n:
+        flash(Markup('{} {} por resolver. <a href="/adjuntar#bandeja">Volver a Adjuntar</a>').format(
+            "Queda" if n == 1 else "Quedan", plural(n, "documento")), "info")
 
 
 POR_PAGINA = 100

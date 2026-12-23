@@ -14,11 +14,15 @@
   {% if g %}<div class="acciones">
     {% if g.xml_archivo %}<a class="btn" href="/archivo/{{ g.xml_archivo }}" target="_blank">{{ descargar() }}XML</a>{% endif %}
     {% if g.soporte_archivo %}<a class="btn" href="/archivo/{{ g.soporte_archivo }}" target="_blank">{{ clip() }}Soporte</a>{% endif %}
+    {% for x in g.soportes_extra %}<a class="btn" href="/archivo/{{ x }}" target="_blank">{{ clip() }}Soporte {{ loop.index + 1 }}</a>{% endfor %}
     <a class="btn" href="/gastos/nuevo?copiar={{ g.id }}">Duplicar</a>
     <div class="cifra">{{ (g.signo * g.total)|pesos }}<small>total del {{ 'documento' if g.tipo_soporte == 'NC' else 'gasto' }}</small></div>
   </div>{% endif %}
 </div>
 {% if g and not g.revisado %}<div class="mensaje adv">Gasto importado sin revisar: confirme la categoría y la forma de pago y guarde.</div>{% endif %}
+
+{% if recibida %}{% set p, c = recibida %}{% set volver = '/gastos/%d'|format(g.id) %}
+<div class="tarjeta"><h2>Llegó una factura que parece ser de este gasto</h2>{% include "_comparacion_gasto.html" %}</div>{% endif %}
 
 {% macro val(campo, defecto='') -%}{{ (form.get(campo) if form.get(campo) is not none else (g[campo] if g and g[campo] is not none else defecto))|entrada }}{%- endmacro %}
 
@@ -87,6 +91,7 @@
     <div class="campo ancho"><label class="check"><input type="checkbox" name="recurrente" {{ 'checked' if (form.get('recurrente') if form else (g.recurrente if g else false)) }}> Gasto mensual recurrente (arriendo, internet, software…): el tablero avisará si en un mes no se ha registrado</label></div>
   </fieldset>
 
+  {% if parecido %}<div class="mensaje adv"><label class="check"><input type="checkbox" name="otro_gasto" value="1"> <span>Es otro gasto, distinto del <a href="/gastos/{{ parecido.id }}" target="_blank">{{ 'registrado a ' ~ parecido.proveedor.nombre if parecido.proveedor else 'ya registrado' }}</a> ese mismo día por {{ parecido.total|pesos }}</span></label></div>{% endif %}
   <div class="botonera fija">
     <button class="primario" name="accion" value="guardar">{{ 'Guardar cambios' if g else 'Guardar' }}</button>
     {% if not g %}<button name="otro" value="1">Guardar y registrar otro</button>{% endif %}
@@ -113,6 +118,12 @@
     <button name="accion" value="pago">Registrar pago</button>
   </form>{% endif %}
 </div>
+{% endif %}
+
+{% if g and g.antes_de_completar %}
+<form method="post" class="tarjeta"><h2>Factura unida a este gasto</h2>
+  <p>El gasto ya estaba registrado cuando llegó su factura electrónica. Si no era la suya, sepárela: el gasto vuelve a sus datos anteriores y la factura queda en Adjuntar, por resolver.</p>
+  <button name="accion" value="separar" data-confirmar="¿Separar la factura y devolver el gasto a sus datos anteriores?">Separar la factura</button></form>
 {% endif %}
 
 {% if g %}{% include "contabilidad/_asientos.html" %}{% endif %}

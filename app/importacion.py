@@ -1,17 +1,18 @@
 """Convierte documentos DIAN leídos en facturas de venta o gastos."""
 import re
 import unicodedata
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import timedelta
 from decimal import Decimal
 
 from sqlalchemy import func, or_
 
-from . import archivos, cartera, contab
+from . import archivos, bandeja, cartera, contab
 from .config import TARIFA_RETEIVA
 from .dian_xml import DocumentoDIAN, Parte, leer_archivo, nit_limpio
 from .formato import pesos
-from .models import Banco, CategoriaGasto, DocumentoVenta, Gasto, LineaVenta, Tercero
+from .models import Banco, CategoriaGasto, DocumentoPendiente, DocumentoVenta, Gasto, LineaVenta, Tercero
 
 
 @dataclass
@@ -20,6 +21,16 @@ class Resultado:
     ok: bool
     mensaje: str
     url: str | None = None
+    motivo: str = ""              # por qué no se registró: registrado, acuse, rechazado, descartado o los de la bandeja
+    pendiente: int | None = None  # documento de la bandeja de Adjuntar
+    gasto_id: int | None = None   # gasto que parece ser el mismo
+    tipo: str = "xml"             # qué documento es (clasificador.NOMBRES)
+
+    @property
+    def linea(self):
+        """Renglón para el registro del correo y de la carpeta vigilada."""
+        fin = " Quedó en Adjuntar, por resolver." if self.pendiente and self.motivo != "descartado" else ""
+        return f"{'OK' if self.ok else 'NO'} {self.archivo}: {self.mensaje}{fin}"
 
 
 def normalizar(texto: str) -> str:
@@ -225,9 +236,8 @@ def importar_gasto(session, doc: DocumentoDIAN, leido, origen="xml") -> Gasto:
         if g.forma_pago == "contado":
             g.revisado = False
     if g.forma_pago == "contado":
-        # Por defecto queda pagado desde el primer banco; el usuario lo ajusta al revisar.
-        banco = session.query(Banco).filter_by(activo=True).order_by(Banco.id).first()
-        g.cuenta_pago = banco.cuenta if banco else contab.CTA_CAJA
+        # Por defecto, la cuenta con que se le paga a ese proveedor; el usuario lo ajusta al revisar.
+        g.cuenta_pago = _cuenta_habitual(session, proveedor)
     session.add(g)
     g.referencia = ref
     session.flush()
@@ -236,84 +246,173 @@ def importar_gasto(session, doc: DocumentoDIAN, leido, origen="xml") -> Gasto:
     return g
 
 
-def importar_archivo(session, nombre: str, contenido: bytes, forzar: str | None = None, origen="xml"):
-    """Importa un XML/ZIP. `forzar` = 'venta' | 'gasto' ignora la verificación de NIT (pruebas)."""
+def _cuenta_habitual(session, proveedor) -> str:
+    """Cuenta desde la que se pagó por última vez a ese proveedor en un gasto ya revisado; si no hay, el primer banco."""
+    ultimo = (session.query(Gasto).filter(Gasto.proveedor_id == proveedor.id, Gasto.revisado.is_(True),
+                                          Gasto.forma_pago == "contado", Gasto.tipo_soporte != "NC",
+                                          Gasto.cuenta_pago.isnot(None))
+              .order_by(Gasto.fecha.desc(), Gasto.id.desc()).first())
+    if ultimo is not None and session.query(Banco).filter_by(cuenta=ultimo.cuenta_pago, activo=False).first() is None:
+        return ultimo.cuenta_pago
+    banco = session.query(Banco).filter_by(activo=True).order_by(Banco.id).first()
+    return banco.cuenta if banco else contab.CTA_CAJA
+
+
+DIAS_POSIBLE = 15  # entre el pago y la factura
+
+
+def buscar_posible(session, doc: DocumentoDIAN) -> list[Gasto]:
+    """Gastos ya registrados que pueden ser esta misma factura: sin factura electrónica, por el mismo total, a 15 días o
+    menos y del mismo proveedor (o sin proveedor, como los que salen del extracto). El más cercano en fecha primero."""
+    if doc.tipo == "NC" or not doc.fecha or doc.total <= 0:
+        return []
+    t = buscar_tercero(session, nit_limpio(doc.emisor.nit, doc.emisor.dv))
+    margen = timedelta(days=DIAS_POSIBLE)
+    gastos = (session.query(Gasto)
+              .filter(Gasto.cufe.is_(None), Gasto.xml_archivo.is_(None), Gasto.tipo_soporte != "NC",
+                      Gasto.total == doc.total, Gasto.fecha.between(doc.fecha - margen, doc.fecha + margen),
+                      or_(Gasto.proveedor_id.is_(None), Gasto.proveedor_id == (t.id if t else 0))).all())
+    return sorted(gastos, key=lambda g: (abs((g.fecha - doc.fecha).days), g.id))
+
+
+def _duplicado(session, doc, leido, previo) -> tuple:
+    """(motivo, mensaje) de un documento que ya está registrado. Lo digitado a mano se completa con su CUFE y sus
+    archivos, sin tocar las cifras."""
+    msg = f"Ya estaba registrado ({doc.numero})."
+    if isinstance(previo, DocumentoVenta) and previo.fecha != doc.fecha:
+        msg += (f" Ojo: está registrado con fecha {previo.fecha:%d/%m/%Y} y el XML dice "
+                f"{doc.fecha:%d/%m/%Y}; revise la fecha de la factura.")
+    if previo.cufe or not doc.cufe:
+        return "registrado", msg
+    if isinstance(previo, DocumentoVenta):
+        previo.cufe = doc.cufe
+        if not previo.xml_archivo and not previo.pdf_archivo:
+            previo.xml_archivo, previo.pdf_archivo = _guardar_adjuntos("ventas", leido)
+        return "registrado", msg + " Se completó su CUFE con el del XML."
+    if previo.xml_archivo:
+        return "registrado", msg
+    if previo.total != doc.total:
+        return "error", (f"{msg} Pero está por {pesos(previo.total)} y la factura dice {pesos(doc.total)}: corrija el "
+                         "gasto y vuelva a intentarlo.")
+    if doc.tipo == "NC":
+        previo.cufe = doc.cufe
+        previo.xml_archivo, pdf = _guardar_adjuntos("gastos", leido)
+        previo.soporte_archivo = previo.soporte_archivo or pdf
+        return "registrado", msg + " Se completó su CUFE con el del XML."
+    return "posible_duplicado", ""
+
+
+def _importar_documento(session, leido, nit, forzar, origen, permitir, aparte, ya_registrados=()) -> Resultado:
+    """Registra un documento ya leído, o dice por qué no (`motivo`)."""
+    etiqueta, doc = leido.nombre.rsplit("/", 1)[-1], leido.documento
+
+    def no(motivo, mensaje, url=None, gasto_id=None):
+        return Resultado(etiqueta, False, mensaje, url, motivo=motivo, gasto_id=gasto_id)
+
+    if leido.error:
+        return no("acuse" if leido.acuse else "error", leido.error)
+    if doc.validado_dian is False:
+        return no("error", f"La DIAN rechazó el documento {doc.numero} (según su AttachedDocument): no se registra.")
+    if doc.moneda and doc.moneda != "COP":
+        return no("error", f"Moneda {doc.moneda} no soportada (solo COP).")
+    direccion = forzar or ("gasto" if aparte else None)
+    if direccion is None:
+        if nit_limpio(doc.emisor.nit, doc.emisor.dv) == nit:
+            direccion = "venta"
+        elif nit_limpio(doc.receptor.nit, doc.receptor.dv) == nit:
+            direccion = "gasto"
+        else:
+            return no("ajeno", f"El documento {doc.numero} no es de la firma: emisor {doc.emisor.nombre} "
+                               f"({doc.emisor.nit}), receptor {doc.receptor.nombre} ({doc.receptor.nit}).")
+    previo = _existe(session, doc, direccion)
+    if previo is not None and not (aparte and previo.cufe != doc.cufe):
+        motivo, msg = _duplicado(session, doc, leido, previo)
+        if motivo != "posible_duplicado":
+            return no(motivo, msg, f"/ventas/{previo.id}" if isinstance(previo, DocumentoVenta) else f"/gastos/{previo.id}")
+    if direccion == "gasto" and not aparte:
+        posibles = buscar_posible(session, doc)
+        if posibles:
+            g = posibles[0]
+            return no("posible_duplicado", f"La factura {doc.numero} de {doc.emisor.nombre} por {pesos(doc.total)} parece ser "
+                      f"el gasto del {g.fecha:%d/%m/%Y} que ya está registrado sin factura.", f"/gastos/{g.id}", g.id)
+        if doc.tipo == "NC" and doc.referencia_cufe and session.query(DocumentoPendiente).filter_by(
+                tipo="xml", clave=doc.referencia_cufe, estado="pendiente").first():
+            return no("error", f"La nota crédito {doc.numero} afecta una factura que está en esta bandeja: resuelva "
+                               "primero la factura y vuelva a intentarlo.")
+    if etiqueta in ya_registrados:
+        return no("eliminado", f"El documento {doc.numero} por {pesos(doc.total)} ya se había registrado cuando llegó este "
+                  "correo y después se eliminó.")
+    # Solo con permiso expreso se registra en un periodo ya declarado (la fecha de bloqueo queda como estaba)
+    with contab.bloqueo_movido(session, [doc.fecha], True) if permitir else nullcontext(), session.begin_nested():
+        if direccion == "venta":
+            v = importar_venta(session, doc, leido)
+            nombre_tipo = {"FV": "Factura", "NC": "Nota crédito", "ND": "Nota débito"}[v.tipo]
+            msg = f"{nombre_tipo} {v.numero} a {v.cliente.nombre} por {pesos(v.total)}"
+            if doc.anticipo > 0:
+                cruzado = sum((c.valor for c in v.cruces), Decimal(0))
+                msg += f" (trae un anticipo de {pesos(doc.anticipo)}"
+                if cruzado >= doc.anticipo:
+                    msg += ", cruzado con el anticipo recibido del cliente)"
+                else:
+                    msg += (f"; se cruzaron {pesos(cruzado)} con anticipos del cliente: registre el recaudo "
+                            "del anticipo y crúcelo desde la factura)")
+            return Resultado(etiqueta, True, msg, f"/ventas/{v.id}")
+        g = importar_gasto(session, doc, leido, origen)
+        msg = f"Gasto {g.numero} de {g.proveedor.nombre} por {pesos(g.total)} → {g.categoria.nombre}"
+        if g.tipo_soporte == "NC" and g.forma_pago == "contado" and not g.revisado:
+            msg += (" (revisar: la factura es de contado o ya está pagada; indique el banco donde el "
+                    "proveedor reintegró el dinero)")
+        elif not g.revisado:
+            msg += " (revisar categoría)"
+        if doc.anticipo > 0 and g.tipo_soporte != "NC":
+            msg += (f" — trae un anticipo de {pesos(doc.anticipo)} ya pagado al proveedor: quedó a crédito; "
+                    "registre ese anticipo como pago del gasto (con la fecha y la cuenta de donde salió) "
+                    f"para que la cuenta por pagar quede en {pesos(g.total - doc.anticipo)}")
+        if g.tipo_soporte == "NC" and g.referencia is None:
+            msg += " — nota crédito sin factura asociada: indique en el gasto la factura que afecta"
+        return Resultado(etiqueta, True, msg, f"/gastos/{g.id}")
+
+
+def importar_archivo(session, nombre: str, contenido: bytes, forzar: str | None = None, origen="xml", *, permitir=False,
+                     aparte=False, confirmar=True, ya_registrados=()):
+    """Importa un XML/ZIP. Lo que no se registra queda en la bandeja de Adjuntar con su motivo, salvo los acuses y lo
+    que ya estaba registrado.
+
+    `forzar` = 'venta' | 'gasto' ignora la verificación de NIT (pruebas). `permitir`: también en un periodo bloqueado.
+    `aparte`: es un gasto distinto de otro parecido ya registrado. `confirmar=False`: el llamador hace el commit.
+    `ya_registrados`: nombres de los que se registraron la primera vez que se leyó el correo. Si ya no están, el usuario
+    los eliminó: se le pregunta en la bandeja."""
+    leidos = leer_archivo(nombre, contenido)
     nit = nit_limpio(contab.config(session, "empresa_nit", ""), contab.config(session, "empresa_dv", ""))
     resultados = []
-    leidos = leer_archivo(nombre, contenido)
     # En un lote, las notas crédito al final: la factura que afectan puede venir después en el ZIP.
     leidos.sort(key=lambda l: l.documento is not None and l.documento.tipo == "NC")
     for leido in leidos:
-        etiqueta = leido.nombre.rsplit("/", 1)[-1]
-        if leido.error:
-            resultados.append(Resultado(etiqueta, False, leido.error))
-            continue
-        doc = leido.documento
-        if doc.validado_dian is False:
-            resultados.append(Resultado(etiqueta, False, f"La DIAN rechazó el documento {doc.numero} (según su "
-                                                         "AttachedDocument): no se registra."))
-            continue
-        if doc.moneda and doc.moneda != "COP":
-            resultados.append(Resultado(etiqueta, False, f"Moneda {doc.moneda} no soportada (solo COP)."))
-            continue
-        direccion = forzar
-        if direccion is None:
-            if nit_limpio(doc.emisor.nit, doc.emisor.dv) == nit:
-                direccion = "venta"
-            elif nit_limpio(doc.receptor.nit, doc.receptor.dv) == nit:
-                direccion = "gasto"
-        if direccion is None:
-            resultados.append(Resultado(
-                etiqueta, False,
-                f"El documento {doc.numero} no es de la firma: emisor {doc.emisor.nombre} ({doc.emisor.nit}), "
-                f"receptor {doc.receptor.nombre} ({doc.receptor.nit})."))
-            continue
-        previo = _existe(session, doc, direccion)
-        if previo:
-            msg = f"Ya estaba registrado ({doc.numero})."
-            if isinstance(previo, DocumentoVenta) and previo.fecha != doc.fecha:
-                msg += (f" Ojo: está registrado con fecha {previo.fecha:%d/%m/%Y} y el XML dice "
-                        f"{doc.fecha:%d/%m/%Y}; revise la fecha de la factura.")
-            if isinstance(previo, DocumentoVenta) and not previo.cufe and doc.cufe:
-                # Factura digitada a mano: se completa con el CUFE y los archivos del XML.
-                previo.cufe = doc.cufe
-                if not previo.xml_archivo and not previo.pdf_archivo:
-                    previo.xml_archivo, previo.pdf_archivo = _guardar_adjuntos("ventas", leido)
-                msg += " Se completó su CUFE con el del XML."
-            resultados.append(Resultado(etiqueta, False, msg, f"/ventas/{previo.id}" if isinstance(previo, DocumentoVenta)
-                                        else None))
+        clave = (leido.documento.cufe or "") if leido.documento else ""
+        archivo = bandeja.empacar(leido) if leido.xml else (nombre, contenido)
+        huella = bandeja.huella_de(leido.xml or contenido)
+        previo = bandeja.buscar(session, "xml", huella, clave)
+        if origen == "correo" and previo is not None and previo.estado == "descartado":
+            resultados.append(Resultado(leido.nombre.rsplit("/", 1)[-1], False, "Usted ya había descartado este documento.",
+                                        motivo="descartado", pendiente=previo.id))
             continue
         try:
-            with session.begin_nested():
-                if direccion == "venta":
-                    v = importar_venta(session, doc, leido)
-                    nombre_tipo = {"FV": "Factura", "NC": "Nota crédito", "ND": "Nota débito"}[v.tipo]
-                    msg = f"{nombre_tipo} {v.numero} a {v.cliente.nombre} por {pesos(v.total)}"
-                    if doc.anticipo > 0:
-                        cruzado = sum((c.valor for c in v.cruces), Decimal(0))
-                        msg += f" (trae un anticipo de {pesos(doc.anticipo)}"
-                        if cruzado >= doc.anticipo:
-                            msg += ", cruzado con el anticipo recibido del cliente)"
-                        else:
-                            msg += (f"; se cruzaron {pesos(cruzado)} con anticipos del cliente: registre el recaudo "
-                                    "del anticipo y crúcelo desde la factura)")
-                    resultados.append(Resultado(etiqueta, True, msg, f"/ventas/{v.id}"))
-                else:
-                    g = importar_gasto(session, doc, leido, origen)
-                    msg = f"Gasto {g.numero} de {g.proveedor.nombre} por {pesos(g.total)} → {g.categoria.nombre}"
-                    if g.tipo_soporte == "NC" and g.forma_pago == "contado" and not g.revisado:
-                        msg += (" (revisar: la factura es de contado o ya está pagada; indique el banco donde el "
-                                "proveedor reintegró el dinero)")
-                    elif not g.revisado:
-                        msg += " (revisar categoría)"
-                    if doc.anticipo > 0 and g.tipo_soporte != "NC":
-                        msg += (f" — trae un anticipo de {pesos(doc.anticipo)} ya pagado al proveedor: quedó a crédito; "
-                                "registre ese anticipo como pago del gasto (con la fecha y la cuenta de donde salió) "
-                                f"para que la cuenta por pagar quede en {pesos(g.total - doc.anticipo)}")
-                    if g.tipo_soporte == "NC" and g.referencia is None:
-                        msg += " — nota crédito sin factura asociada: indique en el gasto la factura que afecta"
-                    resultados.append(Resultado(etiqueta, True, msg, f"/gastos/{g.id}"))
+            r = _importar_documento(session, leido, nit, forzar, origen, permitir, aparte, ya_registrados)
         except Exception as e:  # noqa: BLE001 — se informa al usuario y se sigue con los demás archivos
-            resultados.append(Resultado(etiqueta, False, f"Error al registrar: {e}"))
-    session.commit()
+            r = Resultado(leido.nombre.rsplit("/", 1)[-1], False, f"Error al registrar: {e}",
+                          motivo="bloqueado" if isinstance(e, contab.PeriodoBloqueado) else "error")
+        if r.ok or r.motivo == "registrado":
+            if previo is not None:
+                previo.estado = "resuelto"
+        elif r.motivo != "acuse":
+            p = bandeja.guardar(session, "xml", *archivo, r.motivo, r.mensaje, clave=clave, huella=huella,
+                                gasto_id=r.gasto_id, origen="manual" if origen == "xml" else origen, mejor=bool(leido.pdf))
+            r.pendiente = p.id
+            if p.estado == "descartado":
+                r.mensaje += " Usted ya lo había descartado; puede reabrirlo."
+                r.motivo = "descartado"
+        r.mensaje += leido.nota
+        resultados.append(r)
+    if confirmar:
+        session.commit()
     return resultados

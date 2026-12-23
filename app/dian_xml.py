@@ -25,6 +25,10 @@ class ErrorXML(Exception):
     pass
 
 
+class EsAcuse(ErrorXML):
+    """Acuse o evento de la DIAN: no es un documento que se registre."""
+
+
 @dataclass
 class Parte:
     nit: str = ""
@@ -259,7 +263,7 @@ def leer_xml(contenido: bytes | str) -> DocumentoDIAN:
         else:
             raiz = ET.fromstring(contenido.lstrip(b"\xef\xbb\xbf \r\n\t"))
     except ET.ParseError as e:
-        raise ErrorXML(f"El archivo no es un XML válido: {e}") from e
+        raise ErrorXML("El archivo está dañado o incompleto; descárguelo de nuevo.") from e
     nombre = _local(raiz.tag)
     if nombre == "AttachedDocument":
         interno = raiz.find(_p("cac:Attachment/cac:ExternalReference/cbc:Description"))
@@ -280,7 +284,7 @@ def leer_xml(contenido: bytes | str) -> DocumentoDIAN:
             raise ErrorXML("El XML está incompleto: falta " + ", ".join(faltan) + ".")
         return doc
     if nombre == "ApplicationResponse":
-        raise ErrorXML("Es un acuse/evento de la DIAN (ApplicationResponse), no una factura.")
+        raise EsAcuse("Es un acuse/evento de la DIAN (ApplicationResponse), no una factura.")
     raise ErrorXML(f"Tipo de documento no reconocido: {nombre}")
 
 
@@ -292,6 +296,8 @@ class ArchivoLeido:
     pdf: bytes | None
     pdf_nombre: str | None
     error: str | None = None
+    acuse: bool = False
+    nota: str = ""  # PDF del ZIP que no corresponden a ninguno de sus XML
 
 
 def _base_documento(ruta: str) -> str:
@@ -354,7 +360,7 @@ def leer_archivo(nombre: str, contenido: bytes, _nivel=0, _presupuesto=None) -> 
         z.read = contenidos.__getitem__  # todo quedó leído y verificado arriba
         xmls = [n for n in entradas if n.lower().endswith(".xml")]
         pdfs = [n for n in entradas if n.lower().endswith(".pdf")]
-        res = []
+        res, usados = [], set()
         for x in xmls:
             r = leer_archivo(x, z.read(x))[0]
             pdf = next((p for p in pdfs if _base_documento(p) == _base_documento(x)), None)
@@ -364,7 +370,12 @@ def leer_archivo(nombre: str, contenido: bytes, _nivel=0, _presupuesto=None) -> 
                 pdf = pdfs[0]
             if pdf:
                 r.pdf, r.pdf_nombre = z.read(pdf), pdf.rsplit("/", 1)[-1]
+                usados.add(pdf)
             res.append(r)
+        sobran = [p.rsplit("/", 1)[-1] for p in pdfs if p not in usados]
+        if res and sobran:
+            res[-1].nota = (f" El ZIP también trae {', '.join(sobran)}, que no se usó: si es otro documento, adjúntelo "
+                            "aparte.")
         for interno in (n for n in entradas if n.lower().endswith(".zip")):
             res.extend(leer_archivo(interno, z.read(interno), _nivel + 1, presupuesto))
         if not res:
@@ -373,6 +384,6 @@ def leer_archivo(nombre: str, contenido: bytes, _nivel=0, _presupuesto=None) -> 
     try:
         return [ArchivoLeido(nombre, leer_xml(contenido), contenido, None, None)]
     except ErrorXML as e:
-        return [ArchivoLeido(nombre, None, contenido, None, None, str(e))]
+        return [ArchivoLeido(nombre, None, contenido, None, None, str(e), acuse=isinstance(e, EsAcuse))]
     except Exception as e:  # noqa: BLE001 — XML con una estructura que el lector no previó
         return [ArchivoLeido(nombre, None, contenido, None, None, f"No se pudo interpretar el XML ({type(e).__name__}: {e}).")]

@@ -13,7 +13,7 @@
 {% macro permiso_pago() %}{% if bloqueado %}<input type="hidden" name="mover_bloqueo" value="1">{% elif tope %}<label class="check"><input type="checkbox" name="mover_bloqueo"> Permitir una fecha de pago bloqueada (hasta el {{ tope|fecha }})</label>{% endif %}{% endmacro %}
 
 {% if bloqueado %}<div class="mensaje info">Este mes está en un periodo declarado y bloqueado (hasta el {{ tope|fecha }}). La nómina no cambia las declaraciones de IVA ni del SIMPLE, así que los cambios de esta pantalla se registran igual y la contabilidad vuelve a quedar bloqueada.</div>{% endif %}
-{% if provisional %}<div class="mensaje adv">No se han registrado el salario mínimo y el subsidio de transporte de {{ periodo[:4] }}: se usan los de {{ provisional }}. Actualícelos en <a href="/nomina/?anio={{ periodo[:4] }}">Nómina {{ periodo[:4] }}</a>.</div>{% endif %}
+{% if provisional %}<div class="mensaje adv">No se han registrado el salario mínimo y el subsidio de transporte de {{ periodo[:4] }}: se usan los de {{ provisional }}. Regístrelos en <a href="/configuracion/anio/{{ periodo[:4] }}">Valores de {{ periodo[:4] }}</a>.</div>{% endif %}
 {% for p in planillas if p.detalle_cuadra == false %}<div class="mensaje adv">El detalle por cotizante de la planilla {{ p.numero }} no se pudo usar: agregue los empleados a mano y escriba en «Pago y ajustes» la salud y la pensión que se les descontó (en total {{ p.suma('trabajador', 'salud')|pesos }} y {{ p.suma('trabajador', 'pension')|pesos }}).</div>{% endfor %}
 
 <div class="franja" style="--cols:4">
@@ -28,9 +28,10 @@
   <div class="encabezado" style="margin:0 0 10px">
     <div><h2 style="margin:0;border:0;padding:0"><a href="/nomina/empleados/{{ n.empleado_id }}">{{ n.empleado.nombre }}</a></h2>
       <p class="sub">Documento {{ n.empleado.documento }} · {{ n.dias }} días · salario mensual {{ n.empleado.salario|pesos }}{% if n.empleado.salario_integral %} (integral){% endif %}{% if n.planilla %} · <a href="/pila/{{ n.planilla_id }}">PILA {{ n.planilla.numero }}</a>{% if n.ajustada %} · ajustada a mano{% endif %}{% else %} · <span class="etiqueta adv">sin PILA: descuentos estimados</span>{% endif %}</p></div>
-    <div class="acciones">{% if n.pago_fecha %}<span class="etiqueta {{ 'ok' if n.pago_valor == n.neto else 'adv' }}">Pagado el {{ n.pago_fecha|fecha }} · {{ n.pago_valor|pesos }}</span>{% elif n.neto == 0 %}<span class="etiqueta">Sin neto por pagar</span>{% else %}<span class="etiqueta adv">{{ 'Sin pagar' if n.neto > 0 else 'Neto negativo' }}</span>{% endif %}</div>
+    <div class="acciones"><a class="btn" href="/nomina/{{ periodo }}/desprendible/{{ n.id }}">Desprendible (PDF)</a>{% if n.pago_fecha %}<span class="etiqueta {{ 'ok' if n.pago_valor == n.neto else 'adv' }}">Pagado el {{ n.pago_fecha|fecha }} · {{ n.pago_valor|pesos }}</span>{% elif n.neto == 0 %}<span class="etiqueta">Sin neto por pagar</span>{% else %}<span class="etiqueta adv">{{ 'Sin pagar' if n.neto > 0 else 'Neto negativo' }}</span>{% endif %}</div>
   </div>
   {% for a in avisos[n.id] %}<div class="mensaje adv">{{ a }}</div>{% endfor %}
+  {% if falta_auxilio[n.id] %}<div class="mensaje adv">Falta el subsidio de transporte: por su salario tiene derecho. {% if provisional %}No se agregó solo porque faltan los valores de {{ periodo[:4] }}: <a href="/configuracion/anio/{{ periodo[:4] }}">confírmelos</a> antes de pagar.{% else %}Agréguelo antes de pagar, o desmárquelo en su ficha si no le corresponde.{% endif %}</div>{% endif %}
   {% if retencion[n.id] %}<div class="mensaje adv">Por el valor del mes puede requerir retención en la fuente por salarios (art. 383 E.T., pagos desde 95 UVT después de deducciones). Calcúlela con su contador y agréguela en «Otro descuento».</div>{% endif %}
   <table class="liquidacion">
     <tr><td>Salario ({{ n.dias }} días)</td><td class="n">{{ n.salario|pesos }}</td><td class="acc"></td></tr>
@@ -54,7 +55,7 @@
     <form method="post" style="display:inline">{{ permiso() }}<input type="hidden" name="nomina_id" value="{{ n.id }}">
       <button class="{{ 'primario' if derecho[n.id] and not ya_auxilio else '' }}" name="accion" value="auxilio" {{ 'disabled' if ya_auxilio }} title="{{ 'Ya tiene el subsidio del mes' if ya_auxilio else ('Subsidio de transporte ' ~ periodo[:4] ~ ': ' ~ (auxilio_anio|pesos) ~ ' por 30 días' if derecho[n.id] else 'Devenga más de dos salarios mínimos: en principio no tiene derecho') }}">+ Subsidio de transporte {{ auxilios[n.id]|pesos }}</button></form>
     <form method="post" class="filtros" style="margin:8px 0 0">{{ permiso() }}<input type="hidden" name="nomina_id" value="{{ n.id }}">
-      <div><label>Otro pago</label><select name="concepto">{% for k, c in conceptos.items() %}<option value="{{ k }}">{{ c[0] }}</option>{% endfor %}</select></div>
+      <div><label>Otro pago</label><select name="concepto">{% for k, c in conceptos.items() %}<option value="{{ k }}">{{ c[0] }}{% if k == 'cesantias' %} (liquidación definitiva){% endif %}</option>{% endfor %}</select></div>
       <div><label>Valor</label><div class="pesos"><input class="n" name="valor" inputmode="decimal" required style="width:140px"></div></div>
       <div><label>Detalle (opcional)</label><input name="descripcion" placeholder="Ej. prima primer semestre"></div>
       <button name="accion" value="agregar">Agregar pago</button></form>
@@ -75,6 +76,8 @@
       {% if n.pago_fecha %}<button class="sutil" name="accion" value="anular_pago" data-confirmar="¿Quitar el pago registrado?">Quitar pago</button>{% endif %}</form>
     <form method="post" class="filtros" style="margin:8px 0 0">{{ permiso() }}<input type="hidden" name="nomina_id" value="{{ n.id }}">
       <div><label>Días</label><input type="number" name="dias" min="1" max="31" value="{{ n.dias }}" style="width:80px"></div>
+      <div title="Vacaciones, incapacidad o licencia: por esos días no se paga subsidio de transporte"><label>Días sin subsidio</label><input type="number" name="dias_sin_auxilio" min="0" max="31" value="{{ n.dias_sin_auxilio or 0 }}" style="width:80px"></div>
+      <div title="De ellos, los de vacaciones disfrutadas: se descuentan de las prestaciones por pagar"><label>De vacaciones</label><input type="number" name="dias_vacaciones" min="0" max="31" value="{{ vacaciones[n.id] }}" style="width:80px"></div>
       <div><label>Salario del mes</label><div class="pesos"><input class="n" name="salario" value="{{ n.salario|entrada }}" style="width:140px"></div></div>
       <div><label>Salud trabajador</label><div class="pesos"><input class="n" name="salud" value="{{ n.salud|entrada }}" style="width:120px"></div></div>
       <div><label>Pensión trabajador</label><div class="pesos"><input class="n" name="pension" value="{{ n.pension|entrada }}" style="width:120px"></div></div>
@@ -93,6 +96,8 @@
   <div class="tarjeta">
     <h2>Pagar a todos</h2>
     <p class="nota">Registra el pago del neto a cada empleado que aún no lo tiene.</p>
+  {% set sin = nominas|selectattr('id', 'in', falta_auxilio.items()|selectattr(1)|map('first')|list)|map(attribute='empleado.nombre')|list %}
+  {% if sin %}<div class="mensaje adv">Sin subsidio de transporte: {{ sin|join(', ') }}. Agréguelo antes de pagar.</div>{% endif %}
     <form method="post" class="filtros" style="margin:0"><div><label>Fecha del pago</label><input type="date" name="fecha" value="{{ hoy.isoformat() }}"></div>
       <div><label>Banco</label><select name="banco_id">{% for b in bancos %}<option value="{{ b.id }}">{{ b.nombre }}</option>{% endfor %}</select></div>
       {{ permiso_pago() }}<button class="primario" name="accion" value="pagar_todos">Registrar pagos</button></form>
@@ -102,11 +107,15 @@
   <div class="tarjeta">
     <h2>Agregar empleado al mes</h2>
     <form method="post" class="filtros" style="margin:0">{{ permiso() }}<div><label>Empleado</label><select name="empleado_id">{% for e in otros_empleados %}<option value="{{ e.id }}">{{ e.nombre }}</option>{% endfor %}</select></div>
+      {% if provisional %}<label class="check"><input type="checkbox" name="usar_provisionales"> Usar los valores de {{ provisional }}</label>{% endif %}
       <button name="accion" value="agregar_empleado">Agregar</button></form>
   </div>
   {% endif %}
 </div>
+<details class="nota como"><summary>Subsidio de transporte y prestaciones</summary>
+  <p>El subsidio de transporte se paga solo por los días trabajados: escriba los de vacaciones, incapacidad o licencia en «Pago y ajustes». A quien trabaja desde su casa no se le quita: se le paga el mismo valor como auxilio de conectividad.</p>
+  <p>Agregue aquí la prima o los intereses de cesantías solo si van en la misma transferencia del salario; si los paga aparte, regístrelos en <a href="/nomina/prestaciones?anio={{ periodo[:4] }}">Prestaciones sociales</a>. Las cesantías van aquí solo en la liquidación definitiva.</p></details>
 <details class="nota como"><summary>Cómo se contabiliza</summary>
-  Al cierre del mes trabajado: débito a sueldos (510506) y a la cuenta de cada pago adicional (auxilio de transporte 510527, vacaciones compensadas 510539, prima 510536, cesantías 510530, intereses sobre cesantías 510533, bonificaciones 510548, otros 510595); crédito a salud y pensión del trabajador (237005 y 238030, a nombre de la EPS y del fondo cuando llega la PILA), que cancela el pago de la planilla; a los demás descuentos (retención en la fuente 236505, préstamos de la empresa 138095, libranzas, embargos y otros 238095), y a salarios por pagar (250505) por el neto. Al pagar: débito a salarios por pagar y crédito al banco.
+  Al cierre del mes trabajado: débito a sueldos (510506) y a la cuenta de cada pago adicional (auxilio de transporte 510527, vacaciones compensadas 510539, prima 510536, cesantías 510530, intereses sobre cesantías 510533, bonificaciones 510548, otros 510595); crédito a salud y pensión del trabajador (237005 y 238030, a nombre de la EPS y del fondo cuando llega la PILA), que cancela el pago de la planilla; a los demás descuentos (retención en la fuente 236505, préstamos de la empresa 138095, libranzas, embargos y otros 238095), y a salarios por pagar (250505) por el neto. Si el cierre del año anterior dejó prestaciones por pagar, las que se pagan aquí cancelan primero esa cuenta (251010, 251505, 252005 o 252505). Al pagar: débito a salarios por pagar y crédito al banco.
 </details>
 {% endblock %}

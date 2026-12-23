@@ -150,9 +150,9 @@ def test_participacion_tabla_al_cierre_del_anio(cliente_web, s):
     contab.contabilizar_pago_participacion(s, p)
     s.commit()
     html = cliente_web.get("/participacion/?anio=2025").get_data(as_text=True)
-    tabla = html.split("Certificaciones del socio gestor", 1)[1]
+    tabla = html.split("<h2>Ingresos reconocidos</h2>", 1)[1]
     assert 'etiqueta ok">cobrada' not in tabla and "hoy cobrada" in tabla
     total = tabla.split('class="total"', 1)[1].split("</tr>", 1)[0]
     assert total.count("3.000.000") == 2  # ingreso reconocido y por cobrar al 31/12, igual que el KPI
     html = cliente_web.get("/participacion/?anio=2026").get_data(as_text=True)
-    assert "No hay certificaciones en 2026" in html
+    assert "No hay ingresos registrados en 2026" in html

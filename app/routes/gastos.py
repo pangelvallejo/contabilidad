@@ -4,7 +4,7 @@ from itertools import groupby
 
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 
-from .. import archivos, bancos, contab, exportar, importacion, planeacion
+from .. import archivos, bancos, contab, duplicados, exportar, importacion, planeacion
 from sqlalchemy.orm import selectinload
 
 from ..db import Session
@@ -227,11 +227,17 @@ def _llenar_gasto(s, g):
 @bp.route("/gastos/nuevo", methods=["GET", "POST"])
 def nuevo():
     s = Session()
+    parecido = None
     if request.method == "POST":
         try:
             g = Gasto(origen="manual")
             _llenar_gasto(s, g)
             contab.verificar_periodo(s, g.fecha)  # también para gastos en cero, que no generan asiento
+            igual = None if check("otro_gasto") else duplicados.gasto_parecido(s, g)
+            if igual is not None:
+                parecido = igual.id
+                raise ValueError("ya hay un gasto de esa fecha por el mismo valor. Si es otro, marque «Es otro gasto» y "
+                                 "guarde de nuevo (si había elegido un soporte, vuelva a elegirlo).")
             s.add(g)
             s.flush()
             s.refresh(g)
@@ -257,7 +263,8 @@ def nuevo():
                     "iva_descontable": "on" if base.iva_descontable else "", "forma_pago": base.forma_pago,
                     "cuenta_pago": base.cuenta_pago or "", "recurrente": "on" if base.recurrente else "",
                     "fecha": date.today().isoformat(), "notas": ""}
-    return render_template("gastos/form.html", g=None, form=form, **_contexto_form(s))
+    return render_template("gastos/form.html", g=None, form=form, parecido=s.get(Gasto, parecido) if parecido else None,
+                           **_contexto_form(s))
 
 
 @bp.route("/gastos/revisar", methods=["GET", "POST"])
@@ -310,6 +317,30 @@ def revisar():
     return render_template("gastos/revisar.html", gastos=pendientes, **_contexto_form(s, pendientes))
 
 
+@bp.route("/gastos/duplicados", methods=["GET", "POST"])
+def repetidos():
+    """Pares que pueden ser el mismo gasto (uno con factura electrónica y otro sin ella). No une nada solo."""
+    s = Session()
+    if request.method == "POST":
+        try:
+            con, sin = (s.get(Gasto, request.form.get(k, type=int) or 0) for k in ("con", "sin"))
+            if con is None or sin is None:
+                raise ValueError("Uno de los dos gastos ya no existe.")
+            if request.form.get("accion") == "distintos":
+                duplicados.marcar_distintos(s, con, sin)
+                flash("Quedan como gastos distintos; ese par no se vuelve a proponer.", "ok")
+            else:
+                duplicados.unir_gastos(s, con, sin, permitir=check("mover_bloqueo"))
+                flash(f"Quedó un solo gasto: el de la factura {con.numero or ''}.", "ok")
+            s.commit()
+        except Exception as e:  # noqa: BLE001
+            s.rollback()
+            flash(f"No se pudo: {explicar(e)}", "error")
+        return redirect(url_for("gastos.repetidos"))
+    return render_template("gastos/duplicados.html", pares=duplicados.pares_repetidos(s),
+                           tope=contab.periodo_bloqueado_hasta(s), cuentas=dict(opciones_pago(s)))
+
+
 @bp.route("/gastos/<int:id>", methods=["GET", "POST"])
 def detalle(id):
     s = Session()
@@ -331,6 +362,11 @@ def detalle(id):
                 s.commit()
                 flash("Gasto eliminado.", "ok")
                 return redirect(url_for("gastos.lista"))
+            if accion == "separar":
+                duplicados.separar_factura(s, g)
+                s.commit()
+                flash("El gasto volvió a sus datos anteriores y la factura quedó en Adjuntar, por resolver.", "ok")
+                return redirect(url_for("gastos.detalle", id=id))
             if accion == "pago":
                 valor = dinero("pago_valor")
                 if valor <= 0 or valor > g.saldo:
@@ -390,4 +426,6 @@ def detalle(id):
             g = s.get(Gasto, id)
     asientos = s.query(Asiento).filter(Asiento.origen.in_(
         [f"gasto:{g.id}"] + [f"pagogasto:{p.id}" for p in g.pagos])).order_by(Asiento.fecha).all()
-    return render_template("gastos/form.html", g=g, form={}, asientos=asientos, **_contexto_form(s, [g]))
+    ctx = _contexto_form(s, [g])
+    return render_template("gastos/form.html", g=g, form={}, asientos=asientos, cuentas=dict(ctx["opciones_pago"]),
+                           recibida=duplicados.comparacion_de(s, g), **ctx)

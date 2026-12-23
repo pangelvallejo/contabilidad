@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% set titulo = ('Preparar ' if anio > hoy.year else 'Valores de ') ~ anio %}
+{% block titulo %}{{ titulo }}{% endblock %}
+{% block migas %}<a href="/configuracion/">Configuración</a> › {{ titulo }}{% endblock %}
+{% block contenido %}
+<div class="encabezado">
+  <div><h1>{{ titulo }}</h1>
+    <p class="sub">Los valores que cambian cada año. Mientras uno no esté confirmado, el programa usa el de otro año y lo avisa; lo propuesto no entra en ningún cálculo.</p></div>
+  <div class="acciones"><a class="btn" href="/configuracion/anio/{{ anio - 1 }}">{{ anio - 1 }}</a><a class="btn" href="/configuracion/anio/{{ anio + 1 }}">{{ anio + 1 }}</a><a class="btn" href="/impuestos/calendario">Calendario</a></div>
+</div>
+<form method="post">
+<button class="solo-enter" tabindex="-1" aria-hidden="true">Guardar</button>
+<div class="tarjeta tabla-scroll">
+  <h2>UVT, salario mínimo y subsidio de transporte</h2>
+  <table class="valores-anio">
+    <thead><tr><th>Valor</th><th class="n">En uso</th><th>Estado</th><th class="n">Propuesto</th><th>Fuente</th><th class="n">Valor de {{ anio }}</th><th>Confirmado con la norma publicada</th></tr></thead>
+    {% for f in filas %}{% set valor, estado, origen = f.vigente %}
+    <tr><td>{{ f.nombre }}</td><td class="n">{{ valor|pesos }}</td>
+      <td>{% if estado == 'provisional' %}<span class="etiqueta adv">Provisional: el de {{ origen }}</span>{% elif estado == 'confirmado' %}<span class="etiqueta ok">Confirmado</span>{% else %}<span class="etiqueta Nota">Del programa</span>{% endif %}</td>
+      <td class="n">{% if f.propuesto and estado != 'programa' %}{{ f.propuesto[0]|pesos }}{% else %}—{% endif %}</td>
+      <td class="nota">{{ f.propuesto[1] if f.propuesto else 'Busque la norma publicada y escriba el valor' }}</td>
+      <td class="n"><input class="n" name="valor_{{ f.clave }}" value="{{ (f.propuesto[0] if estado == 'provisional' and f.propuesto else valor if estado != 'provisional' else '')|entrada }}" aria-label="{{ f.nombre }} de {{ anio }}"></td>
+      <td><label class="check"><input type="checkbox" name="ok_{{ f.clave }}"> {{ 'Confirmar' if estado == 'provisional' else 'Cambiar' }}</label>
+        {% if estado == 'confirmado' %}<button class="peq sutil" name="quitar" value="{{ f.clave }}" data-confirmar="¿Quitar el valor confirmado de {{ anio }}?">Quitar</button>{% endif %}</td></tr>
+    {% endfor %}
+  </table>
+  <p class="nota">Solo se guardan las filas marcadas. El bimestre noviembre-diciembre usa la UVT de su año aunque se pague en enero, y el F260 usa la del año gravable.</p>
+</div>
+{% if empleados %}
+<div class="tarjeta tabla-scroll">
+  <h2>Empleados con salario inferior al mínimo de {{ anio }}</h2>
+  <p class="nota">Marque a quién subirle el salario mensual en su ficha. No cambia las nóminas ya creadas.{% if anio > hoy.year %} El cambio rige desde que lo guarde: cree antes la nómina de diciembre.{% endif %}</p>
+  <table>
+    <thead><tr><th>Empleado</th><th class="n">Salario actual</th><th class="n">Salario propuesto</th><th>Aplicar</th></tr></thead>
+    {% for e, propuesto in empleados %}
+    <tr><td><a href="/nomina/empleados/{{ e.id }}">{{ e.nombre }}</a></td><td class="n">{{ e.salario|pesos }}</td><td class="n">{{ propuesto|pesos }}</td>
+      <td><label class="check"><input type="checkbox" name="empleado_{{ e.id }}"> Subir el salario</label></td></tr>
+    {% endfor %}
+  </table>
+</div>
+{% endif %}
+{% if reforma %}
+<div class="tarjeta">
+  <h2>Reforma tributaria de diciembre de 2026</h2>
+  <label class="check"><input type="checkbox" disabled> Usar las tablas y el límite de la reforma en el SIMPLE</label>
+  <p class="nota">Reforma aprobada, sin sanción conocida al 23 de diciembre de 2026: el programa sigue con las tarifas y el límite de hoy ({{ simple_limite(anio)|numero }} UVT). Si se publica como ley, una versión nueva del programa habilitará esta opción.</p>
+</div>
+{% endif %}
+<div class="botonera"><button class="primario">Guardar</button></div>
+</form>
+{% endblock %}

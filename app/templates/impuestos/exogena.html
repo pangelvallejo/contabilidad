@@ -4,26 +4,64 @@
 {% block contenido %}
 <div class="encabezado">
   <div><h1>Información exógena · año gravable {{ anio }}</h1>
-    <p class="sub">Información base por tercero para los formatos 1001, 1005, 1006, 1007, 1008 y 1009.</p></div>
+    <p class="sub">Información base por tercero para los formatos 1001, 1005, 1006, 1007, 1008 y 1009{{ ', y datos de la nómina para el 2276' if hojas|length > 6 }}.</p></div>
   <div class="acciones">{% include "_anio.html" %}<a class="btn" href="{{ url_con(anio=anio, xlsx=1) }}">{{ descargar() }}Excel</a></div>
 </div>
 {% include "impuestos/_ciclo.html" %}
+<div class="tarjeta">
+  <h2>¿Hay que presentarla?</h2>
+  <table class="compacta tope-exogena">
+    <thead><tr><th>Año</th><th class="n">Ingresos brutos contables</th><th class="n">Tope de 2.400 UVT</th><th>Comparación</th></tr></thead>
+    {% for x in tope %}<tr><td>{{ x.anio }}{% if x.anio == hoy.year %} <span class="nota">hasta hoy</span>{% endif %}</td>
+      <td class="n">{{ x.ingresos|pesos if x.con_movimientos else '—' }}</td><td class="n">{{ x.tope|pesos if x.tope is not none else '—' }}</td>
+      <td>{% if x.tope is none %}<a href="/configuracion/anio/{{ x.anio }}">Falta confirmar la UVT de {{ x.anio }}</a>{% elif not x.con_movimientos %}Sin contabilidad de {{ x.anio }} en el programa{% else %}{{ 'Supera el tope' if x.supera else 'No supera el tope' }}{% endif %}</td></tr>{% endfor %}
+  </table>
+  <div class="mensaje {{ 'adv' if resultado == 'supera' else 'info' }}">{% if resultado == 'supera' %}<b>Supera el tope de ingresos:</b> en principio debe presentar la exógena de {{ anio }}. Confírmelo con la resolución vigente.
+    {%- elif resultado == 'no_supera' %}No supera el tope de ingresos, pero puede estar obligado como agente de retención, por ejemplo por pagos laborales: confírmelo con el contador.
+    {%- else %}Con estos datos no se puede concluir. Aunque los ingresos no superen el tope, puede estar obligado como agente de retención, por ejemplo por pagos laborales: confírmelo con el contador.{% endif %}</div>
+  <p class="nota">El tope mira los ingresos brutos del año y los del anterior: basta con superarlo en uno.{% if resultado != 'supera' %} Confírmelo con la resolución vigente.{% endif %}</p>
+</div>
 {% if incompletos %}
 <div class="tarjeta">
   <h2>Datos incompletos y avisos ({{ incompletos|length }})</h2>
+  {% if por_completar %}<p><a class="btn" href="/impuestos/exogena/terceros?anio={{ anio }}">Completar los datos de {{ por_completar|plural('tercero') }} en una sola pantalla</a></p>{% endif %}
   <ul class="exogena-avisos">{% for t, falta in incompletos %}<li>{% if t.id %}<a href="/terceros/{{ t.id }}?volver=/impuestos/exogena?anio={{ anio }}">{{ t.nombre }}</a>{% elif t.enlace %}<a href="{{ t.enlace }}">{{ t.nombre }}</a>{% else %}{{ t.nombre }}{% endif %}{% if falta %} <span class="nota">— falta {{ falta|join(', ') }}</span>{% endif %}</li>{% endfor %}</ul>
-  <details class="nota como"><summary>Antes de presentar</summary>
-    <p>Confirme si la firma está obligada a reportar, la versión vigente de cada formato y las cuantías menores de la resolución del año. Luego descargue el Excel y súbalo al prevalidador de la DIAN.</p>
+  <details class="nota como"><summary>Cómo presentarla, paso a paso</summary>
+    <ol>
+    <li>Complete los datos de terceros que falten y descargue el Excel de esta página.</li>
+    <li>En la página de la DIAN descargue el prevalidador del año gravable {{ anio }} (el del año que reporta, no el del año en que presenta).</li>
+    <li>Copie cada hoja del Excel al formato que le corresponde. Compare las columnas, la versión del formato y las cuantías menores con la resolución del año: pueden cambiar.</li>
+    <li>Valide y genere los archivos XML con el prevalidador.</li>
+    <li>Preséntelos en los servicios en línea de la DIAN con la firma electrónica del representante legal. Revise que no queden errores y guarde el acuse.</li>
+  </ol>
   </details>
 </div>
 {% else %}
-<details class="nota como exogena-como"><summary>Antes de presentar</summary>
-  <p>Confirme si la firma está obligada a reportar, la versión vigente de cada formato y las cuantías menores de la resolución del año. Luego descargue el Excel y súbalo al prevalidador de la DIAN.</p>
+<details class="nota como exogena-como"><summary>Cómo presentarla, paso a paso</summary>
+  <ol>
+    <li>Complete los datos de terceros que falten y descargue el Excel de esta página.</li>
+    <li>En la página de la DIAN descargue el prevalidador del año gravable {{ anio }} (el del año que reporta, no el del año en que presenta).</li>
+    <li>Copie cada hoja del Excel al formato que le corresponde. Compare las columnas, la versión del formato y las cuantías menores con la resolución del año: pueden cambiar.</li>
+    <li>Valide y genere los archivos XML con el prevalidador.</li>
+    <li>Preséntelos en los servicios en línea de la DIAN con la firma electrónica del representante legal. Revise que no queden errores y guarde el acuse.</li>
+  </ol>
 </details>
 {% endif %}
+{% if costos %}
+<form class="tarjeta" method="post" action="/impuestos/exogena?anio={{ anio }}" id="costos">
+  <h2>Costos de los contratos de cuentas en participación <span class="nota">(opcional)</span></h2>
+  <p class="nota">Desde 2026 el formato 1001 tiene el concepto 5103 para los costos que le corresponden a un partícipe. El dato sale de la contabilidad del gestor. Confirme en la resolución si debe reportarlo. Si lo escribe, sale en el 1001 con el NIT del gestor; no cambia la contabilidad.</p>
+  <div class="campos" style="max-width:440px">{% for gestor, valor in costos %}
+    <div><label for="costos_{{ gestor.id }}">{{ gestor.nombre }}, {{ anio }}</label><div class="pesos"><input class="n" id="costos_{{ gestor.id }}" name="costos_{{ gestor.id }}" inputmode="decimal" value="{{ valor|entrada if valor is not none }}" placeholder="Sin informar"></div></div>{% endfor %}
+  </div>
+  <div class="botonera"><button>Guardar</button></div>
+</form>
+{% endif %}
 {% for nombre, (enc, filas) in hojas.items() %}
+{% set titulo, explicacion = titulos.get(nombre, (nombre, none)) %}
 <div class="tarjeta">
-  <h2>{{ nombre }} <span class="nota">({{ filas|length }} {{ 'registro' if filas|length == 1 else 'registros' }})</span></h2>
+  <h2>{{ titulo }} <span class="nota">({{ filas|length }} {{ 'registro' if filas|length == 1 else 'registros' }})</span></h2>
+  {% if explicacion %}<p class="nota">{{ explicacion }}</p>{% endif %}
   {% if filas %}<div class="tabla-scroll ancha"><table class="exogena"><thead><tr>{% for e in enc %}<th>{{ e }}</th>{% endfor %}</tr></thead>
     {% for f in filas %}<tr>{% for v in f %}{% if v is number and v.__class__.__name__ == 'Decimal' %}<td class="n">{{ v|monto }}</td>
       {%- elif v is number and v == 0 %}<td class="n"><span class="cero">—</span></td>

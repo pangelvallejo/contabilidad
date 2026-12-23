@@ -31,7 +31,7 @@
   <fieldset class="seccion">
     <legend>Identificación</legend>
     <div><label>Tipo de documento</label><select name="tipo_doc" id="tipo_doc">
-      {% for k, n in [('31','NIT'),('13','Cédula de ciudadanía'),('22','Cédula de extranjería'),('12','Tarjeta de identidad'),('41','Pasaporte'),('47','Permiso especial de permanencia (PEP)'),('48','Permiso por protección temporal (PPT)'),('42','Documento extranjero')] %}
+      {% for k, n in tipos.items() %}
       <option value="{{ k }}" {{ 'selected' if t.tipo_doc == k }}>{{ n }}</option>{% endfor %}</select></div>
     <div><label>Número (sin DV)</label><input name="nit" value="{{ t.nit or '' }}" required></div>
     <div><label>DV</label><input name="dv" value="{{ t.dv or '' }}" maxlength="1" class="dv"></div>

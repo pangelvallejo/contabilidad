@@ -1,18 +1,22 @@
-"""Información exógena (medios magnéticos) en Excel, formatos 1001, 1005, 1006, 1007, 1008 y 1009.
+"""Información exógena (medios magnéticos) en Excel, formatos 1001, 1005, 1006, 1007, 1008 y 1009, y los datos de la
+nómina para el formato 2276.
 
 Genera la información base por tercero. Antes de presentar se debe confirmar la obligación de
 reportar, la versión vigente de cada formato y las cuantías menores de la resolución del año.
 """
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import date
+from decimal import Decimal
 
 from sqlalchemy import func
 from sqlalchemy.orm import joinedload, selectinload
 
-from . import cartera, contab
+from . import cartera, contab, impuestos, parametros
+from .dian_xml import digito_verificacion
 from .nomina import PARAFISCALES
 from .models import (CERO, Asiento, CertificacionParticipacion, ContratoParticipacion, DocumentoVenta, Empleado, Gasto,
-                     Movimiento, OtroIngreso, PlanillaPila, Tercero)
+                     Movimiento, NominaEmpleado, OtroIngreso, PagoPrestacion, PlanillaPila, Tercero)
 from .formato import pesos, plural
 from .reportes import balance_general, saldo_cuenta
 
@@ -23,11 +27,37 @@ COL_TERCERO = ["Tipo de documento", "Número identificación", "DV", "Primer ape
 
 # Documentos de personas naturales: registro civil, tarjeta de identidad, cédulas, pasaporte, PEP y PPT
 PERSONA_NATURAL = {"11", "12", "13", "22", "41", "47", "48"}
+TIPOS_DOCUMENTO = {"31": "NIT", "13": "Cédula de ciudadanía", "22": "Cédula de extranjería", "12": "Tarjeta de identidad",
+                   "41": "Pasaporte", "47": "Permiso especial de permanencia (PEP)",
+                   "48": "Permiso por protección temporal (PPT)", "42": "Documento extranjero"}
+
+
+def _trae_dv_pegado(nit):
+    """NIT de sociedad (empieza por 8 o 9) escrito con su dígito de verificación al final."""
+    return len(nit) == 10 and nit[0] in "89" and digito_verificacion(nit[:9]) == nit[9]
+
+
+def dv_calculado(t: Tercero):
+    """Dígito de verificación que le corresponde a un NIT; vacío si no es un NIT o el número no permite calcularlo."""
+    nit = t.nit or ""
+    if t.tipo_doc != "31" or not (nit.isascii() and nit.isdecimal()) or len(nit) > 15 or _trae_dv_pegado(nit):
+        return ""
+    return digito_verificacion(nit)
+
+
+def llenar_dv(session):
+    """Escribe el DV de los NIT que no lo tienen; los que ya lo tienen no se tocan. Devuelve cuántos llenó."""
+    n = 0
+    for t in session.query(Tercero).filter(Tercero.tipo_doc == "31"):
+        if not t.dv and (dv := dv_calculado(t)):
+            t.dv = dv
+            n += 1
+    return n
 
 
 def _datos_tercero(t: Tercero):
     natural = t.tipo_doc in PERSONA_NATURAL
-    return [t.tipo_doc, t.nit, t.dv or "",
+    return [t.tipo_doc, t.nit, t.dv or dv_calculado(t),
             (t.primer_apellido or "") if natural else "", (t.segundo_apellido or "") if natural else "",
             (t.primer_nombre or "") if natural else "", (t.otros_nombres or "") if natural else "",
             "" if natural else t.nombre, t.direccion or "", t.cod_departamento or "", (t.cod_municipio or "")[2:],
@@ -42,9 +72,20 @@ def faltantes(t: Tercero):
         falta.append("municipio")
     if t.tipo_doc in PERSONA_NATURAL and not (t.primer_apellido and t.primer_nombre):
         falta.append("nombres y apellidos")
-    if t.tipo_doc == "31" and not t.dv:
-        falta.append("DV")
+    if t.tipo_doc == "31":
+        dv = dv_calculado(t)
+        if _trae_dv_pegado(t.nit or ""):
+            falta.append("NIT sin el DV (parece tenerlo al final del número)")
+        elif not dv and not t.dv:
+            falta.append("NIT solo con números")
+        elif dv and t.dv and t.dv != dv:
+            falta.append(f"DV correcto (tiene {t.dv} y a ese NIT le corresponde {dv})")
     return falta
+
+
+def _datos_2276(t: Tercero):
+    datos = _datos_tercero(t)
+    return datos[:2] + [t.nombre] + datos[3:7] + datos[8:11]
 
 
 def _aviso(texto, enlace, falta=("tercero",)):
@@ -192,6 +233,143 @@ def _aportes_por_pagar(session, fin, entidades):
     return res, sin_asignar
 
 
+# ------------------------------------------------------------------ cuentas en participación
+
+# Desde el año gravable 2026 el formato 1001 trae un concepto para los costos que le tocan a un partícipe. El programa
+# pide el dato y no afirma que sea obligatorio.
+CONCEPTO_COSTOS_PARTICIPE, DESDE_COSTOS_PARTICIPE = "5103", 2026
+
+
+def _certificaciones(session, inicio, fin):
+    return (session.query(CertificacionParticipacion)
+            .options(joinedload(CertificacionParticipacion.contrato).joinedload(ContratoParticipacion.gestor))
+            .filter(CertificacionParticipacion.fecha.between(inicio, fin))
+            .order_by(CertificacionParticipacion.fecha, CertificacionParticipacion.id).all())
+
+
+def clave_costos(anio, gestor_id):
+    return f"costos_participacion_{anio}_{gestor_id}"
+
+
+def costos_participe(session, anio):
+    """[(gestor, costos del contrato a cargo de la firma o None si no se han indicado)] de los gestores del año."""
+    if anio < DESDE_COSTOS_PARTICIPE:
+        return []
+    gestores = {c.contrato.gestor_id: c.contrato.gestor
+                for c in _certificaciones(session, date(anio, 1, 1), date(anio, 12, 31))}
+    res = []
+    for id_, gestor in gestores.items():
+        texto = contab.config(session, clave_costos(anio, id_))
+        res.append((gestor, contab.d(texto) if texto else None))
+    return res
+
+
+def _certificaciones_por_pedir(certs):
+    """Avisos de los ingresos reconocidos al registrar un 2593: falta la certificación del gestor, o llegó después y se
+    registró aparte (el mismo ingreso podría estar dos veces en la contabilidad)."""
+    avisos = []
+    for c in certs:
+        if not (c.referencia or "").startswith("Formulario 2593 ") or c.soporte_archivo:
+            continue
+        bimestre = impuestos.bimestre_de(c.fecha)
+        nombre = f"bimestre {bimestre} ({impuestos.nombre_bimestre(bimestre)})"
+        despues = [x for x in certs if x.id > c.id and x.contrato.gestor_id == c.contrato.gestor_id
+                   and impuestos.bimestre_de(x.fecha) == bimestre and not (x.referencia or "").startswith("Formulario 2593 ")]
+        if despues:
+            texto = (f"El {nombre} tiene un ingreso de {pesos(c.valor)} reconocido con el 2593 y otra certificación de "
+                     f"{c.contrato.gestor.nombre} por {pesos(sum((x.valor for x in despues), CERO))} registrada después. Si es "
+                     "el mismo ingreso, elimine una de las dos")
+        else:
+            texto = (f"Falta la certificación del gestor para el {nombre}: el ingreso de {pesos(c.valor)} se "
+                     "reconoció con el 2593. Adjúntela en ese mismo registro, sin crear otro")
+        avisos.append(_aviso(texto, f"/participacion/certificacion/{c.id}", falta=()))
+    return avisos
+
+
+# ------------------------------------------------------------------ datos de la nómina para el formato 2276
+
+HOJA_2276 = "Datos para el formato 2276"
+TITULO_2276 = "Datos para el formato 2276: confirme versión y columnas con la resolución del año"
+NOTA_2276 = ("Por empleado, con lo pagado en el año: cada nómina y cada prestación cuenta en el año de la fecha de su pago, y "
+             "las cesantías del fondo, en el año en que se consignaron. No es el archivo del prevalidador ni trae todas sus "
+             "columnas (por ejemplo, el ingreso laboral promedio).")
+VALORES_2276 = ["Salarios", "Auxilio de transporte", "Prestaciones sociales pagadas (prima y vacaciones)",
+                "Cesantías e intereses pagados al trabajador", "Cesantías consignadas al fondo", "Otros pagos",
+                "Aporte de salud del trabajador", "Aporte de pensión del trabajador", "Retención en la fuente"]
+SALARIO, AUXILIO, PRESTACIONES, CESANTIAS, FONDO, OTROS, SALUD, PENSION, RETENCION = range(len(VALORES_2276))
+COLUMNA_2276 = {"auxilio_transporte": AUXILIO, "prima": PRESTACIONES, "vacaciones": PRESTACIONES,
+                "cesantias": CESANTIAS, "intereses_cesantias": CESANTIAS}
+
+
+def _datos_laborales(session, inicio, fin):
+    """({tercero del empleado: valores de VALORES_2276}, avisos), por fecha de pago."""
+    filas, avisos = defaultdict(lambda: [CERO] * len(VALORES_2276)), []
+    nominas = session.query(NominaEmpleado).options(joinedload(NominaEmpleado.empleado), selectinload(NominaEmpleado.lineas),
+                                                    selectinload(NominaEmpleado.descuentos)).order_by(NominaEmpleado.periodo).all()
+    for n in nominas:
+        if not (n.pago_fecha and inicio <= n.pago_fecha <= fin):
+            continue
+        f = filas[n.empleado.tercero_id]
+        f[SALARIO] += n.salario
+        f[SALUD] += n.salud
+        f[PENSION] += n.pension
+        for l in n.lineas:
+            f[COLUMNA_2276.get(l.concepto, OTROS)] += l.valor
+        f[RETENCION] += sum((x.valor for x in n.descuentos if x.concepto == "retencion"), CERO)
+    for p in (session.query(PagoPrestacion).options(joinedload(PagoPrestacion.empleado))
+              .filter(PagoPrestacion.fecha.between(inicio, fin))):
+        columna = FONDO if p.concepto == "cesantias" and p.fondo_id else COLUMNA_2276.get(p.concepto, OTROS)
+        filas[p.empleado.tercero_id][columna] += p.valor
+    sin_pagar = [n for n in nominas if n.periodo[:4] == str(inicio.year) and n.devengado > 0
+                 and (n.pago_fecha is None or n.pago_fecha > fin)]
+    if sin_pagar:
+        meses = sorted({f"{n.periodo[5:]}/{n.periodo[:4]}" for n in sin_pagar})
+        avisos.append(_aviso(f"{plural(len(sin_pagar), 'nómina')} de {inicio.year} sin pago registrado al 31/12/{inicio.year} por "
+                             f"{pesos(sum((n.devengado for n in sin_pagar), CERO))} (meses {', '.join(meses)}): no están en los "
+                             "datos del 2276, que se arman con lo pagado. Registre el pago o consulte con el contador si debe "
+                             "reportarlas", f"/nomina/?anio={inicio.year}", falta=()))
+    return filas, avisos
+
+
+# ------------------------------------------------------------------ ¿hay que reportar?
+
+TOPE_UVT = 2400
+
+
+@dataclass
+class IngresosFrenteAlTope:
+    anio: int
+    ingresos: Decimal
+    tope: Decimal | None      # None: la UVT del año no está confirmada
+    con_movimientos: bool     # ¿hay contabilidad de ese año en el programa?
+
+    @property
+    def supera(self):
+        return self.tope is not None and self.ingresos > self.tope
+
+    @property
+    def concluye(self):
+        return self.tope is not None and self.con_movimientos
+
+
+def obligacion(session, anio):
+    """Ingresos brutos contables del año y del anterior frente a 2.400 UVT de cada uno: (años, resultado). El resultado es
+    'supera', 'no_supera' o None si falta un dato. Nunca concluye que no hay obligación."""
+    anios = []
+    for a in (anio, anio - 1):
+        inicio, fin = date(a, 1, 1), date(a, 12, 31)
+        uvt, estado, _ = parametros.valor(session, "uvt", a)
+        anios.append(IngresosFrenteAlTope(
+            a, impuestos.ingresos_brutos(session, inicio, fin, base="causacion"),
+            None if estado == "provisional" else TOPE_UVT * uvt,
+            session.query(Asiento.id).filter(Asiento.fecha.between(inicio, fin)).first() is not None))
+    if any(x.supera for x in anios):
+        return anios, "supera"
+    return anios, "no_supera" if all(x.concluye for x in anios) else None
+
+
+# ------------------------------------------------------------------ formatos
+
 def generar(session, anio):
     entidades = _Entidades(session)
     inicio, fin = date(anio, 1, 1), date(anio, 12, 31)
@@ -222,6 +400,10 @@ def generar(session, anio):
     aportes, pila_sin_tercero, voluntario, pila_sin_revisar = _aportes_pila(session, anio, entidades)
     for clave, valor in aportes.items():
         f1001[clave][0] += valor
+    costos = costos_participe(session, anio)
+    for gestor, valor in costos:
+        if valor:
+            f1001[(CONCEPTO_COSTOS_PARTICIPE, gestor.id)][0] += valor
     # El prevalidador no acepta valores negativos: una NC mayor que los pagos del año se trunca en cero y se avisa
     negativos_1001 = sorted({t for (_, t), v in f1001.items() if v[0] < 0 or v[1] < 0})
     for v in f1001.values():
@@ -236,19 +418,24 @@ def generar(session, anio):
             f1006[v.cliente_id][0] += v.iva
             f1007[v.cliente_id][0] += v.ingreso
 
-    # Ingresos sin factura: 4003 intereses y rendimientos financieros, 4002 otros no operacionales
+    # Ingresos sin factura: 4003 intereses y rendimientos financieros, 4002 otros no operacionales, 4012 cuentas en
+    # participación
     f1007_otros = defaultdict(lambda: CERO)  # (concepto, tercero_id) -> valor
     sin_tercero = []
     for oi in session.query(OtroIngreso).filter(OtroIngreso.fecha.between(inicio, fin)):
-        concepto = "4003" if oi.cuenta.startswith("4210") else ("4001" if oi.cuenta.startswith("41") else "4002")
+        concepto = ("4012" if oi.cuenta == contab.CTA_INGRESOS_PARTICIPACION else "4003" if oi.cuenta.startswith("4210")
+                    else "4001" if oi.cuenta.startswith("41") else "4002")
         if oi.tercero_id is None:
             sin_tercero.append(oi)
             continue
         f1007_otros[(concepto, oi.tercero_id)] += oi.valor
-    # Cuentas en participación: ingreso operacional certificado por el socio gestor (confirmar con el contador)
-    for c in (session.query(CertificacionParticipacion).join(ContratoParticipacion)
-              .filter(CertificacionParticipacion.fecha.between(inicio, fin))):
-        f1007_otros[("4001", c.contrato.gestor_id)] += c.valor
+    # Cuentas en participación: con el NIT del gestor y sin repetirlas en el 4001. Las certificaciones son las mismas que
+    # están en la contabilidad, incluidas las que se reconocieron al registrar un 2593.
+    certs = _certificaciones(session, inicio, fin)
+    for c in certs:
+        f1007_otros[("4012", c.contrato.gestor_id)] += c.valor
+    negativos_1007 = {k: v for k, v in f1007_otros.items() if v < 0 or (v == 0 and k[0] == "4012")}
+    f1007_otros = {k: v for k, v in f1007_otros.items() if v > 0}
 
     f1008 = defaultdict(lambda: CERO)  # (concepto, tercero) -> saldo al 31-12
     for doc, saldo in cartera.documentos_abiertos(session, al=fin):
@@ -314,6 +501,7 @@ def generar(session, anio):
     if impuestos_por_pagar:
         f1009[("2204", entidades.id("dian"))] = impuestos_por_pagar
 
+    laborales, avisos_laborales = _datos_laborales(session, inicio, fin)
     terceros = {t.id: t for t in session.query(Tercero)} | entidades.nuevos
     hojas = {
         "1001 Pagos": (["Concepto"] + COL_TERCERO + ["Pago o abono en cuenta deducible",
@@ -343,10 +531,38 @@ def generar(session, anio):
         "1009 Cuentas por pagar": (["Concepto"] + COL_TERCERO + ["Saldo cuentas por pagar al 31-12"],
                                    [[c] + _datos_tercero(terceros[t]) + [v] for (c, t), v in f1009.items() if v]),
     }
+    if laborales:
+        hojas[HOJA_2276] = (COL_TERCERO[:2] + ["Nombre completo"] + COL_TERCERO[3:7] + COL_TERCERO[8:11] + VALORES_2276,
+                            [_datos_2276(terceros[t]) + v for t, v in sorted(laborales.items(),
+                                                                             key=lambda x: terceros[x[0]].nombre)])
     usados = ({t for (_, t) in f1001} | set(f1005) | set(f1006) | set(f1007) | {t for (_, t) in f1008}
               | {t for (_, t) in f1009}
-              | {t for (_, t) in f1007_otros})
+              | {t for (_, t) in f1007_otros} | set(laborales))
     incompletos = [(terceros[t], faltantes(terceros[t])) for t in usados if faltantes(terceros[t])]
+    for t in laborales:
+        if terceros[t].tipo_doc == "31":  # a un trabajador se le reporta con su documento de persona, no con NIT
+            incompletos.append(_aviso(f"{terceros[t].nombre}: el empleado figura con NIT; indique su tipo de documento",
+                                      f"/terceros/{t}?volver=/impuestos/exogena?anio={anio}", falta=()))
+    incompletos += _certificaciones_por_pedir(certs) + avisos_laborales
+    sin_costos = [g.nombre for g, valor in costos if valor is None]
+    if sin_costos:
+        incompletos.append(_aviso(f"Escriba los costos del contrato con {' y con '.join(sin_costos)} que le corresponden a la "
+                                  f"firma en {anio} (salen de la contabilidad del gestor): desde 2026 el formato 1001 tiene un concepto para los partícipes "
+                                  f"({CONCEPTO_COSTOS_PARTICIPE}). Confirme en la resolución si debe reportarlos",
+                                  f"/impuestos/exogena?anio={anio}#costos", falta=()))
+    for (concepto, t), v in sorted(negativos_1007.items()):
+        incompletos.append(_aviso(f"{terceros[t].nombre} (NIT {terceros[t].nit}): sus ingresos del concepto {concepto} suman "
+                                  f"{pesos(v)} en el año y no se incluyeron en el 1007", f"/participacion/?anio={anio}"
+                                  if concepto == "4012" else f"/bancos/ingresos?anio={anio}", falta=()))
+    # Control: el 1007 debe sumar los ingresos del estado de resultados
+    suma_1007 = sum((v[0] - v[1] for v in f1007.values()), CERO) + sum(f1007_otros.values(), CERO)
+    contables = impuestos.ingresos_brutos(session, inicio, fin, base="causacion")
+    diferencia = (contables - suma_1007 - sum((oi.valor for oi in sin_tercero), CERO) - sum(negativos_1007.values(), CERO))
+    if diferencia:
+        incompletos.append(_aviso(f"El 1007 suma {pesos(suma_1007)} y los ingresos de la contabilidad de {anio}, {pesos(contables)}: "
+                                  f"hay {pesos(diferencia)} de asientos hechos a mano, que no vienen de una factura, un ingreso "
+                                  "sin factura o una certificación. Defina con el contador si van en el 1007",
+                                  f"/contabilidad/mayor?cuenta=4&desde={anio}-01-01&hasta={anio}-12-31", falta=()))
     sin_proveedor = session.query(Gasto).filter(Gasto.fecha.between(inicio, fin), Gasto.proveedor_id.is_(None),
                                                 Gasto.tipo_soporte != "NC").all()
     if pila_sin_tercero:

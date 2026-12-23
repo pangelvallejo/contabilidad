@@ -2,15 +2,15 @@
 import re
 from datetime import date
 
-from flask import Blueprint, current_app, flash, redirect, render_template, request, url_for
+from flask import Blueprint, abort, current_app, flash, redirect, render_template, request, url_for
 from sqlalchemy import or_
 
 from pathlib import Path
 
-from .. import config, contab, correo, impuestos, respaldo, sistema, vigilancia
+from .. import calendario, config, contab, correo, impuestos, nomina, parametros, respaldo, sistema, vigilancia
 from ..tareas import ESTADO
 from ..db import Session
-from ..models import Banco, CategoriaGasto, Cuenta, Gasto, Tercero
+from ..models import Banco, CategoriaGasto, Cuenta, Empleado, Gasto, Tercero
 from ..formato import pesos
 from . import a_pesos, check, explicar
 
@@ -45,9 +45,11 @@ def _guardar_uvt(s, anio, texto):
         flash("El año de la UVT no es válido. No se cambió.", "error")
         return
     if texto.lower() == "fija":
-        contab.set_config(s, f"uvt_{anio}", "")
+        parametros.quitar(s, "uvt", int(anio))
         s.flush()
-        flash(f"La UVT de {anio} vuelve al valor fijo del programa: {pesos(impuestos.uvt(int(anio), s))}.", "ok")
+        origen = parametros.uvt_provisional(s, int(anio))
+        flash(f"La UVT de {anio} vuelve " + (f"a ser provisional, la de {origen}" if origen else "al valor fijo del programa")
+              + f": {pesos(impuestos.uvt(int(anio), s))}.", "ok")
         return
     try:
         valor = a_pesos(texto)
@@ -56,7 +58,7 @@ def _guardar_uvt(s, anio, texto):
     except ValueError as e:
         flash(f"No se cambió la UVT de {anio}. {explicar(e)} Para volver al valor fijo del programa escriba «fija».", "error")
         return
-    contab.set_config(s, f"uvt_{anio}", str(valor))
+    parametros.confirmar(s, "uvt", int(anio), valor)
 
 
 def _reiniciando(script=None, titulo="Reiniciando el programa…"):
@@ -73,6 +75,7 @@ def inicio():
         accion = (request.form.getlist("accion") or [""])[-1]  # el botón pulsado va después del campo oculto
         if accion in ("empresa", "probar_correo", "revisar_correo", "revisar_carpeta", "enviar_resumen"):
             # Los botones de prueba también guardan lo escrito: se prueba lo que el usuario ve en pantalla.
+            nit_antes = contab.config(s, "empresa_nit", "")
             for campo in CAMPOS_EMPRESA:
                 if campo in request.form:
                     valor = request.form.get(campo, "").strip()
@@ -98,6 +101,12 @@ def inicio():
                     if campo == "acceso_red" and valor != "si" and contab.config(s, "acceso_red", "no") == "si":
                         sistema.cerrar_sesiones_red(s)  # apagar el acceso en red expulsa a los equipos remotos
                     contab.set_config(s, campo, valor)
+            if contab.config(s, "empresa_nit", "") != nit_antes:
+                s.flush()
+                n = calendario.recalcular(s)
+                calendario.generar(s)
+                if n:
+                    flash(f"Con el nuevo NIT cambiaron {n} fecha(s) calculadas del calendario tributario.", "info")
             if request.form.get("uvt_anio") and request.form.get("uvt_valor", "").strip():
                 _guardar_uvt(s, request.form["uvt_anio"].strip(), request.form["uvt_valor"].strip())
             if "respaldos_a_conservar" in request.form:
@@ -161,7 +170,8 @@ def inicio():
             if res.error:
                 flash(res.error, "error")
             else:
-                flash(f"Correo revisado: {res.revisados} mensaje(s) nuevo(s), {res.importados} documento(s) importado(s).", "ok")
+                flash(f"Correo revisado: {res.revisados} mensaje(s) nuevo(s), {res.importados} documento(s) importado(s)"
+                      + (f" y {res.pendientes} por resolver en Adjuntar." if res.pendientes else "."), "ok")
                 for asunto, lineas in res.mensajes:
                     flash(f"{asunto}: " + " | ".join(lineas), "info")
         elif accion == "enviar_resumen":
@@ -241,7 +251,7 @@ def inicio():
     for c in SECRETOS:
         valores[c] = ""  # nunca se devuelven al navegador (podría abrirse desde otro equipo de la red)
     anio = date.today().year
-    uvts = [(a, impuestos.uvt(a, s), bool(contab.config(s, f"uvt_{a}"))) for a in (anio, anio + 1)]
+    uvts = [(a, *parametros.valor(s, "uvt", a)) for a in (anio, anio + 1)]
     return render_template("ajustes.html", v=valores, guardados=guardados, bancos=s.query(Banco).order_by(Banco.id).all(),
                            categorias=s.query(CategoriaGasto).order_by(CategoriaGasto.nombre).all(),
                            cuentas_gasto=s.query(Cuenta).filter(Cuenta.movimiento.is_(True),
@@ -253,6 +263,55 @@ def inicio():
                            puerto=config.PUERTO, respaldos=sistema.respaldos_disponibles(s),
                            actualizacion=contab.config(s, "actualizacion_disponible", ""),
                            restaurado=current_app.config.get("RESTAURADO"))
+
+
+def empleados_bajo_el_minimo(s, anio):
+    """[(empleado, salario propuesto)] de los activos que ganan menos del mínimo confirmado de ese año."""
+    minimo, estado, _ = parametros.valor(s, "smmlv", anio)
+    if estado == "provisional" or anio < date.today().year:
+        return []
+    filas = [(e, minimo * nomina.MINIMO_INTEGRAL if e.salario_integral else minimo)
+             for e in s.query(Empleado).filter_by(activo=True)]
+    return sorted([(e, m) for e, m in filas if 0 < e.salario < m], key=lambda f: f[0].nombre)
+
+
+@bp.route("/anio/<int:anio>", methods=["GET", "POST"])
+def valores_anio(anio):
+    """UVT, salario mínimo y subsidio de transporte de un año, con lo propuesto y su fuente."""
+    if not 2000 <= anio <= 2100:
+        abort(404)
+    s = Session()
+    if request.method == "POST":
+        try:
+            quitar, hechos = request.form.get("quitar"), []
+            if quitar in parametros.TABLAS:
+                parametros.quitar(s, quitar, anio)
+                hechos.append(f"{parametros.NOMBRES[quitar]}: se quitó el valor confirmado")
+            else:
+                for clave, nombre in parametros.NOMBRES.items():
+                    if check(f"ok_{clave}"):
+                        try:
+                            valor = a_pesos(request.form.get(f"valor_{clave}", ""))
+                        except ValueError as e:
+                            raise ValueError(f"{nombre}: {explicar(e)}") from e
+                        parametros.confirmar(s, clave, anio, valor)
+                        hechos.append(f"{nombre} {pesos(valor)}")
+                for e, propuesto in empleados_bajo_el_minimo(s, anio):
+                    if check(f"empleado_{e.id}"):
+                        e.salario = propuesto
+                        hechos.append(f"salario de {e.nombre} {pesos(propuesto)}")
+            if not hechos:
+                raise ValueError("Marque la casilla de lo que quiere guardar.")
+            s.commit()
+            flash(f"Valores de {anio} guardados. {'; '.join(hechos)}.", "ok")
+        except Exception as e:  # noqa: BLE001
+            s.rollback()
+            flash(f"No se guardó nada. {explicar(e)}", "error")
+        return redirect(url_for("ajustes.valores_anio", anio=anio))
+    filas = [{"clave": c, "nombre": n, "vigente": parametros.valor(s, c, anio), "propuesto": parametros.propuesto(c, anio)}
+             for c, n in parametros.NOMBRES.items()]
+    return render_template("ajustes_anio.html", anio=anio, filas=filas, empleados=empleados_bajo_el_minimo(s, anio),
+                           reforma=anio >= config.REFORMA_2026["desde"])
 
 
 def _nueva_subcuenta(s, padre):

@@ -50,7 +50,7 @@ CATALOGO = [
         ("/impuestos/simple", "Recibo 2593 (SIMPLE + IVA)", "Anticipo bimestral del SIMPLE y IVA a pagar."),
         ("/impuestos/f260", "Declaración anual SIMPLE (F260)", "Impuesto del año, anticipos y saldo."),
         ("/impuestos/f300", "Declaración anual de IVA (F300)", "Consolidado del año."),
-        ("/impuestos/exogena", "Información exógena", "Formatos 1001, 1005, 1006, 1007, 1008 y 1009 en Excel."),
+        ("/impuestos/exogena", "Información exógena", "Formatos 1001, 1005, 1006, 1007, 1008 y 1009 en Excel, y los datos de la nómina para el 2276."),
         ("/flujo-caja", "Flujo de caja proyectado", "Cobros, pagos e impuestos de los próximos meses."),
     ]),
     ("Bancos y libros", [
@@ -403,7 +403,8 @@ def regimenes():
         return redirect(url_for("informes.regimenes", anio=anio))
     corte = fecha_arg("corte", date.today())
     c = informes.comparar_regimenes(s, anio, corte)
-    return render_template("informes/regimenes.html", c=c, anio=anio, corte=corte)
+    from ..parametros import uvt_provisional
+    return render_template("informes/regimenes.html", c=c, anio=anio, corte=corte, uvt_de=uvt_provisional(s, anio))
 
 
 # ------------------------------------------------------------------ conciliación

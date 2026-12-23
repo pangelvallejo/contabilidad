@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block titulo %}Completar datos de terceros{% endblock %}
+{% block migas %}<a href="/impuestos/exogena?anio={{ anio }}">Exógena {{ anio }}</a>{% endblock %}
+{% block contenido %}
+<div class="encabezado">
+  <div><h1>Completar datos de terceros</h1>
+    <p class="sub">Los que tienen datos por completar para la exógena. Llene lo que tenga y guarde una sola vez: el municipio se propone con la ciudad ya registrada, revíselo antes de guardar.</p></div>
+</div>
+{% include "impuestos/_ciclo.html" %}
+{% if total %}
+<form class="tarjeta" method="post">
+  <datalist id="municipios">{% for c in municipios.MUNICIPIOS %}<option value="{{ municipios.rotulo(c) }}"></option>{% endfor %}</datalist>
+  <div class="tabla-scroll">
+  <table class="completar-terceros">
+    <thead><tr><th>Tercero</th><th>Tipo de documento</th><th>Dirección</th><th>Municipio</th><th>Falta</th></tr></thead>
+    {% for titulo, filas in grupos %}
+    {% if grupos|length > 1 %}<tr class="seccion"><td colspan="5">{{ titulo }} ({{ filas|length }})</td></tr>{% endif %}
+    {% for t, falta in filas %}
+    {% set tipo = form.get('tipo_%d' % t.id, t.tipo_doc) %}
+    <tr>
+      <td class="tercero"><a href="/terceros/{{ t.id }}?volver=/impuestos/exogena/terceros?anio={{ anio }}">{{ t.nombre }}</a><div class="nota">{{ t.nit_completo }}{% if t.ciudad %} · {{ t.ciudad }}{% endif %}</div></td>
+      <td><select name="tipo_{{ t.id }}" aria-label="Tipo de documento de {{ t.nombre }}">{% for k, n in tipos.items() %}<option value="{{ k }}"{{ ' selected' if tipo == k }}>{{ n }}</option>{% endfor %}</select></td>
+      <td><input name="direccion_{{ t.id }}" value="{{ form.get('direccion_%d' % t.id, t.direccion or '') }}" maxlength="200" aria-label="Dirección de {{ t.nombre }}"></td>
+      <td>{% if (t.pais or '169') == '169' %}<input name="municipio_{{ t.id }}" list="municipios" autocomplete="off" value="{{ form.get('municipio_%d' % t.id, municipios.rotulo(t.cod_municipio or municipios.proponer(t.ciudad))) }}" placeholder="Escriba el nombre" aria-label="Municipio de {{ t.nombre }}">{% else %}<span class="nota">Del exterior</span>{% endif %}</td>
+      <td class="nota">{{ falta|join(', ') }}</td></tr>
+    {% endfor %}{% endfor %}
+  </table>
+  </div>
+  <p class="nota">Los nombres y apellidos, el número y el DV se corrigen en la ficha: haga clic en el nombre.</p>
+  <div class="botonera"><button class="primario">Guardar</button> <a class="btn" href="/impuestos/exogena?anio={{ anio }}">Volver a la exógena</a></div>
+</form>
+{% else %}
+<div class="tarjeta"><div class="vacio"><b>No hay datos por completar</b><span>Todos los terceros tienen dirección, municipio y documento.</span></div></div>
+{% endif %}
+{% endblock %}

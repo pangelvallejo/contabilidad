@@ -1,7 +1,9 @@
 """Lectura del buzón de correo (IMAP) para importar las facturas de proveedores que llegan por email.
 
 Funciona con Gmail usando una "contraseña de aplicación" (requiere verificación en dos pasos) y con
-cualquier proveedor IMAP. Solo se descargan adjuntos .zip y .xml; cada mensaje se procesa una sola vez.
+cualquier proveedor IMAP. Se importan los adjuntos .zip y .xml; un PDF sin XML solo se recibe si es una
+planilla PILA o un 2593, y queda por confirmar. Cada mensaje se procesa una sola vez, y lo que no se pudo registrar
+queda en la bandeja de Adjuntar.
 """
 import email
 import hashlib
@@ -13,7 +15,7 @@ from email.header import decode_header
 from email.message import EmailMessage
 from email.utils import formataddr
 
-from . import contab
+from . import bandeja, clasificador, contab
 from .db import soltar_bloqueo
 from .importacion import importar_archivo
 from .models import CorreoProcesado
@@ -28,6 +30,7 @@ CLAVES = ("correo_servidor", "correo_usuario", "correo_clave", "correo_carpeta",
 class ResultadoCorreo:
     revisados: int = 0
     importados: int = 0
+    pendientes: int = 0  # quedaron en la bandeja de Adjuntar
     mensajes: list = field(default_factory=list)
     error: str | None = None
 
@@ -38,12 +41,17 @@ def configuracion(session):
     return c
 
 
+def _limpio(texto):
+    """Sin caracteres que la base de datos no puede guardar (los trae un nombre mal codificado)."""
+    return str(texto or "").encode("utf-8", "replace").decode("utf-8")
+
+
 def _decodificar(texto):
     partes = []
     try:
         trozos = decode_header(texto or "")
     except Exception:  # noqa: BLE001 — cabecera malformada
-        return str(texto or "")
+        return _limpio(texto)
     for valor, cod in trozos:
         if isinstance(valor, bytes):
             try:
@@ -51,7 +59,7 @@ def _decodificar(texto):
             except LookupError:  # charset desconocido o 'unknown-8bit'
                 valor = valor.decode("utf-8", "replace")
         partes.append(valor)
-    return "".join(partes)
+    return _limpio("".join(partes))
 
 
 def _clave_mensaje(message_id, uid) -> str:
@@ -229,6 +237,59 @@ def _adjuntos(msg):
     return res
 
 
+def _pdf_solos(msg):
+    """PDF de un mensaje que no trae ningún XML ni ZIP (con ellos, el PDF es el soporte de la factura: _adjuntos)."""
+    adjuntos = []
+    for parte in msg.walk():
+        nombre = _decodificar(parte.get_filename() or "").replace("\\", "/").rsplit("/", 1)[-1]
+        if re.search(r"\.(zip|xml)$", nombre, re.I):
+            return []
+        if nombre.lower().endswith(".pdf") and (contenido := parte.get_payload(decode=True)):
+            adjuntos.append((nombre, contenido))
+    return adjuntos
+
+
+def _procesar(session, mid, crudo, res):
+    """Registra lo que trae un mensaje, en una sola transacción: si algo falla, el mensaje no queda como leído."""
+    msg = email.message_from_bytes(crudo)
+    asunto = _decodificar(msg.get("Subject"))
+    lineas = []
+    # Los PDF se leen antes de tocar la base
+    pdfs = [(n, c, clasificador.clasificar(n, c)) for n, c in _pdf_solos(msg)]
+    aviso = bandeja.buscar(session, "correo", bandeja.huella_de(mid), mid)  # de que se debía volver a leer
+    ya_registrados = (aviso.ya_registrados or "").splitlines() if aviso is not None else ()
+    resultados = []
+    for nombre, contenido in _adjuntos(msg):
+        resultados += importar_archivo(session, nombre, contenido, origen="correo", confirmar=False,
+                                       ya_registrados=ya_registrados)
+    for nombre, contenido, c in pdfs:
+        if c.tipo in ("pila", "2593"):
+            resultados += bandeja.registrar(session, c, nombre, contenido, "correo")
+        else:
+            lineas.append(f"NO {nombre}: PDF sin XML que no es una planilla PILA ni un 2593; no se guardó.")
+    lineas = [r.linea for r in resultados] + lineas
+    if aviso is not None:
+        aviso.estado = "resuelto"
+    session.add(CorreoProcesado(mensaje_id=mid, asunto=asunto[:250],
+                                resultado="\n".join(lineas) or "Sin adjuntos XML/ZIP"))
+    session.commit()
+    res.revisados += 1
+    res.importados += sum(r.ok for r in resultados)
+    res.pendientes += sum(bool(r.pendiente and r.motivo != "descartado") for r in resultados)
+    if lineas:
+        res.mensajes.append((asunto, lineas))
+
+
+def _avisar_falla(session, mid, error):
+    """El mensaje queda como leído, para no tropezar con él en cada revisión, y avisado en la bandeja."""
+    session.add(CorreoProcesado(mensaje_id=mid, asunto="(mensaje con problemas)",
+                                resultado=f"NO se pudo leer: {_limpio(error)[:1000]}"))
+    bandeja.guardar(session, "correo", "Mensaje con problemas", None, "error",
+                    "Un mensaje del buzón no se pudo leer y puede que trajera una factura. Vuelva a leerlo o descárguela de su "
+                    "correo y adjúntela aquí.", clave=mid, huella=bandeja.huella_de(mid), origen="correo")
+    session.commit()
+
+
 def revisar(session, limite=50) -> ResultadoCorreo:
     """Busca mensajes recientes con adjuntos XML/ZIP y los importa como gastos."""
     res = ResultadoCorreo()
@@ -273,23 +334,16 @@ def revisar(session, limite=50) -> ResultadoCorreo:
             if estado != "OK" or not partes or not isinstance(partes[0], tuple):
                 # Se deja constancia para que no vuelva a gastar cupo en cada revisión
                 session.add(CorreoProcesado(mensaje_id=mid, asunto=f"(mensaje {uid.decode()})",
-                                            resultado="No se pudo descargar el mensaje del buzón"))
+                                            resultado=bandeja.SIN_DESCARGAR))
+                bandeja.avisar_sin_descargar(session)
                 session.commit()
                 continue
-            msg = email.message_from_bytes(partes[0][1])
-            asunto = _decodificar(msg.get("Subject"))
-            res.revisados += 1
-            lineas = []
-            for nombre, contenido in _adjuntos(msg):
-                for r in importar_archivo(session, nombre, contenido, origen="correo"):
-                    lineas.append(f"{'OK' if r.ok else 'NO'} {r.archivo}: {r.mensaje}")
-                    if r.ok:
-                        res.importados += 1
-            session.add(CorreoProcesado(mensaje_id=mid, asunto=asunto[:250],
-                                        resultado="\n".join(lineas) or "Sin adjuntos XML/ZIP"))
-            session.commit()
-            if lineas:
-                res.mensajes.append((asunto, lineas))
+            try:
+                _procesar(session, mid, partes[0][1], res)
+            except Exception as e:  # noqa: BLE001 — un mensaje con problemas no detiene la lectura de los demás
+                session.rollback()
+                _avisar_falla(session, mid, e)
+                res.pendientes += 1
     except Exception as e:  # noqa: BLE001
         session.rollback()
         res.error = f"Error leyendo el correo: {e}"

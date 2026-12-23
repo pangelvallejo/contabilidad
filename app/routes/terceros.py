@@ -5,7 +5,7 @@ from flask import Blueprint, abort, flash, redirect, render_template, request, u
 from sqlalchemy import or_
 
 from ..db import Session
-from ..exogena import faltantes
+from ..exogena import TIPOS_DOCUMENTO, faltantes
 from ..models import CERO, Asunto, DocumentoVenta, Recaudo, Tercero
 from . import check, destino_seguro, dinero, explicar
 
@@ -40,7 +40,7 @@ def editar(id=None):
     if request.method == "POST":
         if not request.form.get("nit", "").strip() or not request.form.get("nombre", "").strip():
             flash("NIT/cédula y nombre son obligatorios.", "error")
-            return render_template("terceros/form.html", t=t)
+            return render_template("terceros/form.html", tipos=TIPOS_DOCUMENTO, t=t)
         for campo in ("tipo_doc", "nit", "dv", "nombre", "primer_apellido", "segundo_apellido", "primer_nombre",
                       "otros_nombres", "email", "telefono", "direccion", "ciudad", "cod_municipio", "pais", "notas"):
             setattr(t, campo, (request.form.get(campo) or "").strip() or None)
@@ -55,7 +55,7 @@ def editar(id=None):
         except Exception as e:  # noqa: BLE001 — InvalidOperation o ValueError
             s.rollback()
             flash(f"Honorarios mensuales: {explicar(e)}", "error")
-            return render_template("terceros/form.html", t=t)
+            return render_template("terceros/form.html", tipos=TIPOS_DOCUMENTO, t=t)
         try:
             t.plazo_dias = max(0, int(request.form.get("plazo_dias") or 0))
         except ValueError:
@@ -65,12 +65,13 @@ def editar(id=None):
         if otro:
             flash(f"Ya existe un tercero con ese número: {otro.nombre}.", "error")
             s.rollback()
-            return render_template("terceros/form.html", t=t)
+            return render_template("terceros/form.html", tipos=TIPOS_DOCUMENTO, t=t)
         s.add(t)
         s.commit()
         flash("Tercero guardado.", "ok")
         return redirect(destino_seguro(request.args.get("volver"), url_for("terceros.lista")))
-    return render_template("terceros/form.html", t=t, resumen=_resumen_cliente(s, t) if t.id and t.es_cliente else None)
+    return render_template("terceros/form.html", tipos=TIPOS_DOCUMENTO, t=t,
+                           resumen=_resumen_cliente(s, t) if t.id and t.es_cliente else None)
 
 
 def _resumen_cliente(s, t):

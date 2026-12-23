@@ -8,13 +8,14 @@ import hashlib
 import io
 import re
 import unicodedata
+import zipfile
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 
 from openpyxl import load_workbook
 
-from sqlalchemy import func
+from sqlalchemy import func, or_
 
 from . import contab
 from .models import CERO, Asiento, Banco, MovimientoBanco, Movimiento, PagoGasto, PagoImpuesto, Recaudo
@@ -86,12 +87,36 @@ def _fecha(v):
     return None
 
 
+TOPE_FILAS, TOPE_COLUMNAS, TOPE_EXCEL = 100_000, 50, 100 * 1024 * 1024  # este, descomprimido
+FILAS_EXCEL = 1_048_576  # las que tiene una hoja
+
+
+class TablaDemasiadoGrande(ValueError):
+    pass
+
+
+def _con_datos(filas):
+    """Las filas con algún dato. Un Excel con formato hasta la última fila trae un millón de filas vacías."""
+    res = []
+    for fila in filas:
+        if any(c is not None and c != "" for c in fila):
+            if len(res) == TOPE_FILAS:
+                raise TablaDemasiadoGrande(f"El archivo tiene más de {TOPE_FILAS:,} filas: impórtelo por partes, por "
+                                           "ejemplo un mes a la vez.".replace(",", ".", 1))
+            res.append(list(fila))
+    return res
+
+
 def leer_tabla(nombre: str, contenido: bytes):
-    """Devuelve lista de filas (listas de celdas) del CSV o de la primera hoja del Excel."""
+    """Devuelve lista de filas (listas de celdas) del CSV o de la primera hoja del Excel, sin las vacías."""
     if nombre.lower().endswith((".xlsx", ".xlsm")):
+        with zipfile.ZipFile(io.BytesIO(contenido)) as z:
+            if sum(i.file_size for i in z.infolist()) > TOPE_EXCEL:
+                raise TablaDemasiadoGrande("El Excel es demasiado grande para ser un extracto; no se leyó.")
         wb = load_workbook(io.BytesIO(contenido), read_only=True, data_only=True)
         ws = wb.active
-        return [[c for c in fila] for fila in ws.iter_rows(values_only=True)]
+        return _con_datos(ws.iter_rows(values_only=True, max_row=min(ws.max_row or FILAS_EXCEL, FILAS_EXCEL),
+                                       max_col=min(ws.max_column or TOPE_COLUMNAS, TOPE_COLUMNAS)))
     texto = None
     for cod in ("utf-8-sig", "latin-1"):
         try:
@@ -105,7 +130,7 @@ def leer_tabla(nombre: str, contenido: bytes):
     except csv.Error:
         dialecto = csv.excel
         dialecto.delimiter = ";" if muestra.count(";") > muestra.count(",") else ","
-    return [fila for fila in csv.reader(io.StringIO(texto), dialecto)]
+    return _con_datos(csv.reader(io.StringIO(texto), dialecto))
 
 
 def detectar_columnas(filas):
@@ -197,15 +222,20 @@ def importar_extracto(session, banco: Banco, nombre: str, contenido: bytes, mapa
 
 # ------------------------------------------------------------------ conciliación
 
-def _ya_conciliados(session):
-    return set(session.query(MovimientoBanco.origen_tipo, MovimientoBanco.origen_id).filter_by(estado="conciliado"))
+def _ya_conciliados(session, banco_id=None):
+    """Pares (tipo, id) que ya respaldan una línea del extracto. Un asiento manual puede respaldar una línea en cada banco
+    (un traslado entre cuentas propias): con `banco_id`, los asientos cuentan solo si se usaron en ese banco."""
+    q = session.query(MovimientoBanco.origen_tipo, MovimientoBanco.origen_id).filter_by(estado="conciliado")
+    if banco_id is not None:
+        q = q.filter(or_(MovimientoBanco.origen_tipo != "asiento", MovimientoBanco.banco_id == banco_id))
+    return set(q)
 
 
 def candidatos(session, mov: MovimientoBanco, dias=5, usados=None):
     """Movimientos registrados en el programa que podrían corresponder a la línea del extracto.
     `usados` (pares ya conciliados) puede pasarse calculado una vez para muchas líneas."""
     if usados is None:
-        usados = _ya_conciliados(session)
+        usados = _ya_conciliados(session, mov.banco_id)
     try:
         desde, hasta = mov.fecha - timedelta(days=dias), mov.fecha + timedelta(days=dias)
     except OverflowError:  # fecha absurda guardada por una versión anterior
@@ -268,6 +298,11 @@ def candidatos(session, mov: MovimientoBanco, dias=5, usados=None):
             if ("pagonomina", n.id) not in usados:
                 res.append(("pagonomina", n.id, f"Nómina {n.periodo} {n.empleado.nombre[:30]} {n.pago_fecha:%d/%m}",
                             n.pago_valor))
+        from .models import PagoPrestacion
+        for p in session.query(PagoPrestacion).filter(PagoPrestacion.banco_id == mov.banco_id,
+                                                      PagoPrestacion.fecha.between(desde, hasta), PagoPrestacion.valor == v):
+            if ("pagoprestacion", p.id) not in usados:
+                res.append(("pagoprestacion", p.id, f"{p.nombre} {p.empleado.nombre[:30]} {p.fecha:%d/%m}", p.valor))
     # Asientos manuales sobre la cuenta del banco
     for m in (session.query(Movimiento).join(Asiento).filter(Movimiento.cuenta == cuenta, Asiento.origen.is_(None),
                                                             Asiento.fecha.between(desde, hasta))):
@@ -280,7 +315,7 @@ def candidatos(session, mov: MovimientoBanco, dias=5, usados=None):
 def conciliar_automatico(session, banco_id):
     """Vincula las líneas pendientes que tienen un único candidato, siempre que ese documento no sea también el
     candidato de otra línea del extracto (dos consignaciones iguales el mismo día se dejan para revisión manual)."""
-    usados = _ya_conciliados(session)
+    usados = _ya_conciliados(session, banco_id)
     pendientes = session.query(MovimientoBanco).filter_by(banco_id=banco_id, estado="pendiente").all()
     opciones = {mov.id: [(c[0], c[1]) for c in candidatos(session, mov, usados=usados)] for mov in pendientes}
     demanda = {}
@@ -319,15 +354,15 @@ def sugerir_categoria_bancaria(descripcion: str):
 
 
 TIPOS_ORIGEN = {"recaudo", "pagogasto", "gasto", "impuesto", "asiento", "otroingreso", "pagoparticipacion", "pila",
-                "pagonomina"}
+                "pagonomina", "pagoprestacion"}
 
 
 def origen_existe(session, tipo, oid) -> bool:
     from .models import Gasto
-    from .models import NominaEmpleado, OtroIngreso, PagoParticipacion, PlanillaPila
+    from .models import NominaEmpleado, OtroIngreso, PagoParticipacion, PagoPrestacion, PlanillaPila
     modelo = {"recaudo": Recaudo, "pagogasto": PagoGasto, "gasto": Gasto, "impuesto": PagoImpuesto, "asiento": Asiento,
               "otroingreso": OtroIngreso, "pagoparticipacion": PagoParticipacion, "pila": PlanillaPila,
-              "pagonomina": NominaEmpleado}
+              "pagonomina": NominaEmpleado, "pagoprestacion": PagoPrestacion}
     return tipo in modelo and session.get(modelo[tipo], oid) is not None
 
 
@@ -340,15 +375,14 @@ def exigir_sin_conciliar(session, tipo, oid, antes, ahora, fecha_antes=None):
     factura no obliga a deshacer. Debe llamarse con los cambios ya aplicados al documento en la sesión."""
     if oid is None or antes == ahora:
         return
-    conciliado = session.query(MovimientoBanco).filter_by(origen_tipo=tipo, origen_id=oid,
-                                                          estado="conciliado").first()
-    if conciliado is None:
-        return
-    dias = 5
-    if fecha_antes is not None:
-        dias = max(dias, abs((fecha_antes - conciliado.fecha).days))
-    if (tipo, oid) in {(c[0], c[1]) for c in candidatos(session, conciliado, dias=dias, usados=set())}:
-        return
+    # Un traslado entre bancos respalda dos líneas, una en cada extracto: las dos deben seguir coincidiendo
+    for linea in session.query(MovimientoBanco).filter_by(origen_tipo=tipo, origen_id=oid, estado="conciliado").all():
+        dias = 5 if fecha_antes is None else max(5, abs((fecha_antes - linea.fecha).days))
+        if (tipo, oid) not in {(c[0], c[1]) for c in candidatos(session, linea, dias=dias, usados=set())}:
+            _rechazar_cambio(linea)
+
+
+def _rechazar_cambio(conciliado):
     mensaje = (f"Este documento está conciliado con la línea del extracto del {conciliado.fecha:%d/%m/%Y} y con este "
                "cambio dejaría de coincidir con ella (valor, banco, forma de pago o una fecha alejada de la del "
                "extracto); deshaga la conciliación (Bancos → Conciliación) antes de cambiarlo.")
@@ -368,16 +402,30 @@ def huella_asiento(fecha, lineas):
 def liberar(session, tipo, oid):
     """Cuando se elimina un documento, sus líneas de extracto vuelven a 'pendiente'."""
     for m in session.query(MovimientoBanco).filter_by(origen_tipo=tipo, origen_id=oid):
-        m.estado, m.origen_tipo, m.origen_id, m.creado_aqui = "pendiente", None, None, False
+        m.estado, m.origen_tipo, m.origen_id, m.creado_aqui, m.cuenta_anterior = "pendiente", None, None, False, None
+
+
+def fecha_documento(session, mov):
+    """Fecha contable de lo que «Deshacer» borraría o cambiaría; None si solo suelta la línea."""
+    if not mov.creado_aqui and not mov.cuenta_anterior:
+        return None
+    a = (session.get(Asiento, mov.origen_id) if mov.origen_tipo == "asiento" else
+         session.query(Asiento).filter_by(origen=f"{mov.origen_tipo}:{mov.origen_id}").first())
+    return a.fecha if a is not None else None
 
 
 def deshacer(session, mov: MovimientoBanco):
-    """Devuelve la línea a pendiente; si el documento vinculado lo creó la conciliación, lo elimina también."""
+    """Devuelve la línea a pendiente. Si el documento vinculado lo creó la conciliación, lo elimina también (en un
+    traslado, soltando la línea del otro banco); si solo le cambió el banco a un gasto, le devuelve el que tenía."""
     from . import contab
     from .models import Gasto
-    tipo, oid, creado = mov.origen_tipo, mov.origen_id, mov.creado_aqui
-    mov.estado, mov.origen_tipo, mov.origen_id, mov.creado_aqui = "pendiente", None, None, False
+    tipo, oid, creado, cuenta = mov.origen_tipo, mov.origen_id, mov.creado_aqui, mov.cuenta_anterior
+    mov.estado, mov.origen_tipo, mov.origen_id, mov.creado_aqui, mov.cuenta_anterior = "pendiente", None, None, False, None
     if not creado:
+        g = session.get(Gasto, oid) if cuenta and tipo == "gasto" else None
+        if g is not None and g.forma_pago == "contado" and g.cuenta_pago == mov.banco.cuenta:
+            g.cuenta_pago = cuenta
+            contab.contabilizar_gasto(session, g)
         return
     if tipo == "gasto":
         g = session.get(Gasto, oid)
@@ -408,7 +456,21 @@ def deshacer(session, mov: MovimientoBanco):
         a = session.get(Asiento, oid)
         if a is not None:
             contab.verificar_periodo(session, a.fecha)
+            liberar(session, "asiento", oid)
             session.delete(a)
+    elif tipo == "pagonomina":
+        from .models import NominaEmpleado
+        n = session.get(NominaEmpleado, oid)
+        if n is not None:
+            n.pago_fecha = n.pago_banco_id = n.pago_valor = None
+            session.flush()
+            contab.contabilizar_pago_nomina(session, n)
+    elif tipo == "pagoprestacion":
+        from . import prestaciones
+        from .models import PagoPrestacion
+        p = session.get(PagoPrestacion, oid)
+        if p is not None:
+            prestaciones.eliminar_pago(session, p)
     elif tipo == "pagoparticipacion":
         from .models import PagoParticipacion
         pp = session.get(PagoParticipacion, oid)

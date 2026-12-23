@@ -221,10 +221,12 @@ def repartir(lineas, total_nomina: Decimal, cotizantes=()) -> tuple[bool, bool]:
     return exonerado, cuadra
 
 
-def leer_pila(contenido: bytes) -> PilaLeida:
-    """Interpreta el PDF de la PILA. Lanza ValueError con un mensaje entendible si no se puede leer o no cuadra."""
+def leer_pila(contenido: bytes, paginas=None) -> PilaLeida:
+    """Interpreta el PDF de la PILA. Lanza ValueError con un mensaje entendible si no se puede leer o no cuadra.
+    `paginas`: lo que devuelve leer_pdf, si ya se leyó."""
     from .recibos_dian import leer_pdf
-    paginas = leer_pdf(contenido)
+    if paginas is None:
+        paginas = leer_pdf(contenido)
     try:
         return _interpretar([_tokens(texto) for texto, _ in paginas], [celdas for _, celdas in paginas])
     except ValueError:

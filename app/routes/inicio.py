@@ -1,18 +1,221 @@
 """Tablero principal."""
-from datetime import date, timedelta
+import re
+from dataclasses import dataclass, field
+from datetime import date, datetime, time, timedelta
 
-from flask import Blueprint, render_template
+from flask import Blueprint, render_template, request
+from sqlalchemy import func
 
-from .. import bancos, cartera, impuestos, informes, reportes
+from .. import (calendario, cartera, certificaciones, contab, duplicados, impuestos, informes, nomina, parametros,
+                planeacion, prestaciones, reportes)
 from ..formato import plural
 from ..db import Session
-from ..models import (CERO, CertificacionParticipacion, DocumentoVenta, Gasto, OtroIngreso, PagoParticipacion, Recaudo,
+from ..models import (CERO, Asiento, Banco, CertificacionParticipacion, DocumentoPendiente, DocumentoVenta, Gasto, Movimiento,
+                      MovimientoBanco, NominaEmpleado, OtroIngreso, PagoImpuesto, PagoParticipacion, PlanillaPila, Recaudo,
                       Tercero, Vencimiento, fin_de_mes)
 
 bp = Blueprint("inicio", __name__)
 
 
-def alertas(s, hoy):
+# ------------------------------------------------------------------ lista del mes
+
+ORDEN = ("vencido", "falta", "espera", "hecho")  # de lo más urgente a lo que ya está
+NO_APLICA = "no aplica"
+
+
+@dataclass
+class Punto:
+    """Una tarea del mes. Cada parte (un banco, un contrato…) es (estado, texto, enlace); la tarea toma el estado de la
+    parte más urgente. «espera»: todavía no toca."""
+    clave: str
+    nombre: str
+    partes: list = field(default_factory=list)
+
+    @property
+    def estado(self):
+        return min((p[0] for p in self.partes), key=ORDEN.index, default=NO_APLICA)
+
+    @property
+    def visibles(self):
+        """Lo que falta o, si está hecho, un solo texto."""
+        return [p for p in self.partes if p[0] != "hecho"] or self.partes[:1]
+
+
+@dataclass
+class ListaMes:
+    anio: int
+    mes: int
+    puntos: list
+    cubre: set        # avisos de «Pendientes» que ya se ven aquí
+    anterior: str | None = None
+    siguiente: str | None = None
+
+    @property
+    def nombre(self):
+        return f"{calendario.MESES[self.mes - 1].capitalize()} {self.anio}"
+
+    @property
+    def aplican(self):
+        return [p for p in self.puntos if p.estado != NO_APLICA]
+
+    @property
+    def por_hacer(self):
+        return sum(p.estado in ("vencido", "falta") for p in self.puntos)
+
+    @property
+    def visible(self):  # una empresa recién creada todavía no tiene nada que revisar en el mes
+        return any(p.clave != "documentos" or p.estado != "hecho" for p in self.aplican)
+
+
+def _corta(f):
+    return f"{f.day} {prestaciones.MESES[f.month - 1]}"
+
+
+def mes_del_tablero(hoy):
+    """Hasta el día 20 todavía se está cerrando el mes anterior."""
+    f = hoy if hoy.day > 20 else hoy.replace(day=1) - timedelta(days=1)
+    return f.year, f.month
+
+
+def _extractos(s, inicio, fin, hoy):
+    """(puntos de extracto y de conciliación) del mes. Un banco que nunca se ha usado no cuenta."""
+    extracto, conciliacion = Punto("extracto", "Extractos"), Punto("conciliacion", "Conciliación")
+    bancos = s.query(Banco).filter_by(activo=True).order_by(Banco.id).all()
+    for b in bancos:
+        del_mes = s.query(MovimientoBanco).filter(MovimientoBanco.banco_id == b.id, MovimientoBanco.fecha.between(inicio, fin))
+        ultima, importado = del_mes.with_entities(func.max(MovimientoBanco.fecha), func.max(MovimientoBanco.importado)).one()
+        en_libros = (s.query(Movimiento.id).join(Asiento)
+                     .filter(Movimiento.cuenta == b.cuenta, Asiento.fecha.between(inicio, fin)).first())
+        posterior = s.query(func.max(MovimientoBanco.fecha)).filter(MovimientoBanco.banco_id == b.id).scalar()
+        if posterior is None and not en_libros:
+            continue
+        # Completo: trae movimientos hasta el último día o después, o se importó cuando el mes ya había terminado. Un mes
+        # sin ningún movimiento, ni en el extracto ni en los libros, está completo si ya hay extracto de después.
+        completo = (posterior and posterior >= fin or importado and importado.date() > fin) if ultima else \
+            (posterior and posterior > fin and not en_libros)
+        enlace, prefijo = f"/bancos/conciliacion?banco={b.id}", f"{b.nombre}: " if len(bancos) > 1 else ""
+        if completo:
+            extracto.partes.append(("hecho", f"al {_corta(fin)}", enlace))
+        else:
+            hasta = f"hasta el {_corta(ultima)}" if ultima else "sin importar" if fin < hoy else "al cerrar el mes"
+            extracto.partes.append(("falta" if fin < hoy else "espera", prefijo + hasta, enlace))
+        por_conciliar = del_mes.filter(MovimientoBanco.estado == "pendiente").count()
+        if por_conciliar:
+            conciliacion.partes.append(("falta", prefijo + plural(por_conciliar, "línea"), enlace))
+        elif completo or ultima:
+            conciliacion.partes.append(("hecho", "al día", enlace))
+    if extracto.partes and not conciliacion.partes:
+        conciliacion.partes.append(("espera", "con el extracto", extracto.partes[0][2]))
+    return extracto, conciliacion
+
+
+def _personal(s, periodo, inicio, fin, hoy):
+    """(puntos de PILA y de nómina) de un mes trabajado. No aplican sin empleados ni antes de la primera nómina."""
+    pila, punto = Punto("pila", "PILA"), Punto("nomina", "Nómina")
+    empleados = calendario.empleados_en(s, fin, inicio)
+    primeras = [s.query(func.min(c)).scalar() for c in (NominaEmpleado.periodo, PlanillaPila.periodo_pension)]
+    if not empleados or periodo < min((p for p in primeras if p), default=periodo):
+        return pila, punto
+    pagada = s.query(func.max(PlanillaPila.fecha)).filter(PlanillaPila.periodo_pension == periodo).scalar()
+    nit = contab.config(s, "empresa_nit", "")
+    if pagada:
+        pila.partes.append(("hecho", f"pagada el {_corta(pagada)}", "/pila/"))
+    else:
+        enlace = "/adjuntar" if s.query(DocumentoPendiente).filter_by(estado="pendiente", tipo="pila").first() else "/pila/"
+        pago = fin + timedelta(days=1)
+        limite = calendario.fecha_pila(nit, pago.year, pago.month) if re.search(r"\d", nit) else None
+        if limite and limite < hoy:
+            pila.partes.append(("vencido", f"venció el {_corta(limite)}", enlace))
+        else:
+            pila.partes.append(("falta" if fin < hoy else "espera", f"vence el {_corta(limite)}" if limite else "sin registrar",
+                                enlace))
+    nominas = s.query(NominaEmpleado).filter_by(periodo=periodo).all()
+    enlace, abierto = f"/nomina/{periodo}" if nominas else f"/nomina/?anio={fin.year}&mes={periodo}", \
+        "falta" if fin < hoy else "espera"
+    sin_nomina = len([e for e in empleados if e.id not in {n.empleado_id for n in nominas}])
+    sin_pagar = sum(n.neto > (n.pago_valor or CERO) for n in nominas)
+    sin_auxilio = sum(nomina.falta_auxilio(s, n) for n in nominas)
+    if sin_nomina:
+        punto.partes.append((abierto, f"falta la de {plural(sin_nomina, 'empleado')}" if nominas else
+                             "sin registrar" if fin < hoy else "al cerrar el mes", enlace))
+    if sin_auxilio:
+        punto.partes.append(("falta", f"{plural(sin_auxilio, 'empleado')} sin subsidio de transporte", enlace))
+    if sin_pagar:
+        punto.partes.append((abierto, plural(sin_pagar, "sin pagar", "sin pagar"), enlace))
+    if not punto.partes:
+        punto.partes.append(("hecho", "pagada", enlace))
+    return pila, punto
+
+
+def lista_del_mes(s, anio, mes, hoy=None):
+    """Qué está hecho y qué falta de un mes, solo con lo registrado."""
+    hoy = hoy or date.today()
+    periodo = f"{anio}-{mes:02d}"
+    inicio, fin = date(anio, mes, 1), fin_de_mes(periodo)
+    bimestre, cubre = impuestos.bimestre_de(fin), set()
+    extracto, conciliacion = _extractos(s, inicio, fin, hoy)
+    pila, punto_nomina = _personal(s, periodo, inicio, fin, hoy)
+    if pila.partes:
+        cubre.add(f"pila:{periodo}")
+    certificacion = Punto("certificacion", "Participación")
+    if mes % 2 == 0:
+        contratos = certificaciones.del_bimestre(s, anio, bimestre)
+        for k, falta in contratos:
+            nombre = f"{k.nombre}: " if len(contratos) > 1 else ""
+            if falta is None:
+                certificacion.partes.append(("hecho", "registrada", f"/participacion/?anio={anio}"))
+            elif falta.sin_ingresos:
+                certificacion.partes.append(("hecho", "sin ingresos", f"/participacion/?anio={anio}"))
+            elif fin >= hoy:
+                certificacion.partes.append(("espera", nombre + "al cerrar el bimestre", falta.enlace))
+            else:
+                certificacion.partes.append(("falta", nombre + "sin registrar", "/participacion/#por-certificar"))
+        cubre.add(f"certificacion:{anio}-{bimestre}")
+    # Los documentos por resolver son de cualquier fecha: en el mes del tablero, y en los siguientes, cuentan todos
+    por_revisar, por_resolver = s.query(Gasto).filter(Gasto.revisado.is_(False)), \
+        s.query(DocumentoPendiente).filter_by(estado="pendiente")
+    if (anio, mes) >= mes_del_tablero(hoy):
+        cubre.add("documentos")
+    else:
+        por_revisar = por_revisar.filter(Gasto.fecha <= fin)
+        por_resolver = por_resolver.filter(DocumentoPendiente.creado <= datetime.combine(fin, time.max))
+    documentos = Punto("documentos", "Documentos")
+    if n := por_resolver.count():
+        documentos.partes.append(("falta", f"{n} por resolver", "/adjuntar"))
+    if n := por_revisar.count():
+        documentos.partes.append(("falta", f"{n} por revisar", "/gastos/revisar"))
+    if not documentos.partes:
+        documentos.partes.append(("hecho", "al día", "/adjuntar"))
+    recibo = Punto("2593", "Recibo 2593")
+    for (a, b), fechas in sorted(calendario.fechas_2593(s).items()):
+        v = fechas[0]
+        if not inicio <= v.fecha <= fin:
+            continue
+        cubre |= {f"vencimiento:{x.id}" for x in fechas}
+        enlace = f"/impuestos/simple?anio={a}"
+        pago = s.query(func.max(PagoImpuesto.fecha)).filter_by(formulario="2593", anio=a, bimestre=b).scalar()
+        if pago or v.cumplido:
+            recibo.partes.append(("hecho", f"pagado el {_corta(pago)}" if pago else "cumplido", enlace))
+        elif v.fecha < hoy:
+            recibo.partes.append(("vencido", f"venció el {_corta(v.fecha)}", enlace))
+        else:
+            recibo.partes.append(("falta", f"vence el {_corta(v.fecha)}", enlace))
+    previo, primero = inicio - timedelta(days=1), s.query(func.min(Asiento.fecha)).scalar()
+    return ListaMes(anio, mes, [extracto, conciliacion, pila, punto_nomina, certificacion, documentos, recibo], cubre,
+                    anterior=f"{previo:%Y-%m}" if primero and primero <= previo else None,
+                    siguiente=f"{fin + timedelta(days=1):%Y-%m}" if fin < hoy else None)
+
+
+def _mes_pedido(hoy):
+    m = re.fullmatch(r"(20\d\d)-(0[1-9]|1[0-2])", request.args.get("mes", ""))
+    pedido = (int(m[1]), int(m[2])) if m else mes_del_tablero(hoy)
+    return pedido if pedido <= (hoy.year, hoy.month) else mes_del_tablero(hoy)
+
+
+# ------------------------------------------------------------------ pendientes
+
+def alertas(s, hoy, cubre=()):
+    """Avisos del tablero. `cubre`: los que ya muestra la lista del mes, que no se repiten."""
     res = []
     vencidas = [(doc, saldo) for doc, saldo in cartera.documentos_abiertos(s)
                 if doc.vencimiento and doc.vencimiento < hoy]
@@ -40,8 +243,16 @@ def alertas(s, hoy):
         res.append(("advertencia", f"{len(nc_mal)} nota(s) crédito de proveedor registrada(s) por pagar sobre facturas "
                     "de contado o ya pagadas: márquelas como pagadas con el banco del reintegro",
                     sum((nc.total for nc in nc_mal), CERO), "/gastos/revisar"))
+    por_resolver = s.query(DocumentoPendiente).filter_by(estado="pendiente").count()
+    if por_resolver and "documentos" not in cubre:
+        res.append(("advertencia", plural(por_resolver, "documento recibido por resolver", "documentos recibidos por resolver"),
+                    None, "/adjuntar"))
+    repetidos = duplicados.pares_repetidos(s)
+    if repetidos:
+        res.append(("info", plural(len(repetidos), "gasto que puede estar repetido", "gastos que pueden estar repetidos"),
+                    sum((g.total for _, g in repetidos), CERO), "/gastos/duplicados"))
     por_revisar = s.query(Gasto).filter(Gasto.revisado.is_(False)).count()
-    if por_revisar:
+    if por_revisar and "documentos" not in cubre:
         res.append(("advertencia", f"{por_revisar} gasto(s) importado(s) para revisar la categoría", None,
                     "/gastos/revisar"))
     sin_soporte = s.query(Gasto).filter(Gasto.soporte_archivo.is_(None), Gasto.xml_archivo.is_(None)).count()
@@ -77,14 +288,60 @@ def alertas(s, hoy):
     from .participacion import pendientes as participacion_pendientes
     por_cobrar = [c for c in participacion_pendientes(s) if c.fecha <= hoy - timedelta(days=30)]
     if por_cobrar:
-        res.append(("advertencia", plural(len(por_cobrar), "certificación", "certificaciones")
+        res.append(("advertencia", plural(len(por_cobrar), "ingreso")
                     + " de cuentas en participación sin pago del gestor hace más de 30 días", sum((c.saldo for c in por_cobrar), CERO), "/participacion/"))
-    for v in (s.query(Vencimiento).filter(Vencimiento.cumplido.is_(False), Vencimiento.fecha <= hoy + timedelta(days=30))
-              .order_by(Vencimiento.fecha)):
+    faltan_certificaciones = [p for p in certificaciones.faltantes(s, hoy) if f"certificacion:{p.anio}-{p.bimestre}" not in cubre]
+    if len(faltan_certificaciones) == 1:
+        p = faltan_certificaciones[0]
+        res.append(("advertencia", f"Falta registrar el ingreso en participación de {p.nombre}: {p.contrato.nombre}", None, "/participacion/#por-certificar"))
+    elif faltan_certificaciones:
+        res.append(("advertencia", f"Falta registrar el ingreso en participación de {len(faltan_certificaciones)} bimestres", None,
+                    "/participacion/#por-certificar"))
+    vencimientos = calendario.aplicables(s, s.query(Vencimiento).filter(
+        Vencimiento.cumplido.is_(False), Vencimiento.fecha <= hoy + timedelta(days=30)).order_by(Vencimiento.fecha))
+    pagadas = prestaciones.fechas_pagadas(s, vencimientos, hoy)
+    repetidas = {v.id for lista in calendario.fechas_2593(s).values() for v in lista[1:]}
+    for v in vencimientos:
+        if v in pagadas or v.id in repetidas or f"vencimiento:{v.id}" in cubre:
+            continue
+        recibo = calendario.recibo_de(v)
         nivel = "critico" if v.fecha < hoy else "advertencia"
         texto = "Vencido" if v.fecha < hoy else f"Vence el {v.fecha:%d/%m/%Y}"
-        res.append((nivel, f"{texto}: {v.obligacion} — {v.periodo}", None, "/impuestos/calendario"))
+        res.append((nivel, f"{texto}: {v.obligacion} — {v.periodo}", None,
+                    "/nomina/prestaciones?anio=" + v.periodo[-4:] if calendario.grupo(v) == "laboral" else
+                    f"/impuestos/simple?anio={recibo[0]}" if recibo else "/impuestos/calendario"))
+    # Prestaciones vencidas cuya fecha no está en el calendario (el de 2026 no trae las laborales)
+    vencidas = {(r.nombre, r.anio, r.limite) for r in prestaciones.por_pagar(s, hoy) if r.limite < hoy
+                and contab.config(s, f"calendario_generado_{r.limite.year}") != "si"}
+    for nombre, anio, limite in sorted(vencidas, key=lambda x: x[2]):
+        res.append(("critico", f"{nombre} de {anio} sin registrar: venció el {limite:%d/%m/%Y}", None,
+                    f"/nomina/prestaciones?anio={anio}"))
+    pila = calendario.pila_por_pagar(s, hoy)
+    if pila and f"pila:{hoy.replace(day=1) - timedelta(days=1):%Y-%m}" not in cubre:
+        limite, trabajado = pila
+        res.append(("critico" if limite < hoy else "advertencia", f"PILA de {trabajado}: "
+                    + ("venció" if limite < hoy else "vence") + f" el {limite:%d/%m/%Y} y no se ha registrado", None,
+                    "/adjuntar" if s.query(DocumentoPendiente).filter_by(estado="pendiente", tipo="pila").first() else "/pila/"))
+    # Valores del año sin confirmar: los del año en curso y, desde diciembre, los del siguiente
+    con_empleados = calendario.hay_empleados(s, date.max)
+    for anio in [hoy.year] + [hoy.year + 1] * (hoy.month == 12):
+        faltan = [parametros.NOMBRES[c] for c in parametros.pendientes(s, anio) if c == "uvt" or con_empleados]
+        if faltan:
+            res.append(("advertencia", f"Valores de {anio} sin confirmar: {', '.join(faltan)}", None, f"/configuracion/anio/{anio}"))
     return res
+
+
+def _mes_anterior_sin_cerrar(s, lista, hoy):
+    """Desde el día 21 el tablero muestra el mes en curso: lo que quedó del anterior se recuerda en «Pendientes»."""
+    if (lista.anio, lista.mes) != (hoy.year, hoy.month) or not lista.anterior:
+        return []
+    anterior = lista_del_mes(s, *map(int, lista.anterior.split("-")), hoy)
+    faltan = [p for p in anterior.puntos if p.clave != "documentos" and p.estado in ("vencido", "falta")]
+    # La PILA, la certificación y el recibo tienen su propio aviso
+    if not any(p.clave in ("extracto", "conciliacion", "nomina") for p in faltan):
+        return []
+    return [("advertencia", f"{calendario.MESES[anterior.mes - 1].capitalize()} de {anterior.anio}: "
+             + plural(len(faltan), "punto") + " por hacer", None, f"/?mes={lista.anterior}")]
 
 
 @bp.route("/")
@@ -113,12 +370,18 @@ def tablero():
         return sum((o.valor for o in s.query(OtroIngreso).filter(OtroIngreso.fecha.between(desde, fin_mes))), CERO)
     otros_mes, otros_anio = otros_ingresos(inicio_mes), otros_ingresos(inicio_anio)
     filas_cartera, tot_cartera = cartera.cartera_por_edades(s, hoy)
-    recibo = impuestos.recibo_2593(s, hoy.year, bim)
+    # El recibo por presentar: el del bimestre anterior mientras no se haya pagado; después, el que está en curso
+    previo = (hoy.year, bim - 1) if bim > 1 else (hoy.year - 1, 6)
+    recibo = next((r for r, _ in planeacion.recibos_pendientes(s, hoy) if (r.anio, r.bimestre) == previo and r.total > 0), None) \
+        or impuestos.recibo_2593(s, hoy.year, bim)
     serie = reportes.serie_mensual(s, hoy.year)
     por_categoria = reportes.gastos_por_categoria(s, inicio_anio, fin_mes)
     if len(por_categoria) > 8:  # las menores van juntas, para que la lista sume el total del año
         por_categoria = por_categoria[:7] + [("Otras categorías", sum((v for _, v in por_categoria[7:]), CERO))]
-    saldos_bancos, total_bancos = bancos.saldos_bancos(s, hoy)
+    lista = lista_del_mes(s, *_mes_pedido(hoy), hoy)
+    # El plazo del recibo ya está en su sello, salvo que esté vencido
+    del_recibo = calendario.fechas_2593(s).get((recibo.anio, recibo.bimestre), ())
+    cubre = (lista.cubre if lista.visible else set()) | {f"vencimiento:{v.id}" for v in del_recibo if v.fecha >= hoy}
     recaudado_anio = sum((r.valor for r in s.query(Recaudo).filter(Recaudo.fecha.between(inicio_anio, hoy))), CERO)
     recaudado_anio += sum((p.valor for p in s.query(PagoParticipacion)
                            .filter(PagoParticipacion.fecha.between(inicio_anio, hoy))), CERO)
@@ -126,16 +389,18 @@ def tablero():
     filas_cartera.sort(key=lambda f: (-f["+90"], -f["61-90"], -f["total"]))
 
     return render_template(
-        "tablero.html", ventas_mes=ventas_mes, ventas_anio=ventas_anio, recaudado_mes=recaudado_mes,
+        "tablero.html", hoy=hoy, ventas_mes=ventas_mes, ventas_anio=ventas_anio, recaudado_mes=recaudado_mes,
         part_mes=part_mes, part_anio=part_anio, otros_mes=otros_mes, otros_anio=otros_anio,
         filas_cartera=filas_cartera[:5], tot_cartera=tot_cartera, edades=cartera.EDADES, recibo=recibo,
         serie=serie, eje=_eje(serie), por_categoria=por_categoria,
         gastos_mes=reportes.total_gastos(s, inicio_mes, fin_mes),
         gastos_anio=reportes.total_gastos(s, inicio_anio, fin_mes), por_causar=reportes.personal_por_causar(s, hoy),
         recaudado_anio=recaudado_anio,
-        alertas=alertas(s, hoy), nombre_bimestre=impuestos.nombre_bimestre(bim),
+        alertas=_mes_anterior_sin_cerrar(s, lista, hoy) + alertas(s, hoy, cubre), lista=lista,
+        nombre_bimestre=impuestos.nombre_bimestre(bim),
+        bimestre_recibo=certificaciones.nombre_bimestre(recibo.anio, recibo.bimestre),
         proyeccion=impuestos.proyeccion_anual(s, hoy.year, hoy),
-        saldos_bancos=[f for f in saldos_bancos if f["banco"].activo], total_bancos=total_bancos)
+        libre=planeacion.libre_despues_de_obligaciones(s, hoy))
 
 
 def _eje(serie):

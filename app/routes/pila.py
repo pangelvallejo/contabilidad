@@ -5,11 +5,11 @@ from datetime import date
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 from sqlalchemy.orm import selectinload
 
-from .. import archivos, bancos, contab, impuestos, nomina, pila
+from .. import archivos, bancos, bandeja, contab, impuestos, nomina, pila
 from ..config import BIMESTRES
 from ..db import Session
-from ..models import CERO, Asiento, Banco, LineaPila, NominaEmpleado, PagoImpuesto, PlanillaPila, fin_de_mes
-from . import anio_arg, entero_requerido, explicar, fecha_arg
+from ..models import CERO, Asiento, Banco, Empleado, LineaPila, NominaEmpleado, PagoImpuesto, PlanillaPila, fin_de_mes
+from . import anio_arg, avisar_por_resolver, entero_requerido, explicar, fecha_arg
 
 bp = Blueprint("pila", __name__, url_prefix="/pila")
 
@@ -29,13 +29,13 @@ def _bimestres(s, anio):
     tomó en el recibo 2593. Art. 903, parágrafo 4, E.T.: el descuento no cubre el componente ICA y el exceso se toma en
     los recibos siguientes, así que el saldo se arrastra entre los bimestres del año. Lo que sobró del año anterior
     solo se avisa (impuestos.excedente_pension_anterior)."""
-    filas, arrastre = [], CERO
+    filas, arrastre, excluidos = [], CERO, impuestos.no_participan(s)
     for b in BIMESTRES:
         inicio, fin = impuestos.rango_bimestre(anio, b)
         planillas = (s.query(PlanillaPila).options(selectinload(PlanillaPila.lineas))
                      .filter(PlanillaPila.fecha.between(inicio, fin)).all())
         recibos = s.query(PagoImpuesto).filter_by(formulario="2593", anio=anio, bimestre=b).all()
-        pagado = sum((p.pension_empleador for p in planillas), CERO)
+        pagado = sum((impuestos.pension_descontable(p, excluidos) for p in planillas), CERO)
         tomado = sum((r.aportes_pension or CERO for r in recibos), CERO)
         # Componente nacional del bimestre antes del descuento: lo pagado de SIMPLE sin el ICA, más lo descontado
         nacional = sum((max(r.valor_simple - (r.componente_ica or CERO), CERO) for r in recibos), CERO) + tomado
@@ -116,9 +116,10 @@ def _registrar(anio):
         if not elegidas and not fallas:
             raise ValueError("Marque «registrar» en las planillas que quiere contabilizar.")
         mover = bool(request.form.get("mover_bloqueo"))
-        hechas, nominas, avisos, creados = [], 0, [], set()
+        hechas, nominas, avisos, creados, anios, de_bandeja = [], 0, [], set(), set(), False
         for p, archivo, fecha in sorted(elegidas, key=lambda x: (x[0].periodo_pension, x[0].numero)):
             if s.query(PlanillaPila).filter_by(numero=p.numero).first():
+                de_bandeja = bandeja.resolver(s, "pila", p.numero) is not None or de_bandeja
                 continue  # ya registrada
             propios = []
             try:
@@ -128,18 +129,24 @@ def _registrar(anio):
                 with contab.bloqueo_movido(s, _fechas_registro(s, p.periodo_pension, fecha), mover), s.begin_nested():
                     nomina.pasar_a_su_mes(s, p.periodo_pension, propios, creados)
                     nuevas = nomina.desde_pila(s, _guardar_planilla(s, p, archivo, fecha, banco_id), propios, creados)
+                    resuelto = bandeja.resolver(s, "pila", p.numero)
             except Exception as e:  # noqa: BLE001
                 fallas.append(f"Planilla {p.numero}: {explicar(e)}")
                 continue
+            de_bandeja = resuelto is not None or de_bandeja
             hechas.append(fecha.year)
+            anios.add(int(p.periodo_pension[:4]))
             nominas += len(nuevas)
             avisos += propios
         if not hechas:
-            s.rollback()
             if fallas:
                 raise ValueError(" ".join(fallas))
+            s.commit()
             flash("Las planillas marcadas ya estaban registradas.", "info")
+            avisar_por_resolver(s, de_bandeja)
             return redirect(url_for("pila.lista", anio=anio))
+        avisos += [f"El salario mínimo y el subsidio de transporte de {a} no están confirmados: regístrelos en "
+                   f"Configuración, «Valores de {a}»." for a in sorted(anios) if nomina.valores_provisionales(s, a)]
         s.commit()
     except Exception as e:  # noqa: BLE001
         s.rollback()
@@ -152,6 +159,7 @@ def _registrar(anio):
         flash(f"No se registró: {falla}", "error")
     for aviso in dict.fromkeys(avisos):
         flash(aviso, "adv")
+    avisar_por_resolver(s, de_bandeja)
     return redirect(url_for("pila.lista", anio=hechas[-1]))
 
 
@@ -177,6 +185,12 @@ def lista():
                 errores.append(f"{f.filename}: no se pudo leer ({type(e).__name__}).")
         if not leidas and not errores:
             errores.append("Seleccione uno o varios PDF de la planilla PILA.")
+    elif request.args.getlist("doc"):  # planillas de la bandeja de Adjuntar
+        for archivo in bandeja.archivos_de(Session(), request.args.getlist("doc", type=int), "pila"):
+            try:
+                leidas.append((_leer_guardado(archivo), archivo))
+            except ValueError as e:
+                errores.append(str(e))
     s = Session()
     propuestas = [_propuesta(s, p, a) for p, a in sorted(leidas, key=lambda x: (x[0].periodo_salud, x[0].numero))]
     planillas = (s.query(PlanillaPila).options(selectinload(PlanillaPila.lineas))
@@ -188,7 +202,9 @@ def lista():
                                    for x in propuestas)
     return render_template("pila/lista.html", anio=anio, planillas=planillas, tot=tot, propuestas=propuestas,
                            errores=errores, bancos=s.query(Banco).filter_by(activo=True).order_by(Banco.id).all(),
-                           bimestres=_bimestres(s, anio), anio_previo=impuestos.excedente_pension_anterior(s, anio), nombres=pila.NOMBRES_SUBSISTEMA, tope=tope,
+                           bimestres=_bimestres(s, anio),
+                           excluidos=s.query(Empleado).filter(Empleado.participa_actividad.is_(False)).all(),
+                           sin_separar=sum(p.detalle_cuadra is False for p in planillas), anio_previo=impuestos.excedente_pension_anterior(s, anio), nombres=pila.NOMBRES_SUBSISTEMA, tope=tope,
                            bloqueado=bloqueado)
 
 

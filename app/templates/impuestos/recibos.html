@@ -56,7 +56,7 @@
   <p><label class="check"><input type="checkbox" name="mover_bloqueo"> Permitir registrar en bimestres bloqueados (la contabilidad está bloqueada hasta el {{ tope|fecha }}; al terminar vuelve a quedar bloqueada)</label></p>
   {% endif %}
   <div class="botonera"><button class="primario" name="accion" value="registrar" data-espera="Registrando…">Registrar en la contabilidad</button>
-    <a class="btn" href="/impuestos/recibos">Cancelar</a></div>
+    <a class="btn" href="{{ '/adjuntar' if request.args.get('doc') else '/impuestos/recibos' }}">Cancelar</a></div>
   <p class="nota">Por cada formulario se registra el pago desde el banco y el gasto por impuesto SIMPLE (cuenta 540505, incluye el ICA consolidado); el IVA, si hay, va contra el IVA por pagar. «Ingreso a reconocer» crea una certificación de cuentas en participación por los ingresos declarados que aún no están en la contabilidad (débito 138010, crédito 415510, sin IVA), con fecha del último día del bimestre. Si en el bimestre también facturó directamente, el valor sugerido ya descuenta lo facturado.</p>
 </form>
 <script>

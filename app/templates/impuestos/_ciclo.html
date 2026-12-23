@@ -3,7 +3,8 @@
 {%- set ciclo_q = request.args.get('anio', '')|int(0) -%}
 {%- set ciclo_anio = anio if anio is defined else (ciclo_q if 2000 <= ciclo_q <= 2100 else hoy.year) -%}
 {%- set ciclo_ruta = '/impuestos/simple' if request.path == '/impuestos/recibos'
-      else ('/impuestos/iva' if request.path.startswith('/impuestos/iva') else request.path) -%}
+      else ('/impuestos/iva' if request.path.startswith('/impuestos/iva')
+      else ('/impuestos/exogena' if request.path.startswith('/impuestos/exogena') else request.path)) -%}
 <nav class="pestanas" aria-label="Ciclo tributario">
   {%- for destino, texto in [('/impuestos/iva', 'IVA por bimestre'), ('/impuestos/simple', 'Recibos 2593'),
                               ('/impuestos/f260', 'F260 SIMPLE'), ('/impuestos/f300', 'F300 IVA'),

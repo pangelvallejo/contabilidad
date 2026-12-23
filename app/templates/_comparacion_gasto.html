@@ -1,0 +1,23 @@
+{# La factura recibida frente a los gastos que parecen ser el mismo. Usa p (documento de la bandeja), c (bandeja.comparacion),
+   cuentas y volver (a dónde regresar si no se une). #}
+<form method="post" action="/adjuntar/{{ p.id }}" class="comparar">
+  <input type="hidden" name="volver" value="{{ volver }}">
+  <div class="tabla-scroll">
+  <table class="comparacion">
+    <thead><tr><th></th><th>Factura {{ c.doc.numero }}</th>
+      {% for g in c.gastos %}<th>{% if c.gastos|length > 1 %}<label class="check"><input type="radio" name="gasto_id" value="{{ g.id }}" {{ 'checked' if loop.first }}> Gasto ya registrado</label>{% else %}<input type="hidden" name="gasto_id" value="{{ g.id }}">Gasto ya registrado{% endif %}</th>{% endfor %}</tr></thead>
+    <tr><td>Fecha</td><td>{{ c.doc.fecha|fecha }}</td>{% for g in c.gastos %}<td><a href="/gastos/{{ g.id }}">{{ g.fecha|fecha }}</a></td>{% endfor %}</tr>
+    <tr><td>Proveedor</td><td>{{ c.doc.emisor.nombre }}</td>{% for g in c.gastos %}<td>{{ g.proveedor.nombre if g.proveedor else 'Sin proveedor' }}</td>{% endfor %}</tr>
+    <tr><td>Concepto</td><td>{{ c.doc.descripcion or '—' }}</td>{% for g in c.gastos %}<td>{{ g.descripcion or '—' }} <span class="nota">{{ g.categoria.nombre }}</span></td>{% endfor %}</tr>
+    <tr><td>IVA</td><td>{{ c.doc.iva|pesos }}</td>{% for g in c.gastos %}<td>{{ g.iva|pesos }}</td>{% endfor %}</tr>
+    <tr><td>Total</td><td><b>{{ c.doc.total|pesos }}</b></td>{% for g in c.gastos %}<td><b>{{ g.total|pesos }}</b></td>{% endfor %}</tr>
+    <tr><td>Pago</td><td>{{ 'A crédito' if c.doc.forma_pago == '2' else '—' }}</td>{% for g in c.gastos %}<td>{% if g.forma_pago == 'contado' %}Pagado desde {{ cuentas.get(g.cuenta_pago, 'otra cuenta') }}{% else %}Por pagar {{ g.saldo|pesos }}{% endif %}</td>{% endfor %}</tr>
+  </table>
+  </div>
+  {% if c.bloqueado %}<p><label class="check"><input type="checkbox" name="mover_bloqueo"> Permitir registrar en meses bloqueados (hasta el {{ c.tope|fecha }}). Cambia un bimestre que ya declaró: revise con su contador si debe corregirlo.</label></p>{% endif %}
+  <p class="nota">Al unirlos queda un solo gasto, con la fecha, el proveedor y el IVA de la factura; la categoría, el pago y el soporte del gasto se conservan, y su concepto queda en las notas.</p>
+  <div class="acciones-doc">
+    <button class="primario" name="accion" value="completar">Es el mismo: completar</button>
+    <button name="accion" value="aparte">Es otro: registrar aparte</button>
+  </div>
+</form>

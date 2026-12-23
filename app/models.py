@@ -391,9 +391,13 @@ class CertificacionParticipacion(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     contrato_id: Mapped[int] = mapped_column(ForeignKey("contratos_participacion.id"))
     fecha: Mapped[date] = mapped_column(Date, index=True)          # fecha en que se reconoce el ingreso
+    fecha_emision: Mapped[date | None] = mapped_column(Date)       # la del documento; informativa, ningún cálculo la usa
     periodo_desde: Mapped[date | None] = mapped_column(Date)
     periodo_hasta: Mapped[date | None] = mapped_column(Date)
     ingresos_contrato: Mapped[Decimal | None] = mapped_column(Dinero)  # lo que facturó el gestor en el periodo
+    # Costos y gastos del contrato en el periodo: solo salen en el soporte que firma el gestor, ningún cálculo los usa
+    costos_contrato: Mapped[Decimal | None] = mapped_column(Dinero)
+    gastos_contrato: Mapped[Decimal | None] = mapped_column(Dinero)
     porcentaje: Mapped[Decimal | None] = mapped_column(Numeric(7, 4))
     valor: Mapped[Decimal] = mapped_column(Dinero)                  # ingreso certificado a favor de la firma
     referencia: Mapped[str | None] = mapped_column(String(80))
@@ -402,6 +406,8 @@ class CertificacionParticipacion(Base):
     # Reconocida al importar un Formulario 2593: el ingreso ya se declaró en el bimestre de la certificación. En base
     # caja cuenta en esa fecha y los pagos posteriores del gestor no se vuelven a sumar a los ingresos brutos.
     declarada_2593: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Retención en la fuente que el gestor le traslada: se propone para el renglón 50 del 2593, ningún cálculo la resta
+    retencion: Mapped[Decimal | None] = mapped_column(Dinero)
     creado: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
 
     contrato: Mapped[ContratoParticipacion] = relationship(back_populates="certificaciones")
@@ -535,6 +541,11 @@ class Empleado(Base):
     fecha_ingreso: Mapped[date | None] = mapped_column(Date)
     # Salario integral (art. 132 CST): los aportes se liquidan sobre el 70 %, así que el IBC no es el salario
     salario_integral: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Subsidio de transporte: el programa lo agrega a las nóminas nuevas de quien gana hasta dos mínimos
+    con_auxilio: Mapped[bool] = mapped_column(Boolean, default=True)
+    fecha_retiro: Mapped[date | None] = mapped_column(Date)    # hasta aquí se calculan sus prestaciones
+    # Su aporte a pensión cuenta en el descuento del 2593 (art. 903, par. 4, E.T.)
+    participa_actividad: Mapped[bool] = mapped_column(Boolean, default=True)
     activo: Mapped[bool] = mapped_column(Boolean, default=True)
     creado: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
 
@@ -583,6 +594,9 @@ class NominaEmpleado(Base):
     origen: Mapped[str | None] = mapped_column(String(6))              # 'manual' (creada antes de la PILA) o 'pila'
     previo: Mapped[str | None] = mapped_column(Text)                   # valores a mano antes de llegar la PILA (JSON)
     ajustada: Mapped[bool] = mapped_column(Boolean, default=False)     # el usuario cambió lo que dejó la PILA
+    sin_auxilio: Mapped[bool] = mapped_column(Boolean, default=False)  # el usuario quitó el subsidio de este mes
+    dias_sin_auxilio: Mapped[int] = mapped_column(Integer, default=0)  # vacaciones, incapacidad o licencia
+    dias_vacaciones: Mapped[int | None] = mapped_column(Integer)       # disfrutadas; vacío: las que diga la PILA
     pago_fecha: Mapped[date | None] = mapped_column(Date)
     pago_banco_id: Mapped[int | None] = mapped_column(ForeignKey("bancos.id"))
     pago_valor: Mapped[Decimal | None] = mapped_column(Dinero)
@@ -596,6 +610,11 @@ class NominaEmpleado(Base):
                                                        order_by="LineaNomina.id")
     descuentos: Mapped[list["DescuentoNomina"]] = relationship(back_populates="nomina", cascade="all, delete-orphan",
                                                                order_by="DescuentoNomina.id")
+
+    @property
+    def dias_auxilio(self):
+        """Días con subsidio de transporte: los del mes menos los de vacaciones, incapacidad o licencia."""
+        return max((self.dias or 0) - (self.dias_sin_auxilio or 0), 0)
 
     @property
     def adicionales(self):
@@ -630,6 +649,7 @@ class LineaNomina(Base):
     concepto: Mapped[str] = mapped_column(String(20))
     descripcion: Mapped[str | None] = mapped_column(String(160))
     valor: Mapped[Decimal] = mapped_column(Dinero)
+    automatica: Mapped[bool] = mapped_column(Boolean, default=False)   # la agregó el programa al crear la nómina
 
     nomina: Mapped[NominaEmpleado] = relationship(back_populates="lineas")
 
@@ -654,6 +674,33 @@ class DescuentoNomina(Base):
         return self.descripcion or DESCUENTOS_NOMINA.get(self.concepto, ("Otro descuento",))[0]
 
 
+class PagoPrestacion(Base):
+    """Pago de una prestación social por fuera de la nómina del mes: cesantías al fondo, intereses, prima o vacaciones
+    en dinero. Puede haber varios del mismo concepto y año (consignaciones mensuales, abonos)."""
+    __tablename__ = "pagos_prestacion"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    empleado_id: Mapped[int] = mapped_column(ForeignKey("empleados.id"))
+    concepto: Mapped[str] = mapped_column(String(20))              # clave de CONCEPTOS_NOMINA
+    anio: Mapped[int] = mapped_column(Integer, index=True)         # año al que corresponde, no el del pago
+    semestre: Mapped[int | None] = mapped_column(Integer)          # solo la prima
+    fecha: Mapped[date] = mapped_column(Date)
+    banco_id: Mapped[int] = mapped_column(ForeignKey("bancos.id"))
+    valor: Mapped[Decimal] = mapped_column(Dinero)
+    fondo_id: Mapped[int | None] = mapped_column(ForeignKey("terceros.id"))  # cesantías: fondo donde se consignaron
+    motivo: Mapped[str | None] = mapped_column(String(200))        # cesantías pagadas directamente al trabajador
+    soporte_archivo: Mapped[str | None] = mapped_column(String(250))
+    creado: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+
+    empleado: Mapped[Empleado] = relationship()
+    banco: Mapped[Banco] = relationship()
+    fondo: Mapped[Tercero | None] = relationship()
+
+    @property
+    def nombre(self):
+        nombre = CONCEPTOS_NOMINA.get(self.concepto, ("Prestación",))[0]
+        return f"{nombre} {self.anio}" + (f", semestre {self.semestre}" if self.semestre else "")
+
+
 class Gasto(Base):
     __tablename__ = "gastos"
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -674,6 +721,7 @@ class Gasto(Base):
     cuenta_pago: Mapped[str | None] = mapped_column(ForeignKey("cuentas.codigo"))  # para contado
     xml_archivo: Mapped[str | None] = mapped_column(String(250))
     soporte_archivo: Mapped[str | None] = mapped_column(String(250))
+    otros_soportes: Mapped[str | None] = mapped_column(Text)  # los que quedaron al unir dos gastos, uno por renglón
     origen: Mapped[str] = mapped_column(String(10), default="manual")  # manual | xml | correo | carpeta | banco
     revisado: Mapped[bool] = mapped_column(Boolean, default=True)
     recurrente: Mapped[bool] = mapped_column(Boolean, default=False)  # se espera cada mes (arriendo, internet…)
@@ -683,6 +731,7 @@ class Gasto(Base):
     reembolsado: Mapped[bool] = mapped_column(Boolean, default=False)   # ya se incluyó en una factura
     notas: Mapped[str | None] = mapped_column(Text)
     creado: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+    antes_de_completar: Mapped[str | None] = mapped_column(Text)  # JSON: datos previos a unirle su factura electrónica
 
     proveedor: Mapped[Tercero | None] = relationship()
     categoria: Mapped[CategoriaGasto] = relationship()
@@ -696,6 +745,21 @@ class Gasto(Base):
     @property
     def signo(self):
         return -1 if self.tipo_soporte == "NC" else 1
+
+    @property
+    def soportes_extra(self):
+        return (self.otros_soportes or "").splitlines()
+
+    def agregar_soportes(self, *rutas):
+        """Archivos que acompañan al gasto: el primero es el soporte; los demás se conservan aparte."""
+        todos = [x for x in dict.fromkeys([self.soporte_archivo, *self.soportes_extra, *rutas]) if x]
+        self.soporte_archivo = todos[0] if todos else None
+        self.otros_soportes = "\n".join(todos[1:]) or None
+
+    def anotar(self, texto):
+        """Agrega un renglón a las notas, si no estaba."""
+        if texto not in (self.notas or "").splitlines():
+            self.notas = f"{self.notas}\n{texto}" if self.notas else texto
 
     @property
     def iva_desc_valor(self):
@@ -798,6 +862,8 @@ class MovimientoBanco(Base):
     origen_tipo: Mapped[str | None] = mapped_column(String(12))  # recaudo | pagogasto | gasto | impuesto | asiento
     origen_id: Mapped[int | None] = mapped_column(Integer)
     creado_aqui: Mapped[bool] = mapped_column(Boolean, default=False)  # el documento vinculado lo creó la conciliación
+    # Cuenta con que estaba pagado el gasto antes de pasarlo a este banco al conciliar: «Deshacer» la devuelve
+    cuenta_anterior: Mapped[str | None] = mapped_column(String(12))
     importado: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
 
     banco: Mapped[Banco] = relationship()
@@ -810,6 +876,26 @@ class CorreoProcesado(Base):
     fecha: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
     asunto: Mapped[str | None] = mapped_column(String(250))
     resultado: Mapped[str | None] = mapped_column(Text)
+
+
+class DocumentoPendiente(Base):
+    """Documento recibido (Adjuntar, correo o carpeta vigilada) que no se pudo registrar solo: queda en la bandeja con
+    el motivo hasta que el usuario lo resuelva o lo descarte. El archivo se conserva siempre."""
+    __tablename__ = "documentos_pendientes"
+    __table_args__ = (UniqueConstraint("huella", "clave"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tipo: Mapped[str] = mapped_column(String(15))  # xml | pila | 2593 | certificacion | extracto | correo | otro
+    nombre: Mapped[str] = mapped_column(String(250))
+    archivo: Mapped[str | None] = mapped_column(String(250))  # vacío solo en los avisos del correo
+    clave: Mapped[str] = mapped_column(String(120), default="")  # CUFE, número de planilla o de formulario
+    huella: Mapped[str] = mapped_column(String(64))  # sha1 del contenido
+    motivo: Mapped[str] = mapped_column(String(20))  # posible_duplicado | bloqueado | ajeno | error | por_confirmar | elegir_banco
+    mensaje: Mapped[str | None] = mapped_column(Text)
+    gasto_id: Mapped[int | None] = mapped_column(ForeignKey("gastos.id", ondelete="SET NULL"))  # gasto que parece ser el mismo
+    origen: Mapped[str] = mapped_column(String(10), default="manual")  # manual | correo | carpeta
+    estado: Mapped[str] = mapped_column(String(12), default="pendiente", index=True)  # pendiente | resuelto | descartado
+    creado: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
+    ya_registrados: Mapped[str | None] = mapped_column(Text)  # del correo por volver a leer: lo que sí se registró antes
 
 
 class Bitacora(Base):
@@ -832,3 +918,6 @@ class Vencimiento(Base):
     fecha: Mapped[date] = mapped_column(Date)
     cumplido: Mapped[bool] = mapped_column(Boolean, default=False)
     notas: Mapped[str | None] = mapped_column(Text)
+    # calculada: la puso app/calendario.py con el NIT; oficial: confirmada; usuario: la cambió el usuario
+    estado: Mapped[str] = mapped_column(String(12), default="oficial")
+    norma: Mapped[str | None] = mapped_column(String(120))

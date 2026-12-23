@@ -30,6 +30,9 @@ def test_la_pila_arma_la_nomina_del_mes_trabajado(cliente_web, s):
 def test_subsidio_de_transporte_con_un_clic_y_otros_pagos(cliente_web, s):
     from app.models import NominaEmpleado
     _con_pila(cliente_web, s)
+    puestos = [(n.id, n.lineas[0].id) for n in s.query(NominaEmpleado)]  # el que agregó el programa se puede quitar
+    for nid, lid in puestos:
+        cliente_web.post("/nomina/2026-03", data={"accion": "quitar_linea", "nomina_id": nid, "linea_id": lid})
     nid = s.query(NominaEmpleado).order_by(NominaEmpleado.id).first().id
     cliente_web.post("/nomina/2026-03", data={"accion": "auxilio", "nomina_id": nid})
     n = s.get(NominaEmpleado, nid)
@@ -103,7 +106,7 @@ def test_eliminar_la_pila_quita_las_nominas_sin_movimiento(cliente_web, s):
     from app.models import NominaEmpleado, PlanillaPila
     _con_pila(cliente_web, s)
     n = s.query(NominaEmpleado).order_by(NominaEmpleado.id).first()
-    cliente_web.post("/nomina/2026-03", data={"accion": "auxilio", "nomina_id": n.id})
+    cliente_web.post("/nomina/2026-03", data={"accion": "agregar", "nomina_id": n.id, "concepto": "otro", "valor": "50.000"})
     cliente_web.post(f"/pila/{s.query(PlanillaPila).one().id}/eliminar")
     quedan = s.query(NominaEmpleado).all()
     assert [x.id for x in quedan] == [n.id] and quedan[0].planilla_id is None
