@@ -40,10 +40,14 @@ PUC = [
     ("23", "Cuentas por pagar", "C"),
     ("2355", "Deudas con accionistas o socios", "C"),
     ("235505", "Reembolsos de gastos a socios", "C"),
+    ("2365", "Retención en la fuente", "C"),
+    ("236505", "Retención en la fuente por salarios", "C"),
     ("2370", "Retenciones y aportes de nómina", "C"),
-    ("237005", "Aportes a EPS (descontados al trabajador)", "C"),
+    ("237005", "Aportes a EPS por pagar", "C"),
+    ("237006", "Aportes a riesgos laborales (ARL) por pagar", "C"),
+    ("237010", "Aportes a caja de compensación, SENA e ICBF por pagar", "C"),
     ("2380", "Acreedores varios", "C"),
-    ("238030", "Fondos de pensiones (descontado al trabajador)", "C"),
+    ("238030", "Aportes a fondos de pensiones por pagar", "C"),
     ("238095", "Otros acreedores", "C"),
     ("24", "Impuestos, gravámenes y tasas", "C"),
     ("2404", "De renta y complementarios", "C"),
@@ -160,6 +164,10 @@ PUC = [
     ("540505", "Impuesto unificado SIMPLE", "D"),
 ]
 
+# Cuentas que cambiaron de contenido: desde la 1.7.1 también llevan la parte del empleador (código: nombre anterior)
+RENOMBRADAS = {"237005": "Aportes a EPS (descontados al trabajador)",
+               "238030": "Fondos de pensiones (descontado al trabajador)"}
+
 # (nombre, cuenta, concepto exógena 1001, palabras clave, IVA descontable por defecto)
 CATEGORIAS = [
     ("Arriendo de oficina", "512010", "5005", "arrendamiento,arriendo,canon,administracion propiedad horizontal", True),
@@ -231,10 +239,30 @@ VENCIMIENTOS = [
     ("Recibo 2593: anticipo SIMPLE + IVA", "Bimestre 4 (jul-ago) 2026", date(2026, 9, 17)),
     ("Recibo 2593: anticipo SIMPLE + IVA", "Bimestre 5 (sep-oct) 2026", date(2026, 11, 20)),
     ("Recibo 2593: anticipo SIMPLE + IVA", "Bimestre 6 (nov-dic) 2026", date(2027, 1, 21)),
-    ("Declaración anual consolidada de IVA (F300)", "Año gravable 2026", date(2027, 2, 19)),
-    ("Declaración anual SIMPLE (F260)", "Año gravable 2026", date(2027, 4, 23)),
+    ("Declaración anual consolidada de IVA (F300)", "Año gravable 2026", date(2027, 2, 18)),
+    ("Declaración anual SIMPLE (F260)", "Año gravable 2026", date(2027, 4, 20)),
 ]
-NOTA_FECHA_ESTIMADA = "Fecha estimada con el calendario 2026; confirmar con el decreto de plazos de 2027."
+NOTA_FECHA_ESTIMADA = "Fecha calculada con la regla de días hábiles; confírmela en el calendario de la DIAN para 2027."
+NOTA_F260_2027 = ("Fecha calculada. Sería el 21 de abril si la DIAN no cuenta como hábil el día cívico del 16, como en "
+                  "2026: presente a más tardar el 20 hasta que publique el calendario.")
+# Hasta la 1.7.0 estas dos fechas quedaron después del vencimiento: {obligación: (fecha anterior, nota)}
+FECHAS_2027_CORREGIDAS = {
+    "Declaración anual consolidada de IVA (F300)": (date(2027, 2, 19), NOTA_FECHA_ESTIMADA),
+    "Declaración anual SIMPLE (F260)": (date(2027, 4, 23), NOTA_F260_2027),
+}
+
+
+def corregir_fechas_2027(session):
+    """Bases anteriores a la 1.7.1: adelanta el F300 y el F260 del año gravable 2026 si conservan la fecha que sembró el
+    programa. Lo que el usuario editó o ya marcó cumplido no se toca, y repetirla no cambia nada."""
+    nuevas = {o: f for o, _, f in VENCIMIENTOS}
+    corregidas = 0
+    for obligacion, (vieja, nota) in FECHAS_2027_CORREGIDAS.items():
+        for v in session.query(Vencimiento).filter_by(obligacion=obligacion, periodo="Año gravable 2026", fecha=vieja,
+                                                      cumplido=False):
+            v.fecha, v.notas = nuevas[obligacion], nota
+            corregidas += 1
+    return corregidas
 
 
 def sembrar(session):
@@ -256,6 +284,10 @@ def _sembrar(session):
         padre = session.get(Cuenta, codigo[:-2]) if len(codigo) > 2 else None
         if padre is not None and padre.movimiento:
             padre.movimiento = False
+    for codigo, anterior in RENOMBRADAS.items():
+        cuenta = session.get(Cuenta, codigo)
+        if cuenta is not None and cuenta.nombre == anterior:
+            cuenta.nombre = next(n for c, n, _ in PUC if c == codigo)
     session.flush()
 
     if not session.query(CategoriaGasto).first():
@@ -274,7 +306,7 @@ def _sembrar(session):
     if not session.query(Vencimiento).first():
         hoy = date.today()
         for obligacion, periodo, fecha in VENCIMIENTOS:
-            nota = NOTA_FECHA_ESTIMADA if fecha.year == 2027 and fecha.month > 1 else None
+            nota = FECHAS_2027_CORREGIDAS[obligacion][1] if fecha.year == 2027 and fecha.month > 1 else None
             # Lo vencido antes de instalar el programa se marca cumplido para no generar falsas alertas.
             if fecha < hoy:
                 nota = "Vencido antes de instalar el programa; marcado como cumplido. Verifique."

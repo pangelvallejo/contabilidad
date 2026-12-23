@@ -64,20 +64,35 @@ def iva_detalle(anio, bim):
                            nombre=impuestos.nombre_bimestre(bim))
 
 
-@bp.route("/simple")
-def simple():
-    s = Session()
-    anio = anio_arg()
-    recibos = [impuestos.recibo_2593(s, anio, b) for b in BIMESTRES]
-    # Asiento de cada pago, para enlazarlo desde la lista de pagos registrados
-    pagos = sorted((p for r in recibos for p in r.pagos), key=lambda p: (p.bimestre, p.fecha, p.id))
+def _asientos_de_pagos(s, pagos):
+    """{id del pago: id de su asiento}, para enlazarlo desde la lista de pagos registrados."""
     asientos = {}
     if pagos:
         for a_id, origen in (s.query(Asiento.id, Asiento.origen)
                              .filter(Asiento.origen.in_([f"impuesto:{p.id}" for p in pagos])).order_by(Asiento.id)):
             asientos.setdefault(int(origen.split(":")[1]), a_id)
+    return asientos
+
+
+def _pagos_declaracion(s, formulario, anio):
+    """Pagos del F260 o del F300 de un año, por fecha."""
+    return (s.query(PagoImpuesto).filter_by(formulario=formulario, anio=anio)
+            .order_by(PagoImpuesto.fecha, PagoImpuesto.id).all())
+
+
+def _por_pagar(dec, pagos):
+    """Valor sugerido para el pago: el saldo del formulario (en miles, como se presenta) menos lo ya pagado."""
+    return max(dec.formulario["saldo"] - sum((p.total for p in pagos), contab.CERO), contab.CERO)
+
+
+@bp.route("/simple")
+def simple():
+    s = Session()
+    anio = anio_arg()
+    recibos = [impuestos.recibo_2593(s, anio, b) for b in BIMESTRES]
+    pagos = sorted((p for r in recibos for p in r.pagos), key=lambda p: (p.bimestre, p.fecha, p.id))
     return render_template("impuestos/simple.html", recibos=recibos, anio=anio, nombres=impuestos.nombre_bimestre,
-                           pagos=pagos, asientos=asientos,
+                           pagos=pagos, asientos=_asientos_de_pagos(s, pagos),
                            bancos=s.query(Banco).filter_by(activo=True).all(),
                            tabla=SIMPLE_TARIFA_BIMESTRAL, uvt=impuestos.uvt(anio, s),
                            base=contab.config(s, "simple_base", "causacion"))
@@ -181,7 +196,7 @@ def f260():
             flash(f"No se pudo causar: {explicar(e)}", "error")
         return redirect(url_for("impuestos.f260", anio=anio))
     dec = impuestos.declaracion_simple(s, anio)
-    pagos = s.query(PagoImpuesto).filter_by(formulario="260", anio=anio).all()
+    pagos = _pagos_declaracion(s, "260", anio)
     # Año cerrado: se muestran las cifras guardadas al causar. Si no las hay (causado con una versión anterior) o el
     # año sigue abierto, se avisa cuando el recálculo no coincide con el impuesto que quedó en la contabilidad.
     congelado = impuestos.f260_causado(s, anio) is not None
@@ -190,7 +205,8 @@ def f260():
     return render_template("impuestos/f260.html", dec=dec, anio=anio, tabla=SIMPLE_TARIFA_ANUAL,
                            congelado=congelado, causado=causado, cerrado=impuestos._anio_cerrado(s, anio),
                            impuesto_causado=impuesto_causado,
-                           uvt=impuestos.uvt(anio, s), pagos=pagos, bancos=s.query(Banco).filter_by(activo=True).all())
+                           uvt=impuestos.uvt(anio, s), pagos=pagos, asientos=_asientos_de_pagos(s, pagos),
+                           por_pagar=_por_pagar(dec, pagos), bancos=s.query(Banco).filter_by(activo=True).all())
 
 
 @bp.route("/f300")
@@ -198,9 +214,11 @@ def f300():
     s = Session()
     anio = anio_arg()
     dec = impuestos.declaracion_iva(s, anio)
-    pagos = s.query(PagoImpuesto).filter_by(formulario="300", anio=anio).all()
+    pagos = _pagos_declaracion(s, "300", anio)
     bimestres = [(b, impuestos.nombre_bimestre(b), impuestos.resumen_iva_bimestre(s, anio, b)) for b in BIMESTRES]
     return render_template("impuestos/f300.html", dec=dec, anio=anio, pagos=pagos, bimestres=bimestres,
+                           asientos=_asientos_de_pagos(s, pagos), por_pagar=_por_pagar(dec, pagos),
+                           saldo_exacto=dec.resumen.neto - dec.pagos_bimestrales - dec.saldo_favor_anterior,
                            bancos=s.query(Banco).filter_by(activo=True).all())
 
 
@@ -214,14 +232,14 @@ def calendario():
                 return redirect(url_for("impuestos.calendario"))
             s.add(Vencimiento(obligacion=request.form["obligacion"].strip(), periodo=request.form.get("periodo"),
                               fecha=fecha_arg("fecha"), notas=request.form.get("notas") or None))
-        elif request.form.get("eliminar"):
-            v = s.get(Vencimiento, request.form.get("eliminar", type=int) or 0)
-            if v is not None:
-                s.delete(v)
         else:
-            for v in s.query(Vencimiento):
-                v.fecha = fecha_arg(f"fecha_{v.id}", v.fecha)
-                v.cumplido = check(f"cumplido_{v.id}")
+            eliminar = request.form.get("eliminar", type=int)
+            for v in s.query(Vencimiento).all():
+                if v.id == eliminar:
+                    s.delete(v)
+                elif f"fecha_{v.id}" in request.form:  # al eliminar una fila se guardan también las demás editadas
+                    v.fecha = fecha_arg(f"fecha_{v.id}", v.fecha)
+                    v.cumplido = check(f"cumplido_{v.id}")
         s.commit()
         flash("Calendario actualizado.", "ok")
         return redirect(url_for("impuestos.calendario"))
@@ -381,21 +399,41 @@ def recibos():
     from sqlalchemy.orm import selectinload
     from .. import recibos_dian
     from ..models import CertificacionParticipacion, ContratoParticipacion, Tercero
+    # Los PDF se leen antes de abrir la transacción: mientras dure, nadie más podría escribir en la base
+    registrar = request.method == "POST" and request.form.get("accion") == "registrar"
+    leidos, nuevos, errores = [], [], []
+    if registrar:
+        try:
+            for i in [i for i in request.form.getlist("fila") if i.isdecimal()]:
+                archivo = request.form.get(f"archivo_{i}", "")
+                leidos.append((i, _leer_guardado(archivo), archivo))
+        except ValueError as e:
+            flash(f"No se registró nada: {e}", "error")
+            return redirect(url_for("impuestos.recibos"))
+        leidos.sort(key=lambda x: (x[1].anio, x[1].bimestre))
+    elif request.method == "POST":  # adjuntar
+        for f in request.files.getlist("pdf"):
+            if not f or not f.filename:
+                continue
+            contenido = f.read()
+            try:
+                r = recibos_dian.leer_2593(contenido)
+            except ValueError as e:
+                errores.append(f"{f.filename}: {e}")
+                continue
+            if not any(x.numero == r.numero for x, _ in nuevos):
+                nuevos.append((r, archivos.guardar("impuestos", f"2593_{r.anio}_bim{r.bimestre}_{r.numero}.pdf", contenido)))
+        if not nuevos and not errores:
+            errores.append("Seleccione uno o varios PDF del Formulario 2593.")
     s = Session()
     contratos = (s.query(ContratoParticipacion).options(selectinload(ContratoParticipacion.gestor))
                  .filter_by(activo=True).order_by(ContratoParticipacion.nombre).all())
     bancos_activos = s.query(Banco).filter_by(activo=True).order_by(Banco.id).all()
-    if request.method == "POST" and request.form.get("accion") == "registrar":
+    if registrar:
         try:
-            filas = [i for i in request.form.getlist("fila") if i.isdecimal()]
             banco_id = entero_requerido("banco_id", "Seleccione el banco desde el que pagó.")
             if s.get(Banco, banco_id) is None:
                 raise ValueError("Seleccione el banco desde el que pagó.")
-            leidos = []
-            for i in filas:
-                r = _leer_guardado(request.form.get(f"archivo_{i}", ""))
-                leidos.append((i, r, request.form.get(f"archivo_{i}")))
-            leidos.sort(key=lambda x: (x[1].anio, x[1].bimestre))
             # Bimestres ya bloqueados: solo con permiso expreso se corre la fecha de bloqueo (y luego se restituye)
             tope_original = contab.periodo_bloqueado_hasta(s)
             fechas = [impuestos.rango_bimestre(r.anio, r.bimestre)[1] for i, r, _ in leidos if request.form.get(f"reconocer_{i}")]
@@ -495,31 +533,17 @@ def recibos():
             s.rollback()
             flash(f"No se registró nada: {explicar(e)}", "error")
             return redirect(url_for("impuestos.recibos"))
-    propuestas, errores = [], []
-    if request.method == "POST":  # adjuntar y leer
-        for f in request.files.getlist("pdf"):
-            if not f or not f.filename:
-                continue
-            contenido = f.read()
-            try:
-                r = recibos_dian.leer_2593(contenido)
-            except ValueError as e:
-                errores.append(f"{f.filename}: {e}")
-                continue
-            if any(x["r"].numero == r.numero for x in propuestas):
-                continue
-            nombre = f"2593_{r.anio}_bim{r.bimestre}_{r.numero}.pdf"
-            x = _propuesta(s, r, archivos.guardar("impuestos", nombre, contenido))
-            if any((y["r"].anio, y["r"].bimestre) == (r.anio, r.bimestre) for y in propuestas):
-                # Otro 2593 del mismo bimestre (por ejemplo, una corrección): no se marca por defecto
-                x["avisos"].append("Hay otro formulario del mismo bimestre en esta carga; marque solo el que corresponde.")
-                x["por_reconocer"] = contab.CERO
-                if x["estado"] in ("nuevo", "completar"):
-                    x["estado"] = "otro"
-            propuestas.append(x)
-        if not propuestas and not errores:
-            errores.append("Seleccione uno o varios PDF del Formulario 2593.")
-        propuestas.sort(key=lambda x: (x["r"].anio, x["r"].bimestre))
+    propuestas = []
+    for r, archivo in nuevos:
+        x = _propuesta(s, r, archivo)
+        if any((y["r"].anio, y["r"].bimestre) == (r.anio, r.bimestre) for y in propuestas):
+            # Otro 2593 del mismo bimestre (por ejemplo, una corrección): no se marca por defecto
+            x["avisos"].append("Hay otro formulario del mismo bimestre en esta carga; marque solo el que corresponde.")
+            x["por_reconocer"] = contab.CERO
+            if x["estado"] in ("nuevo", "completar"):
+                x["estado"] = "otro"
+        propuestas.append(x)
+    propuestas.sort(key=lambda x: (x["r"].anio, x["r"].bimestre))
     tope = contab.periodo_bloqueado_hasta(s)
     return render_template("impuestos/recibos.html", propuestas=propuestas, errores=errores, contratos=contratos,
                            bancos=bancos_activos, tope=tope, nombres=impuestos.nombre_bimestre,

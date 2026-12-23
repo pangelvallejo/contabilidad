@@ -21,7 +21,7 @@
     {% for a in f.asuntos %}<tr><td class="sangria">{{ a.asunto.nombre }}{% if a.asunto.referencia %} <span class="nota">{{ a.asunto.referencia }}</span>{% endif %}</td><td class="n">{{ a.ingresos|monto }}</td><td class="n">{{ a.gastos|monto }}</td>
       <td class="n">{{ a.margen|monto }}</td><td class="n">{% if sin_gastos %}<span class="nota">n. a.</span>{% else %}{{ a.margen_pct|pct1 }}{% endif %}</td><td></td></tr>{% endfor %}
     {% endfor %}
-    <tr class="total"><td>Total</td><td class="n">{{ totales.ingresos|pesos }}</td><td class="n">{{ totales.gastos|pesos }}</td><td class="n">{{ totales.margen|pesos }}</td><td></td><td class="n">{{ totales.reembolsables|pesos }}</td></tr>
+    <tr class="total"><td>Total</td><td class="n">{{ totales.ingresos|monto(cero='$ 0') }}</td><td class="n">{{ totales.gastos|monto(cero='$ 0') }}</td><td class="n">{{ totales.margen|monto(cero='$ 0') }}</td><td></td><td class="n">{{ totales.reembolsables|monto(cero='$ 0') }}</td></tr>
     </tbody>
   </table>
   {% else %}<div class="vacio"><b>Sin ingresos ni gastos imputados en el periodo</b><span>Pruebe con otras fechas o cree los asuntos de cada cliente.</span><a class="btn sutil" href="/informes/asuntos">Administrar asuntos</a></div>{% endif %}

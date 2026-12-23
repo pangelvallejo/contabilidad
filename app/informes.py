@@ -39,9 +39,9 @@ CONCEPTOS_FLUJO = [
 ]
 # Para asientos manuales o de conciliación se clasifica por la cuenta de contrapartida,
 # del prefijo más específico al más general.
-PREFIJOS_FLUJO = [("1355", "impuestos"), ("1330", "proveedores"), ("13", "clientes"), ("28", "clientes"),
+PREFIJOS_FLUJO = [("5105", "empleados"), ("2370", "empleados"), ("238030", "empleados"), ("2365", "impuestos"), ("1355", "impuestos"), ("1330", "proveedores"), ("13", "clientes"), ("28", "clientes"),
                   ("4", "otros_ingresos"), ("2355", "socios"), ("22", "proveedores"), ("23", "proveedores"),
-                  ("24", "impuestos"), ("25", "proveedores"), ("26", "proveedores"), ("5", "proveedores"),
+                  ("24", "impuestos"), ("25", "empleados"), ("26", "proveedores"), ("5", "proveedores"),
                   ("6", "proveedores"), ("15", "activos"), ("16", "activos"), ("12", "activos"),
                   ("21", "socios"), ("3", "socios")]
 # Los asientos que genera el programa se clasifican por su origen (más fiable que la cuenta: el IVA de una
@@ -454,12 +454,13 @@ def gastos_por_proveedor(session, desde, hasta):
 
 
 def gastos_por_categoria_mensual(session, anio: int):
+    """Gastos por categoría y mes, con el personal y los demás gastos contables: los totales son los del estado de
+    resultados de cada mes."""
     tabla = defaultdict(lambda: [CERO] * 12)
-    for g in session.query(Gasto).options(selectinload(Gasto.categoria)).filter(
-            Gasto.fecha.between(date(anio, 1, 1), date(anio, 12, 31))):
-        if reportes.es_activo_fijo(g.categoria):  # compra de un activo: no es gasto (se deprecia)
-            continue
-        tabla[g.categoria.nombre][g.fecha.month - 1] += g.signo * (g.total - g.iva_desc_valor)
+    for i in range(12):
+        inicio = date(anio, i + 1, 1)
+        for nombre, valor in reportes.gastos_por_categoria(session, inicio, _fin_de_mes(inicio)):
+            tabla[nombre][i] = valor
     filas = [(nombre, meses, sum(meses, CERO)) for nombre, meses in tabla.items()]
     filas.sort(key=lambda f: -f[2])
     totales = [sum((f[1][i] for f in filas), CERO) for i in range(12)]
@@ -572,7 +573,13 @@ def presupuesto_vs_real(session, anio: int, corte: date | None = None):
             else:
                 total_gasto_pres += pres.get(clave, CERO)
                 total_gasto_real += reales.get(c.id, CERO)
-    # Depreciación, gastos bancarios descontados de rendimientos y ajustes manuales: gastos contables sin factura
+    # Sueldos, prestaciones y aportes del empleador: se presupuestan en un solo renglón
+    personal = reportes.gastos_personal(session, inicio, corte)
+    if personal or pres.get("personal"):
+        fila(reportes.CATEGORIA_PERSONAL, "personal", personal)
+        total_gasto_pres += pres.get("personal", CERO)
+        total_gasto_real += personal
+    # Depreciación, intereses, gastos bancarios descontados de rendimientos y ajustes manuales: gastos sin factura
     otros = er["gastos_admin"] + er["gastos_ventas"] + er["gastos_no_op"] - total_gasto_real
     if otros:
         fila("Depreciación y otros gastos contables", "otros_contables", otros)
@@ -589,7 +596,6 @@ def presupuesto_vs_real(session, anio: int, corte: date | None = None):
 # ------------------------------------------------------------------ SIMPLE vs régimen ordinario
 
 TARIFA_RENTA_ORDINARIA = Decimal("0.35")
-ICA_BOGOTA_POR_MIL = Decimal("9.66")  # actividades jurídicas (CIIU 6910) en Bogotá; se puede cambiar en Configuración
 
 
 def comparar_regimenes(session, anio: int, corte: date | None = None):
@@ -603,7 +609,7 @@ def comparar_regimenes(session, anio: int, corte: date | None = None):
     gastos = er["gastos_admin"] + er["gastos_ventas"] + er["gastos_no_op"]
     gastos_proy = contab.redondear(gastos * factor, "1")
     ingresos = proy.ingresos_proyectados
-    ica_por_mil = contab.d(contab.config(session, "ica_por_mil", str(ICA_BOGOTA_POR_MIL)))
+    ica_por_mil = impuestos.ica_por_mil(session)
     ica = contab.redondear(ingresos * ica_por_mil / 1000, "1")
     # En el ordinario el ICA pagado es deducible de la renta (art. 115 E.T.; el descuento tributario del 50 %
     # fue eliminado por la Ley 2277 de 2022 a partir de 2023).
@@ -611,10 +617,15 @@ def comparar_regimenes(session, anio: int, corte: date | None = None):
     renta = contab.redondear(utilidad_fiscal * TARIFA_RENTA_ORDINARIA, "1")
     renta_neta = renta
     ordinario = renta + ica
-    simple = proy.simple_proyectado
+    # Los aportes a pensión del empleador se descuentan del SIMPLE, menos del ICA que incluye (art. 903 par. 4 E.T.).
+    # En el ordinario ya están entre los gastos deducibles.
+    pension = contab.redondear(impuestos.pension_empleador_pagada(session, inicio, fin) * factor, "1")
+    descuento_pension = min(pension, max(proy.simple_proyectado - ica, CERO))
+    simple = proy.simple_proyectado - descuento_pension
     return {"proyeccion": proy, "ingresos": ingresos, "gastos": gastos_proy, "utilidad": utilidad_fiscal,
             "renta": renta, "ica": ica, "ica_por_mil": ica_por_mil, "renta_neta": renta_neta, "ordinario": ordinario,
-            "simple": simple, "tarifa_simple": proy.tarifa, "diferencia": ordinario - simple,
+            "simple": simple, "simple_bruto": proy.simple_proyectado, "descuento_pension": descuento_pension,
+            "tarifa_simple": proy.tarifa, "diferencia": ordinario - simple,
             "tarifa_renta": TARIFA_RENTA_ORDINARIA, "margen": _pct(utilidad_fiscal, ingresos),
             # Punto de indiferencia, con la misma definición de margen que c.margen (renta líquida tras deducir el
             # ICA): m tal que 0,35·ingresos·m + ICA = SIMPLE
@@ -625,13 +636,24 @@ def comparar_regimenes(session, anio: int, corte: date | None = None):
 
 def informe_conciliacion(session, banco: Banco, corte: date, saldo_extracto: Decimal | None):
     """Saldo según libros, partidas en libros que no aparecen en el extracto, partidas del extracto sin registrar
-    y el saldo que debería mostrar el extracto."""
+    y el saldo que debería mostrar el extracto.
+
+    Lo registrado en libros antes de la primera línea importada (saldos iniciales, movimientos de meses cuyo extracto
+    no se importó) se da por incluido en el saldo con que empieza ese extracto. La excepción es lo que ya se vinculó
+    con una línea posterior al corte: un pago del 30 que el banco cobró el 3 estaba en tránsito y se lista.
+    También cuenta como anterior el asiento manual de saldos iniciales (contra patrimonio) con la misma fecha de esa
+    primera línea, salvo que el extracto traiga ese día una línea por el mismo valor (un aporte que sí entró)."""
     saldo_libros = reportes.saldo_cuenta(session, banco.cuenta, corte)
     # Solo cuentan las líneas del extracto hasta el corte: una partida de libros cruzada con una línea posterior
     # todavía no aparece en el extracto de esa fecha.
     conciliados = {(m.origen_tipo, m.origen_id) for m in session.query(MovimientoBanco)
                    .filter_by(banco_id=banco.id, estado="conciliado").filter(MovimientoBanco.fecha <= corte)}
-    en_libros_sin_extracto = []
+    lineas_banco = session.query(MovimientoBanco).filter_by(banco_id=banco.id)
+    primera_linea = lineas_banco.order_by(MovimientoBanco.fecha).first()
+    desde_extracto = primera_linea.fecha if primera_linea else None
+    vinculados = {(m.origen_tipo, m.origen_id) for m in lineas_banco.filter_by(estado="conciliado")}
+    ese_dia = {m.valor for m in lineas_banco.filter_by(fecha=desde_extracto)} if desde_extracto else set()
+    en_libros_sin_extracto, anteriores = [], []
     movs = (session.query(Movimiento).join(Asiento).options(selectinload(Movimiento.asiento))
             .filter(Movimiento.cuenta == banco.cuenta, Asiento.fecha <= corte).all())
     for m in movs:
@@ -643,9 +665,16 @@ def informe_conciliacion(session, banco: Banco, corte: date, saldo_extracto: Dec
             clave = (tipo, int(oid) if oid.isdecimal() else None)
         else:
             clave = ("asiento", a.id)
-        if clave not in conciliados:
+        if clave in conciliados:
+            continue
+        saldo_inicial = (a.fecha == desde_extracto and a.origen is None and m.debito - m.credito not in ese_dia
+                         and any(l.cuenta.startswith("3") for l in a.lineas))
+        if desde_extracto and (a.fecha < desde_extracto or saldo_inicial) and clave not in vinculados:
+            anteriores.append((a, m.debito - m.credito))
+        else:
             en_libros_sin_extracto.append((a, m.debito - m.credito))
-    en_libros_sin_extracto.sort(key=lambda par: (par[0].fecha, par[0].id))
+    for partidas in (en_libros_sin_extracto, anteriores):
+        partidas.sort(key=lambda par: (par[0].fecha, par[0].id))
     pendientes = (session.query(MovimientoBanco).filter_by(banco_id=banco.id, estado="pendiente")
                   .filter(MovimientoBanco.fecha <= corte).order_by(MovimientoBanco.fecha).all())
     # Líneas del extracto hasta el corte cuyo documento se registró en libros DESPUÉS del corte (consignación del
@@ -664,12 +693,12 @@ def informe_conciliacion(session, banco: Banco, corte: date, saldo_extracto: Dec
     total_libros_sin_extracto = sum((v for _, v in en_libros_sin_extracto), CERO)
     total_pendientes = sum((m.valor for m in pendientes), CERO)
     extracto_esperado = saldo_libros - total_libros_sin_extracto + total_pendientes
-    tiene_extracto = session.query(MovimientoBanco).filter_by(banco_id=banco.id).count() > 0
     return {"banco": banco, "corte": corte, "saldo_libros": saldo_libros, "en_libros": en_libros_sin_extracto,
             "total_en_libros": total_libros_sin_extracto, "pendientes": pendientes, "total_pendientes": total_pendientes,
             "extracto_esperado": extracto_esperado, "saldo_extracto": saldo_extracto,
             "diferencia": (saldo_extracto - extracto_esperado) if saldo_extracto is not None else None,
-            "tiene_extracto": tiene_extracto, "posteriores": posteriores}
+            "tiene_extracto": primera_linea is not None, "posteriores": posteriores, "desde_extracto": desde_extracto,
+            "anteriores": anteriores, "total_anteriores": sum((v for _, v in anteriores), CERO)}
 
 
 # ------------------------------------------------------------------ resumen mensual (para el correo)
@@ -690,14 +719,16 @@ class ResumenMes:
 
 
 def resumen_mensual(session, anio: int, mes: int) -> ResumenMes:
-    from .models import Recaudo
+    from .models import PagoParticipacion, Recaudo
     inicio = date(anio, mes, 1)
     fin = _dia_anterior(date(anio + (mes == 12), (mes % 12) + 1, 1))
     er = reportes.estado_resultados(session, inicio, fin)
     r = ResumenMes(anio, mes)
     r.ingresos = er["ingresos_op"] + er["ingresos_no_op"]
     r.gastos = er["gastos_admin"] + er["gastos_ventas"] + er["gastos_no_op"]
-    r.recaudado = sum((x.valor for x in session.query(Recaudo).filter(Recaudo.fecha.between(inicio, fin))), CERO)
+    # Recaudos de clientes y pagos del socio gestor, como en el tablero
+    r.recaudado = sum((x.valor for modelo in (Recaudo, PagoParticipacion)
+                       for x in session.query(modelo).filter(modelo.fecha.between(inicio, fin))), CERO)
     _, tot = cartera.cartera_por_edades(session, fin)
     r.cartera, r.cartera_vencida = tot["total"], tot["total"] - tot["Por vencer"]
     r.efectivo = reportes.saldo_cuenta(session, PREFIJO_EFECTIVO, fin)

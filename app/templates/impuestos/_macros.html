@@ -1,5 +1,7 @@
 {# Piezas comunes de las pantallas de impuestos.
-   {% from "impuestos/_macros.html" import estado_pago, copiable %} #}
+   {% from "impuestos/_macros.html" import estado_pago, copiable, pagos_declaracion %} #}
+
+{% from "_iconos.html" import papelera %}
 
 {# Estado real de una obligación bimestral: pagado, parcial, vencido, por vencer o pendiente.
    total: lo que se debe pagar; pagado: lo pagado; vence: fecha límite (o None); ultimo: fecha del último pago. #}
@@ -16,9 +18,27 @@
 {# Cifra de un formulario DIAN (F260, F300): redondeada a miles (art. 577 E.T.), con el valor exacto en el title y
    copiable sin puntos con un clic. abs=True muestra el valor absoluto (saldo a pagar o a favor).
    redondeado: valor ya en miles para los renglones derivados (neto, saldo), que se calculan con los renglones
-   redondeados (dec.formulario) y no con el valor exacto. #}
-{% macro copiable(v, abs=False, redondeado=none) -%}
+   redondeados (dec.formulario) y no con el valor exacto.
+   exacto: valor sin redondear para el title cuando v ya viene redondeado (saldo del F300). #}
+{% macro copiable(v, abs=False, redondeado=none, exacto=none) -%}
 {%- set x = (v if not abs or v >= 0 else -v) -%}
 {%- set m = x|mil if redondeado is none else (redondeado if not abs or redondeado >= 0 else -redondeado) -%}
-<td class="n" data-copiar="{{ m|int }}" title="Valor exacto {{ x|pesos }}">{{ m|numero }}</td>
+<td class="n" data-copiar="{{ m|int }}" title="Valor exacto {{ (x if exacto is none else (exacto if not abs or exacto >= 0 else -exacto))|pesos }}">{{ m|numero }}</td>
+{%- endmacro %}
+
+{# Pagos ya registrados de una declaración anual (F260, F300): con su asiento, su PDF y cómo eliminarlos.
+   volver: página a la que se regresa después de eliminar. #}
+{% macro pagos_declaracion(pagos, asientos, volver) -%}
+{% if pagos %}
+<table class="pagos-declaracion">
+  <thead><tr><th>Pagado el</th><th>Banco</th><th>Formulario</th><th class="n">Valor</th><th class="acc"></th></tr></thead>
+  {% for p in pagos %}
+  <tr><td class="f">{{ p.fecha|fecha }}</td><td class="nombre" title="{{ p.banco.nombre if p.banco else '' }}">{{ p.banco.nombre if p.banco else '' }}</td>
+    <td>{% if p.archivo %}<a class="doc" href="/archivo/{{ p.archivo }}" target="_blank">{{ p.numero_formulario or 'ver PDF' }}</a>{% else %}<span class="doc">{{ p.numero_formulario or '' }}</span>{% endif %}</td>
+    <td class="n">{% if asientos.get(p.id) %}<a href="/contabilidad/asiento/{{ asientos[p.id] }}" title="Ver el asiento contable">{{ p.total|pesos }}</a>{% else %}{{ p.total|pesos }}{% endif %}</td>
+    <td class="acc"><form method="post" action="/impuestos/pago/{{ p.id }}/eliminar"><input type="hidden" name="volver" value="{{ volver }}">
+      <button class="btn-icono" aria-label="Eliminar" title="Eliminar este pago" data-confirmar="¿Eliminar el pago de {{ p.total|pesos }} del {{ p.fecha|fecha }}?">{{ papelera() }}</button></form></td></tr>
+  {% endfor %}
+</table>
+{% endif %}
 {%- endmacro %}

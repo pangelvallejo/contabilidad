@@ -7,7 +7,7 @@ from .. import bancos, cartera, impuestos, informes, reportes
 from ..formato import plural
 from ..db import Session
 from ..models import (CERO, CertificacionParticipacion, DocumentoVenta, Gasto, OtroIngreso, PagoParticipacion, Recaudo,
-                      Tercero, Vencimiento)
+                      Tercero, Vencimiento, fin_de_mes)
 
 bp = Blueprint("inicio", __name__)
 
@@ -94,26 +94,30 @@ def tablero():
     inicio_mes = hoy.replace(day=1)
     inicio_anio = date(hoy.year, 1, 1)
     bim = impuestos.bimestre_de(hoy)
+    # Ingresos y gastos toman el mes en curso completo, como el gráfico: la nómina ya registrada queda con fecha del
+    # último día y sin ella el indicador y la barra del mismo mes no coincidían. Los saldos y recaudos van a hoy.
+    fin_mes = fin_de_mes(f"{hoy:%Y-%m}")
 
-    ventas_mes = impuestos.resumen_iva(s, inicio_mes, hoy)
-    ventas_anio = impuestos.resumen_iva(s, inicio_anio, hoy)
+    ventas_mes = impuestos.resumen_iva(s, inicio_mes, fin_mes)
+    ventas_anio = impuestos.resumen_iva(s, inicio_anio, fin_mes)
     recaudado_mes = sum((r.valor for r in s.query(Recaudo).filter(Recaudo.fecha.between(inicio_mes, hoy))), CERO)
     recaudado_mes += sum((p.valor for p in s.query(PagoParticipacion).filter(PagoParticipacion.fecha.between(inicio_mes, hoy))),
                          CERO)
 
     def participacion(desde):
         return sum((c.valor for c in s.query(CertificacionParticipacion)
-                    .filter(CertificacionParticipacion.fecha.between(desde, hoy))), CERO)
+                    .filter(CertificacionParticipacion.fecha.between(desde, fin_mes))), CERO)
     part_mes, part_anio = participacion(inicio_mes), participacion(inicio_anio)
 
     def otros_ingresos(desde):  # intereses y reintegros sin factura: también son ingresos (ER y SIMPLE)
-        return sum((o.valor for o in s.query(OtroIngreso).filter(OtroIngreso.fecha.between(desde, hoy))), CERO)
+        return sum((o.valor for o in s.query(OtroIngreso).filter(OtroIngreso.fecha.between(desde, fin_mes))), CERO)
     otros_mes, otros_anio = otros_ingresos(inicio_mes), otros_ingresos(inicio_anio)
     filas_cartera, tot_cartera = cartera.cartera_por_edades(s, hoy)
     recibo = impuestos.recibo_2593(s, hoy.year, bim)
     serie = reportes.serie_mensual(s, hoy.year)
-    por_categoria = reportes.gastos_por_categoria(s, inicio_anio, hoy)
-    gastos_mes = sum((v for _, v in reportes.gastos_por_categoria(s, inicio_mes, hoy)), CERO)
+    por_categoria = reportes.gastos_por_categoria(s, inicio_anio, fin_mes)
+    if len(por_categoria) > 8:  # las menores van juntas, para que la lista sume el total del año
+        por_categoria = por_categoria[:7] + [("Otras categorías", sum((v for _, v in por_categoria[7:]), CERO))]
     saldos_bancos, total_bancos = bancos.saldos_bancos(s, hoy)
     recaudado_anio = sum((r.valor for r in s.query(Recaudo).filter(Recaudo.fecha.between(inicio_anio, hoy))), CERO)
     recaudado_anio += sum((p.valor for p in s.query(PagoParticipacion)
@@ -125,8 +129,10 @@ def tablero():
         "tablero.html", ventas_mes=ventas_mes, ventas_anio=ventas_anio, recaudado_mes=recaudado_mes,
         part_mes=part_mes, part_anio=part_anio, otros_mes=otros_mes, otros_anio=otros_anio,
         filas_cartera=filas_cartera[:5], tot_cartera=tot_cartera, edades=cartera.EDADES, recibo=recibo,
-        serie=serie, eje=_eje(serie), por_categoria=por_categoria[:8], gastos_mes=gastos_mes,
-        gastos_anio=sum((v for _, v in por_categoria), CERO), recaudado_anio=recaudado_anio,
+        serie=serie, eje=_eje(serie), por_categoria=por_categoria,
+        gastos_mes=reportes.total_gastos(s, inicio_mes, fin_mes),
+        gastos_anio=reportes.total_gastos(s, inicio_anio, fin_mes), por_causar=reportes.personal_por_causar(s, hoy),
+        recaudado_anio=recaudado_anio,
         alertas=alertas(s, hoy), nombre_bimestre=impuestos.nombre_bimestre(bim),
         proyeccion=impuestos.proyeccion_anual(s, hoy.year, hoy),
         saldos_bancos=[f for f in saldos_bancos if f["banco"].activo], total_bancos=total_bancos)

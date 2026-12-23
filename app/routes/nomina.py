@@ -2,14 +2,14 @@
 cesantías, intereses de cesantías, bonificaciones) y pago desde el banco."""
 import re
 from datetime import date
-from decimal import Decimal
 
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 from sqlalchemy.orm import selectinload
 
 from .. import bancos, contab, nomina
 from ..db import Session
-from ..models import CERO, CONCEPTOS_NOMINA, Banco, Empleado, LineaNomina, NominaEmpleado, Tercero
+from ..models import (CERO, CONCEPTOS_NOMINA, DESCUENTOS_NOMINA, Banco, DescuentoNomina, Empleado, LineaNomina,
+                      NominaEmpleado, PlanillaPila, Tercero, fin_de_mes)
 from . import anio_arg, dinero, entero_requerido, explicar, fecha_arg
 
 bp = Blueprint("nomina", __name__, url_prefix="/nomina")
@@ -21,9 +21,12 @@ def nombre_periodo(periodo):
     return f"{MESES[int(periodo[5:7]) - 1]} {periodo[:4]}"
 
 
-def _redondear_100(v: Decimal) -> Decimal:
-    """Los aportes a seguridad social se aproximan al múltiplo de 100 superior."""
-    return (-(-v // 100) * 100).quantize(Decimal("1"))
+def salario_valido(activo=True):
+    """Salario mensual del formulario de un empleado."""
+    valor = dinero("salario")
+    if valor < 0 or (activo and valor == 0):
+        raise ValueError("El salario mensual debe ser mayor que cero.")
+    return valor
 
 
 def _periodo_valido(periodo):
@@ -42,14 +45,18 @@ def lista():
     for n in nominas:
         m = meses.setdefault(n.periodo, {"periodo": n.periodo, "nombre": nombre_periodo(n.periodo), "empleados": 0,
                                          "salario": CERO, "adicionales": CERO, "deducciones": CERO, "neto": CERO,
-                                         "pagado": CERO, "sin_pagar": 0, "sin_pila": 0})
+                                         "pagado": CERO, "sin_pagar": 0, "negativos": 0, "sin_pila": 0, "saldo": CERO})
         m["empleados"] += 1
         m["salario"] += n.salario
         m["adicionales"] += n.adicionales
         m["deducciones"] += n.deducciones
         m["neto"] += n.neto
         m["pagado"] += n.pago_valor or CERO
-        m["sin_pagar"] += 0 if n.pago_fecha else 1
+        if not n.pago_fecha:  # en cero (licencia no remunerada todo el mes) no hay nada que pagar
+            m["sin_pagar"] += n.neto > 0
+            m["negativos"] += n.neto < 0
+        if n.pago_fecha:  # pagada por un valor distinto del neto (por ejemplo, un pago adicional agregado después)
+            m["saldo"] += n.neto - n.pago_valor
         m["sin_pila"] += 0 if n.planilla_id else 1
     filas = sorted(meses.values(), key=lambda m: m["periodo"], reverse=True)
     tot = {k: sum((m[k] for m in filas), CERO) for k in ("salario", "adicionales", "deducciones", "neto", "pagado")}
@@ -57,6 +64,7 @@ def lista():
     return render_template("nomina/lista.html", anio=anio, filas=filas, tot=tot,
                            empleados=s.query(Empleado).filter_by(activo=True).count(),
                            auxilio=nomina.auxilio_transporte(s, anio), smmlv=nomina.smmlv(s, anio),
+                           provisional=nomina.valores_provisionales(s, anio),
                            periodo_sugerido=f"{hoy.year}-{hoy.month:02d}")
 
 
@@ -89,21 +97,24 @@ def nuevo_mes():
     s = Session()
     periodo = _periodo_valido(request.form.get("periodo", ""))
     try:
-        creadas = 0
-        with contab.bloqueo_movido(s, [NominaEmpleado(periodo=periodo).fecha], bool(request.form.get("mover_bloqueo"))):
+        creadas, sin_salario, sin_ingresar = 0, [], []
+        with contab.bloqueo_movido(s, [fin_de_mes(periodo)], bool(request.form.get("mover_bloqueo"))):
             for e in s.query(Empleado).filter_by(activo=True):
-                if s.query(NominaEmpleado).filter_by(empleado_id=e.id, periodo=periodo).first() or not e.salario:
+                if s.query(NominaEmpleado).filter_by(empleado_id=e.id, periodo=periodo).first():
                     continue
-                n = NominaEmpleado(empleado=e, periodo=periodo, dias=30, salario=e.salario,
-                                   salud=_redondear_100(e.salario * Decimal("0.04")),
-                                   pension=_redondear_100(e.salario * Decimal("0.04")))
-                s.add(n)
-                s.flush()
-                contab.contabilizar_nomina(s, n)
-                creadas += 1
+                if e.salario <= 0:
+                    sin_salario.append(e.nombre)
+                elif nomina.crear_a_mano(s, e, periodo) is None:
+                    sin_ingresar.append(e.nombre)
+                else:
+                    creadas += 1
         s.commit()
         flash(f"Nómina de {nombre_periodo(periodo)}: {creadas} empleado(s) con su salario base y descuentos "
               "estimados; al registrar la PILA de ese mes se ajustan a lo liquidado.", "ok")
+        if sin_salario:
+            flash(f"Sin salario mensual en su ficha, no se incluyeron: {', '.join(sin_salario)}.", "adv")
+        if sin_ingresar:
+            flash(f"Aún no habían ingresado en ese mes: {', '.join(sin_ingresar)}.", "info")
     except Exception as e:  # noqa: BLE001
         s.rollback()
         flash(f"No se pudo crear la nómina: {explicar(e)}", "error")
@@ -120,7 +131,7 @@ def mes(periodo):
             n = s.get(NominaEmpleado, request.form.get("nomina_id", type=int) or 0)
             if n is not None and n.periodo != periodo:
                 abort(400)
-            fechas = [NominaEmpleado(periodo=periodo).fecha, fecha_arg("fecha")]
+            fechas = [fin_de_mes(periodo), fecha_arg("fecha")]
             if n is not None and n.pago_fecha:
                 fechas.append(n.pago_fecha)
             with contab.bloqueo_movido(s, fechas, bool(request.form.get("mover_bloqueo"))):
@@ -141,11 +152,16 @@ def mes(periodo):
     return render_template(
         "nomina/mes.html", periodo=periodo, nombre=nombre_periodo(periodo), nominas=nominas,
         conceptos={k: v for k, v in CONCEPTOS_NOMINA.items() if k != "auxilio_transporte"},
+        tipos_descuento=DESCUENTOS_NOMINA, avisos={n.id: nomina.avisos_de(s, n) for n in nominas},
+        salario_pila={n.id: nomina.salario_segun_pila(s, n) for n in nominas},
+        retencion={n.id: nomina.requiere_retencion(s, n) for n in nominas}, fecha_mes=fin_de_mes(periodo),
+        planillas=s.query(PlanillaPila).filter_by(periodo_pension=periodo).order_by(PlanillaPila.fecha).all(),
+        provisional=nomina.valores_provisionales(s, anio),
         auxilios={n.id: nomina.valor_auxilio(s, n) for n in nominas},
         derecho={n.id: nomina.tiene_derecho_auxilio(s, n) for n in nominas},
         auxilio_anio=nomina.auxilio_transporte(s, anio), smmlv=nomina.smmlv(s, anio),
         bancos=s.query(Banco).filter_by(activo=True).order_by(Banco.id).all(), hoy=date.today(),
-        bloqueado=bool(tope) and nominas and min(n.fecha for n in nominas) <= tope, tope=tope,
+        bloqueado=bool(tope) and fin_de_mes(periodo) <= tope, tope=tope,
         otros_empleados=[e for e in s.query(Empleado).filter_by(activo=True) if e.id not in con_nomina],
         tot={k: sum((getattr(n, k) for n in nominas), CERO)
              for k in ("salario", "adicionales", "deducciones", "neto")},
@@ -161,7 +177,7 @@ def _accion(s, periodo, accion, n):
             raise ValueError("Ese empleado ya tiene el subsidio de transporte del mes.")
         valor = nomina.valor_auxilio(s, n)
         n.lineas.append(LineaNomina(concepto="auxilio_transporte", valor=valor,
-                                    descripcion=f"Subsidio de transporte {n.dias} días"))
+                                    descripcion=nomina.texto_auxilio(n.dias)))
         s.flush()
         contab.contabilizar_nomina(s, n)
         return f"Subsidio de transporte de {pesos(valor)} agregado a {n.empleado.nombre}."
@@ -188,13 +204,53 @@ def _accion(s, periodo, accion, n):
         s.flush()
         contab.contabilizar_nomina(s, n)
         return "Pago adicional eliminado."
+    if accion == "descontar":
+        if n is None:
+            raise ValueError("Empleado no válido.")
+        concepto = request.form.get("concepto", "")
+        if concepto not in DESCUENTOS_NOMINA:
+            raise ValueError("Seleccione el tipo de descuento.")
+        valor = dinero("valor")
+        if valor <= 0:
+            raise ValueError("El valor del descuento debe ser mayor que cero.")
+        if valor > n.neto:
+            raise ValueError(f"El descuento es mayor que el neto a pagar ({pesos(n.neto)}).")
+        n.descuentos.append(DescuentoNomina(concepto=concepto, valor=valor,
+                                            descripcion=(request.form.get("descripcion", "").strip()[:160] or None)))
+        s.flush()
+        contab.contabilizar_nomina(s, n)
+        return f"{DESCUENTOS_NOMINA[concepto][0]}: {pesos(valor)} descontados a {n.empleado.nombre}."
+    if accion == "quitar_descuento":
+        x = s.get(DescuentoNomina, request.form.get("descuento_id", type=int) or 0)
+        if x is None or n is None or x.nomina_id != n.id:
+            raise ValueError("El descuento no existe.")
+        n.descuentos.remove(x)
+        s.flush()
+        contab.contabilizar_nomina(s, n)
+        return "Descuento eliminado."
+    if accion == "recalcular":
+        if n is None:
+            raise ValueError("Empleado no válido.")
+        nomina.recalcular(s, n)
+        return f"Nómina de {n.empleado.nombre} calculada de nuevo con la PILA del mes."
+    if accion == "salario_base":
+        valor = nomina.salario_segun_pila(s, n) if n is not None else None
+        if valor is None:
+            raise ValueError("El salario de la ficha ya es el de la PILA.")
+        n.empleado.salario = valor
+        s.flush()
+        return f"El salario mensual de {n.empleado.nombre} quedó en {pesos(valor)}."
     if accion == "editar":
         if n is None:
             raise ValueError("Empleado no válido.")
+        dias_antes, antes = n.dias, (n.dias, n.salario, n.salud, n.pension)
         n.salario, n.salud, n.pension = dinero("salario"), dinero("salud"), dinero("pension")
         n.dias = entero_requerido("dias", "Indique los días trabajados.")
         if not 0 < n.dias <= 31 or n.salario < 0 or n.salud < 0 or n.pension < 0:
             raise ValueError("Revise los días y los valores.")
+        if n.planilla_id and antes != (n.dias, n.salario, n.salud, n.pension):
+            n.ajustada = True  # otra planilla del mismo mes sumará su diferencia sin borrar este ajuste
+        nomina.ajustar_auxilio(s, n, dias_antes)
         s.flush()
         contab.contabilizar_nomina(s, n)
         return f"Nómina de {n.empleado.nombre} actualizada."
@@ -205,20 +261,31 @@ def _accion(s, periodo, accion, n):
         fecha = fecha_arg("fecha")
         if fecha is None:
             raise ValueError("Indique la fecha del pago.")
-        objetivo = [n] if accion == "pagar" else [x for x in s.query(NominaEmpleado).filter_by(periodo=periodo)
-                                                  if not x.pago_fecha]
+        del_mes = s.query(NominaEmpleado).filter_by(periodo=periodo).all()
+        pendientes = [x for x in del_mes if not x.pago_fecha]
+        # En cero (licencia no remunerada todo el mes) no hay nada que pagar
+        objetivo = [n] if accion == "pagar" else [x for x in pendientes if x.neto > 0]
+        negativos = [x.empleado.nombre for x in pendientes if x.neto < 0] if accion == "pagar_todos" else []
+        aviso = f"{', '.join(negativos)}: neto negativo; revise los descuentos." if negativos else ""
         if accion == "pagar" and n is None:
             raise ValueError("Empleado no válido.")
+        if not objetivo and pendientes:
+            raise ValueError(f"No queda nada por pagar en el mes. {aviso}".strip())
+        if not objetivo:
+            distintos = [x.empleado.nombre for x in del_mes if x.pago_valor != x.neto]
+            raise ValueError("Todos los empleados ya tienen un pago registrado." + (
+                f" El de {', '.join(distintos)} es distinto del neto: corríjalo en «Pago y ajustes»." if distintos else ""))
         for x in objetivo:
             valor = dinero("valor") if accion == "pagar" and request.form.get("valor") else x.neto
             if valor <= 0:
                 raise ValueError(f"El neto a pagar de {x.empleado.nombre} no es positivo.")
-            if x.pago_fecha:
-                bancos.exigir_sin_conciliar(s, "pagonomina", x.id, (x.pago_valor, x.pago_banco_id),
-                                            (valor, banco_id), fecha_antes=x.pago_fecha)
+            antes = (x.pago_valor, x.pago_banco_id, x.pago_fecha)
             x.pago_fecha, x.pago_banco_id, x.pago_valor = fecha, banco_id, valor
             s.flush()
+            bancos.exigir_sin_conciliar(s, "pagonomina", x.id, antes, (valor, banco_id, fecha), fecha_antes=antes[2])
             contab.contabilizar_pago_nomina(s, x)
+        if aviso:
+            flash(f"No se registró el pago de {aviso}", "adv")
         return f"Pago registrado a {len(objetivo)} empleado(s)."
     if accion == "anular_pago":
         if n is None or not n.pago_fecha:
@@ -234,12 +301,8 @@ def _accion(s, periodo, accion, n):
             raise ValueError("Seleccione el empleado.")
         if s.query(NominaEmpleado).filter_by(empleado_id=e.id, periodo=periodo).first():
             raise ValueError("Ese empleado ya está en la nómina del mes.")
-        n = NominaEmpleado(empleado=e, periodo=periodo, dias=30, salario=e.salario,
-                           salud=_redondear_100(e.salario * Decimal("0.04")),
-                           pension=_redondear_100(e.salario * Decimal("0.04")))
-        s.add(n)
-        s.flush()
-        contab.contabilizar_nomina(s, n)
+        if nomina.crear_a_mano(s, e, periodo) is None:
+            raise ValueError(f"{e.nombre} ingresó el {e.fecha_ingreso:%d/%m/%Y}, después de ese mes.")
         return f"{e.nombre} agregado a la nómina del mes."
     if accion == "eliminar":
         if n is None:
@@ -261,12 +324,20 @@ def empleados():
     s = Session()
     if request.method == "POST":
         try:
-            documento = re.sub(r"\D", "", request.form.get("documento", ""))
+            tipo_doc = request.form.get("tipo_doc", "13")
+            # Los pasaportes y otros documentos extranjeros llevan letras
+            documento = re.sub(r"\D" if tipo_doc == "13" else r"[^A-Z0-9]", "",
+                               request.form.get("documento", "").upper())
             nombre = request.form.get("nombre", "").strip().upper()
             if not documento or not nombre:
                 raise ValueError("Indique el documento y el nombre del empleado.")
-            e = nomina.empleado_por_documento(s, documento, nombre, request.form.get("tipo_doc", "13"))
-            e.salario = dinero("salario")
+            existente = (s.query(Empleado).join(Empleado.tercero).filter(Tercero.nit == documento)).first()
+            if existente is not None:
+                flash(f"El documento {documento} ya es de {existente.nombre}; cambie sus datos en esta ficha.", "info")
+                return redirect(url_for("nomina.empleado", id=existente.id))
+            salario = salario_valido()
+            e = nomina.empleado_por_documento(s, documento, nombre, tipo_doc)
+            e.salario, e.salario_integral = salario, bool(request.form.get("salario_integral"))
             e.cargo = request.form.get("cargo", "").strip()[:80] or None
             e.fecha_ingreso = fecha_arg("fecha_ingreso")
             s.commit()
@@ -289,13 +360,17 @@ def empleado(id):
     e = s.get(Empleado, id) or abort(404)
     if request.method == "POST":
         try:
+            integral_antes = bool(e.salario_integral)
             e.tercero.nombre = request.form.get("nombre", e.tercero.nombre).strip().upper() or e.tercero.nombre
-            e.salario = dinero("salario")
+            e.activo = request.form.get("activo") is not None
+            e.salario, e.salario_integral = salario_valido(e.activo), bool(request.form.get("salario_integral"))
             e.cargo = request.form.get("cargo", "").strip()[:80] or None
             e.fecha_ingreso = fecha_arg("fecha_ingreso")
-            e.activo = request.form.get("activo") is not None
             s.commit()
             flash("Empleado actualizado.", "ok")
+            if e.salario_integral != integral_antes:
+                flash("Cambió la marca de salario integral: en los meses que ya tienen PILA use «Volver a calcular con la "
+                      "PILA» para aplicarla.", "info")
         except Exception as ex:  # noqa: BLE001
             s.rollback()
             flash(f"No se pudo guardar: {explicar(ex)}", "error")

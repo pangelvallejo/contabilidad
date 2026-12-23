@@ -9,6 +9,8 @@
 {% include "impuestos/_ciclo.html" %}
 {% set todos = vencimientos|list %}
 <form class="tarjeta tabla-scroll" method="post">
+  {# Enter en un campo usa el primer botón del formulario: debe ser «guardar», no la papelera de la primera fila #}
+  <button class="solo-enter" name="accion" value="guardar" tabindex="-1" aria-hidden="true">Guardar cambios</button>
   <table class="calendario">
     <thead><tr><th>Estado</th><th>Obligación</th><th>Fecha</th><th class="centro">Cumplido</th><th>Notas</th><th class="acc"></th></tr></thead>
     {# Primero lo pendiente por fecha y al final lo cumplido #}

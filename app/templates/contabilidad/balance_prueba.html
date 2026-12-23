@@ -20,7 +20,7 @@
       <td>{{ f.cuenta.nombre }}</td><td class="n">{{ f.saldo_inicial|monto }}</td><td class="n">{{ f.debitos|monto }}</td>
       <td class="n">{{ f.creditos|monto }}</td><td class="n">{{ f.saldo_final|monto }}</td></tr>
     {% else %}<tr><td colspan="6" class="vacio">Sin movimientos.</td></tr>{% endfor %}
-    <tr class="total"><td colspan="3">Sumas iguales</td><td class="n">{{ tot_d|pesos }}</td><td class="n">{{ tot_c|pesos }}</td><td></td></tr>
+    <tr class="total"><td colspan="3">Sumas iguales</td><td class="n">{{ tot_d|monto(cero='$ 0') }}</td><td class="n">{{ tot_c|monto(cero='$ 0') }}</td><td></td></tr>
     </tbody>
   </table>
 </div>

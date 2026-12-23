@@ -121,35 +121,84 @@ document.addEventListener('submit', e => {
   const b = e.submitter;
   if (b && b.dataset.espera) { setTimeout(() => { b.disabled = true; b.textContent = b.dataset.espera; }, 0); }
 });
-// Cifras escritas a la colombiana: '4.711.000', '1.234,50', '$ 4.711.000' o '4711000' -> número (0 si no lo es)
-window.num = v => {
-  v = String(v || '').replace(/[$\s]/g, '');
-  if (v.includes(',')) v = v.replace(/\./g, '').replace(',', '.');
-  else if ((v.match(/\./g) || []).length > 1 || /\.\d{3}$/.test(v)) v = v.replace(/\./g, '');
-  return parseFloat(v) || 0;
+// <lectura de cifras> La misma regla del servidor (leer_pesos y leer_porcentaje en app/formato.py): si cambia una, cambia la otra
+// Pesos: '4.711.000', '4711000', '1.234,50', '4,711,000' y '1,500,000.00'. '1,500' se puede leer de dos maneras: NaN.
+window.leerPesos = v => {
+  let t = String(v ?? '').replace(/[$\s]/g, '').replace('\u2212', '-');
+  if (!t) return 0;
+  const signo = t.startsWith('-') ? -1 : 1;
+  if (signo < 0) t = t.slice(1);
+  if (/^[1-9]\d{0,2},\d{3}$/.test(t)) return NaN;
+  if (/^[1-9]\d{0,2}(\.\d{3})+(,\d+)?$/.test(t) || /^\d*,\d+$/.test(t)) t = t.replace(/\./g, '').replace(',', '.');
+  else if (/^[1-9]\d{0,2}((,\d{3})+\.\d+|(,\d{3}){2,})$/.test(t)) t = t.replace(/,/g, '');
+  else if (!/^(\d+|\d*\.(\d{1,2}|\d{4,})|\d+(\.\d+)?e\+?\d{1,3})$/i.test(t)) return NaN;
+  return signo * Number(t);
 };
+window.num = v => leerPesos(v) || 0;  // para totales en pantalla: 0 si no se entiende
+// Porcentajes y tarifas: nunca llevan separador de miles; '33.333' y '33,333' son 33,333 %
+window.tasa = v => {
+  const t = String(v ?? '').replace(/[%\s]/g, '').replace(',', '.');
+  return /^(\d+\.?\d*|\.\d+)$/.test(t) ? Number(t) : 0;
+};
+// </lectura de cifras>
 // Separador de miles al salir de un campo de dinero (input.n). No aplica a porcentajes ni tarifas (data-sin-miles).
+// Una cifra que no se entiende con seguridad se deja como se escribió y se marca; el servidor explica cómo corregirla.
+const camposPesos = 'input.n:not([type=number]):not([data-sin-miles]):not([name*=pct]):not([name=porcentaje]):not([name=ica_por_mil])';
 document.addEventListener('focusout', e => {
   const i = e.target;
-  if (!i.matches || !i.matches('input.n:not([type=number]):not([data-sin-miles]):not([name*=pct]):not([name=porcentaje]):not([name=ica_por_mil])')) return;
-  if (i.readOnly || i.disabled || !/^-?[\d.,\s$]+$/.test(i.value.trim()) || !/\d/.test(i.value)) return;
-  const v = window.num(i.value);
+  if (!i.matches || !i.matches(camposPesos) || i.readOnly || i.disabled) return;
+  const v = leerPesos(i.value), dudosa = Number.isNaN(v);
+  if (dudosa !== i.classList.contains('dudosa')) {
+    i.classList.toggle('dudosa', dudosa);
+    i.title = dudosa ? 'No se puede leer con seguridad. Escriba 1.500 para mil quinientos o 1,5 para uno y medio.' : '';
+  }
+  if (dudosa || !/\d/.test(i.value)) return;
   const texto = v.toLocaleString('es-CO', {maximumFractionDigits: 2});
   if (i.value !== texto) i.value = texto;  // mismo número: los totales calculados no cambian
 });
-// Filtros (formularios GET): cambiar un selector, una fecha o una casilla aplica el filtro sin pulsar el botón
-document.querySelectorAll('form.filtros').forEach(f => f.method === 'get' && !f.closest('td') && f.addEventListener('change', e => {
-  if (e.target.closest('td')) return;
-  // Una fecha escrita con el teclado dispara «change» en cada segmento (año 0002, 0020, 0202…; día 01 antes de 15):
-  // se envía solo con un año plausible y tras una pausa breve, para no recargar a mitad de la escritura
-  if (e.target.type === 'date') {
-    clearTimeout(f._espera);
-    const y = (e.target.value || '').slice(0, 4);
-    if (y >= '1900' && y <= '2100') f._espera = setTimeout(() => f.requestSubmit(), 700);
-    return;
-  }
-  if (e.target.matches('select, input[type=checkbox]')) f.requestSubmit();
-}));
+// Filtros (formularios GET): cambiar un selector o una casilla aplica el filtro sin pulsar el botón. Las fechas esperan
+// a que se salga de ellas: escritas con el teclado disparan «change» en cada segmento, y con «desde» y «hasta» enviar
+// al terminar la primera recargaba la página antes de poder escribir la segunda. Si se sale presionando un enlace o un
+// botón, el filtro no se envía: recargar la página en ese momento se tragaría el clic. Un enlace de Excel o PDF de la
+// misma pantalla descarga el periodo que está escrito en las fechas.
+let presionado = false;
+document.addEventListener('pointerdown', e => { presionado = !!e.target.closest('a[href], button, summary, input[type=submit]'); }, true);
+['pointerup', 'pointercancel'].forEach(t => document.addEventListener(t, () => setTimeout(() => { presionado = false; }, 0), true));
+document.querySelectorAll('form.filtros').forEach(f => {
+  if (f.method !== 'get' || f.closest('td')) return;
+  const fechas = Array.from(f.querySelectorAll('input[type=date]'));
+  f.addEventListener('change', e => { if (e.target.matches('select, input[type=checkbox]') && !e.target.closest('td')) f.requestSubmit(); });
+  if (!fechas.length) return;
+  const listas = () => fechas.every(i => !i.validity.badInput && (!i.value || (i.value >= '1900' && i.value < '2101')))
+    && fechas.some(i => i.value !== i.defaultValue);
+  f.addEventListener('focusout', e => {
+    if (e.target.type !== 'date' || presionado) return;
+    // El foco pasa a otro campo o botón del mismo filtro: todavía no
+    setTimeout(() => { if (document.hasFocus() && !f.contains(document.activeElement) && listas()) f.requestSubmit(); }, 0);
+  });
+  document.addEventListener('click', e => {
+    const a = e.target.closest('a[href]');
+    if (!a || !listas()) return;
+    const u = new URL(a.href);
+    if (u.pathname !== location.pathname || !(u.searchParams.has('xlsx') || u.searchParams.has('pdf'))) return;
+    fechas.forEach(i => { if (i.name) u.searchParams.set(i.name, i.value); });
+    a.href = u.href;
+  }, true);
+});
+// Una tabla que cabe en su tarjeta no necesita barra de desplazamiento, y así su encabezado puede quedar fijo arriba
+(() => {
+  const cajas = Array.from(document.querySelectorAll('.tabla-scroll'));
+  const medir = () => {
+    cajas.forEach(c => c.classList.remove('cabe'));
+    const caben = cajas.map(c => c.scrollWidth <= c.clientWidth);
+    cajas.forEach((c, i) => c.classList.toggle('cabe', caben[i]));
+  };
+  let espera;
+  medir();
+  window.addEventListener('load', medir);
+  window.addEventListener('resize', () => { clearTimeout(espera); espera = setTimeout(medir, 100); });
+  document.addEventListener('toggle', medir, true);
+})();
 // Copiar con un clic: <td data-copiar="4711000"> (valores para trasladar al formulario de la DIAN)
 document.addEventListener('click', e => {
   const c = e.target.closest && e.target.closest('[data-copiar]');

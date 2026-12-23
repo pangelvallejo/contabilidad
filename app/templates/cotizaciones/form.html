@@ -35,10 +35,11 @@
   </div>
   <h2>Honorarios</h2>
   <div class="tabla-scroll"><table id="lineas">
-    <tr><th>Descripción del servicio o etapa</th><th class="n" style="width:190px">Honorarios (sin IVA)</th><th class="n" style="width:90px">% IVA</th><th class="acc"></th></tr>
-    {% set lineas = cot.lineas if cot else [] %}
-    {% for i in range(lineas|length if lineas else 1) %}{% set l = lineas[i] if lineas else none %}
-    <tr><td><input name="descripcion" value="{{ l.descripcion if l else '' }}"></td><td><div class="pesos"><input class="n val" name="valor" inputmode="decimal" placeholder="0" value="{{ l.valor|entrada if l else '' }}"></div></td><td><input class="n" name="iva_pct" data-sin-miles value="{{ l.iva_pct|entrada if l else 19 }}"></td><td><button type="button" class="btn-icono quitar" aria-label="Quitar la línea" title="Quitar la línea">{{ papelera() }}</button></td></tr>
+    <tr><th>Descripción del servicio o etapa</th><th class="n" style="width:190px">Honorarios (sin IVA)</th><th class="n" style="width:110px">IVA</th><th class="acc"></th></tr>
+    {% for l in lineas %}
+    <tr><td><input name="descripcion" value="{{ l.descripcion }}"></td><td><div class="pesos"><input class="n val" name="valor" inputmode="decimal" placeholder="0" value="{{ l.valor }}"></div></td>
+      <td><select name="iva_pct" aria-label="IVA">{% if l.iva_pct not in ('19', '5', '0', '') %}<option value="{{ l.iva_pct }}" selected>{{ l.iva_pct }} % (no válido)</option>{% endif %}{% for p in ('19', '5', '0') %}<option value="{{ p }}" {{- ' selected' if l.iva_pct == p }}>{{ p }} %</option>{% endfor %}</select></td>
+      <td><button type="button" class="btn-icono quitar" aria-label="Quitar la línea" title="Quitar la línea">{{ papelera() }}</button></td></tr>
     {% endfor %}
   </table></div>
   <p><button type="button" class="peq" id="agregar">+ Agregar línea</button> <span class="nota">Subtotal: <b>$ <span id="subtotal">0</span></b> · IVA: <b>$ <span id="iva">0</span></b> · Total: <b>$ <span id="total">0</span></b></span></p>
@@ -59,12 +60,12 @@ const fmt = v => v.toLocaleString('es-CO', {maximumFractionDigits: 0});
 const tabla = document.getElementById('lineas');
 function calc() {
   let sub = 0, iva = 0;
-  tabla.querySelectorAll('tr').forEach(tr => { const v = tr.querySelector('input[name=valor]'); if (!v) return; const p = num(tr.querySelector('input[name=iva_pct]').value); sub += num(v.value); iva += num(v.value) * p / 100; });
+  tabla.querySelectorAll('tr').forEach(tr => { const v = tr.querySelector('input[name=valor]'); if (!v) return; const p = tasa(tr.querySelector('[name=iva_pct]').value); sub += num(v.value); iva += num(v.value) * p / 100; });
   document.getElementById('subtotal').textContent = fmt(sub); document.getElementById('iva').textContent = fmt(iva); document.getElementById('total').textContent = fmt(sub + iva);
 }
 tabla.addEventListener('input', calc);
 tabla.addEventListener('click', e => { if (e.target.closest('.quitar') && tabla.querySelectorAll('tr').length > 2) { e.target.closest('.quitar').closest('tr').remove(); calc(); } });
-document.getElementById('agregar').addEventListener('click', () => { const tr = tabla.querySelector('tr:last-child').cloneNode(true); tr.querySelectorAll('input').forEach(i => i.value = i.name === 'iva_pct' ? '19' : ''); tabla.appendChild(tr); });
+document.getElementById('agregar').addEventListener('click', () => { const tr = tabla.querySelector('tr:last-child').cloneNode(true); tr.querySelectorAll('input').forEach(i => i.value = ''); tr.querySelector('select').value = '19'; tabla.appendChild(tr); });
 const cli = document.getElementById('cliente'), asu = document.getElementById('asunto');
 const filtrar = () => { Array.from(asu.options).forEach(o => { if (o.value) o.hidden = o.dataset.cliente !== cli.value; }); if (asu.selectedOptions[0] && asu.selectedOptions[0].hidden) asu.value = ''; };
 cli.addEventListener('change', filtrar); filtrar(); calc();

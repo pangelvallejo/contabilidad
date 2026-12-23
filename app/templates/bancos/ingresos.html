@@ -26,7 +26,7 @@
       <td class="n">{% if o.soporte_archivo %}<a class="soporte" href="/archivo/{{ o.soporte_archivo }}" target="_blank" title="Ver soporte">{{ clip('Ver soporte') }}</a> {% endif %}{{ o.valor|monto }}</td>
       {% if con_descuentos %}<td class="n">{{ o.descuentos|monto }}</td><td class="n">{{ o.neto|monto }}</td>{% endif %}</tr>
     {% endfor %}
-    <tr class="total"><td colspan="5">Total{% if paginas > 1 %} de todas las páginas{% endif %}</td><td class="n">{{ total|pesos }}</td>{% if con_descuentos %}<td class="n">{{ total_descuentos|pesos }}</td><td class="n">{{ total_neto|pesos }}</td>{% endif %}</tr>
+    <tr class="total"><td colspan="5">Total{% if paginas > 1 %} de todas las páginas{% endif %}</td><td class="n">{{ total|monto(cero='$ 0') }}</td>{% if con_descuentos %}<td class="n">{{ total_descuentos|monto(cero='$ 0') }}</td><td class="n">{{ total_neto|monto(cero='$ 0') }}</td>{% endif %}</tr>
     </tbody>
   </table>
   {% include "_paginacion.html" %}

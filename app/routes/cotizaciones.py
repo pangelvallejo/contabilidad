@@ -6,7 +6,8 @@ from flask import Blueprint, abort, flash, redirect, render_template, request, u
 from .. import contab, correo, exportar
 from ..db import Session
 from ..models import Asunto, Cotizacion, DocumentoVenta, LineaCotizacion, Tercero
-from . import anio_arg, descargar, entero_requerido, explicar, fecha_arg
+from ..formato import entrada, leer_porcentaje
+from . import a_pesos, anio_arg, descargar, entero_requerido, explicar, fecha_arg
 
 bp = Blueprint("cotizaciones", __name__, url_prefix="/cotizaciones")
 
@@ -49,6 +50,19 @@ def lista():
                            resumen=resumen, hoy=date.today())
 
 
+def _lineas_formulario(cot):
+    """Líneas para mostrar en el formulario: las que se acaban de escribir, aunque no se hayan podido guardar, o las
+    de la cotización."""
+    if request.method == "POST" and "descripcion" in request.form:
+        campos = [request.form.getlist(k) for k in ("descripcion", "valor", "iva_pct")]
+        lineas = [{k: v[i].strip() if i < len(v) else "" for k, v in zip(("descripcion", "valor", "iva_pct"), campos)}
+                  for i in range(max(len(v) for v in campos))]
+    else:
+        lineas = [{"descripcion": l.descripcion, "valor": entrada(l.valor), "iva_pct": entrada(l.iva_pct)}
+                  for l in (cot.lineas if cot else [])]
+    return lineas or [{"descripcion": "", "valor": "", "iva_pct": "19"}]
+
+
 def _llenar(s, cot):
     cot.fecha = fecha_arg("fecha", date.today())
     cot.cliente_id = entero_requerido("cliente_id", "Seleccione el cliente.")
@@ -75,8 +89,8 @@ def _llenar(s, cot):
     for i, desc in enumerate(descripciones):
         desc = desc.strip()
         try:
-            valor = contab.redondear(contab.d(valores[i] if i < len(valores) else 0))
-            iva_pct = contab.d(ivas[i] if i < len(ivas) and ivas[i].strip() != "" else 19)
+            valor = a_pesos(valores[i] if i < len(valores) else 0)
+            iva_pct = leer_porcentaje(ivas[i] if i < len(ivas) and ivas[i].strip() != "" else 19)
         except Exception as e:  # noqa: BLE001
             raise ValueError(f"El valor o el IVA de la línea {i + 1} no es un número válido: {explicar(e)}") from e
         if not desc and not valor:
@@ -159,7 +173,8 @@ def editar(id=None):
     if cot:
         facturas = (s.query(DocumentoVenta).filter_by(cliente_id=cot.cliente_id, tipo="FV")
                     .order_by(DocumentoVenta.fecha.desc()).limit(30).all())
-    return render_template("cotizaciones/form.html", cot=cot, clientes=clientes, asuntos=asuntos, estados=ESTADOS,
+    return render_template("cotizaciones/form.html", cot=cot, lineas=_lineas_formulario(cot),
+                           clientes=clientes, asuntos=asuntos, estados=ESTADOS,
                            form=request.form, hoy=date.today(), condiciones_defecto=CONDICIONES_DEFECTO,
                            facturas=facturas, correo_activo=correo.configuracion(s)["activo"])
 

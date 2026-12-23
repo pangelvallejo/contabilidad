@@ -31,7 +31,7 @@
       <td class="n">{{ c.subtotal|monto }}</td><td class="n">{{ c.total|monto }}</td>
       <td class="acc"><a class="btn peq" href="/cotizaciones/{{ c.id }}/pdf">{{ descargar() }}PDF</a></td></tr>
     {% endfor %}
-    <tr class="total"><td colspan="6">Total</td><td class="n">{{ cots|sum(attribute='subtotal')|pesos }}</td><td class="n">{{ cots|sum(attribute='total')|pesos }}</td><td></td></tr>
+    <tr class="total"><td colspan="6">Total</td><td class="n">{{ cots|sum(attribute='subtotal')|monto(cero='$ 0') }}</td><td class="n">{{ cots|sum(attribute='total')|monto(cero='$ 0') }}</td><td></td></tr>
   </table>
   {% elif estado %}
   <div class="vacio"><b>No hay cotizaciones en estado «{{ estados[estado]|lower }}» en {{ anio }}</b><span>Pruebe con otro año o estado.</span>

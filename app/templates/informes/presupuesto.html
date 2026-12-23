@@ -16,6 +16,7 @@
   <input type="hidden" name="anio" value="{{ anio }}">
   <div class="campos">
     <div><label>Ingresos del año (sin IVA)</label><div class="pesos"><input class="n" inputmode="decimal" name="ingresos" value="{{ pres.get('ingresos')|entrada if pres.get('ingresos') else '' }}" placeholder="0"></div></div>
+    <div><label>Personal y seguridad social</label><div class="pesos"><input class="n" inputmode="decimal" name="personal" value="{{ pres.get('personal')|entrada if pres.get('personal') else '' }}" placeholder="0" title="Sueldos, prestaciones y aportes del empleador en la PILA"></div></div>
     {% for c in pr.categorias %}<div><label>{{ c.nombre }}</label><div class="pesos"><input class="n" inputmode="decimal" name="categoria:{{ c.id }}" value="{{ pres.get('categoria:' ~ c.id)|entrada if pres.get('categoria:' ~ c.id) else '' }}" placeholder="0"></div></div>{% endfor %}
   </div>
   <div class="botonera"><button class="primario">Guardar presupuesto</button><a class="btn" href="{{ url_con(editar=None) }}">Cancelar</a></div>
@@ -33,8 +34,8 @@
     <thead><tr><th>Concepto</th><th class="n">Real</th></tr></thead>
     <tbody>
     {% for f in pr.filas %}<tr class="{{ 'grupo' if f.clave == 'ingresos' }}"><td>{{ f.concepto }}{% if f.inversion %} <span class="etiqueta Nota">inversión</span>{% endif %}</td><td class="n">{{ f.real|monto }}</td></tr>{% endfor %}
-    <tr class="total"><td>Total gastos{% if pr.total_inversion_real %} (sin activos fijos){% endif %}</td><td class="n">{{ pr.total_gastos_real|pesos }}</td></tr>
-    <tr class="total"><td>Utilidad (ingresos − gastos)</td><td class="n">{{ pr.utilidad_real|pesos }}</td></tr>
+    <tr class="total"><td>Total gastos{% if pr.total_inversion_real %} (sin activos fijos){% endif %}</td><td class="n">{{ pr.total_gastos_real|monto(cero='$ 0') }}</td></tr>
+    <tr class="total"><td>Utilidad (ingresos − gastos)</td><td class="n">{{ pr.utilidad_real|monto(cero='$ 0') }}</td></tr>
     {% if pr.total_inversion_real %}<tr><td>Inversión en activos fijos (va al balance; su gasto es la depreciación)</td><td class="n">{{ pr.total_inversion_real|pesos }}</td></tr>{% endif %}
     </tbody>
   </table>
@@ -50,8 +51,8 @@
       <td class="n dif {{ color }}">{{ f.diferencia|round|monto }}</td>
       <td class="n">{{ f.ejecucion|pct1 }}</td><td class="n">{{ f.ejecucion_anual|pct1 }}</td></tr>
     {% endfor %}
-    <tr class="total"><td>Total gastos{% if pr.total_inversion_anual or pr.total_inversion_real %} (sin activos fijos){% endif %}</td><td class="n">{{ pr.total_gastos_anual|pesos }}</td><td class="n">{{ pr.total_gastos_esperado|round|pesos }}</td><td class="n">{{ pr.total_gastos_real|pesos }}</td><td class="n">{{ (pr.total_gastos_real - pr.total_gastos_esperado)|round|pesos }}</td><td colspan="2"></td></tr>
-    <tr class="total"><td>Utilidad (ingresos − gastos)</td><td class="n">{{ pr.utilidad_presupuestada|pesos }}</td><td></td><td class="n">{{ pr.utilidad_real|pesos }}</td><td colspan="3"></td></tr>
+    <tr class="total"><td>Total gastos{% if pr.total_inversion_anual or pr.total_inversion_real %} (sin activos fijos){% endif %}</td><td class="n">{{ pr.total_gastos_anual|monto(cero='$ 0') }}</td><td class="n">{{ pr.total_gastos_esperado|round|monto(cero='$ 0') }}</td><td class="n">{{ pr.total_gastos_real|monto(cero='$ 0') }}</td><td class="n">{{ (pr.total_gastos_real - pr.total_gastos_esperado)|round|monto(cero='$ 0') }}</td><td colspan="2"></td></tr>
+    <tr class="total"><td>Utilidad (ingresos − gastos)</td><td class="n">{{ pr.utilidad_presupuestada|monto(cero='$ 0') }}</td><td></td><td class="n">{{ pr.utilidad_real|monto(cero='$ 0') }}</td><td colspan="3"></td></tr>
     {% if pr.total_inversion_anual or pr.total_inversion_real %}
     <tr><td>Inversión en activos fijos (va al balance; su gasto es la depreciación)</td><td class="n">{{ pr.total_inversion_anual|monto }}</td><td class="n">{{ pr.total_inversion_esperado|round|monto }}</td><td class="n">{{ pr.total_inversion_real|monto }}</td><td class="n">{{ (pr.total_inversion_real - pr.total_inversion_esperado)|round|monto }}</td><td colspan="2"></td></tr>
     {% endif %}

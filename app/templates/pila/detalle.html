@@ -5,9 +5,11 @@
 {% block contenido %}
 <div class="encabezado">
   <div><h1>Planilla {{ p.numero }}</h1>
-    <p class="sub">Salud {{ p.periodo_salud }} · pensión {{ p.periodo_pension }} · pagada el {{ p.fecha|fecha_larga }} desde {{ p.banco.nombre }}{% if p.exonerado %} · exonerada de salud del empleador y parafiscales (art. 114-1 E.T.){% endif %}</p></div>
-  <div class="acciones">{% if p.archivo %}<a class="btn" href="/archivo/{{ p.archivo }}" target="_blank">{{ clip() }}Planilla en PDF</a>{% endif %}{% if asiento %}<a class="btn" href="/contabilidad/diario?desde={{ p.fecha }}&hasta={{ p.fecha }}">Ver asiento</a>{% endif %}</div>
+    <p class="sub">Salud {{ p.periodo_salud }} · pensión {{ p.periodo_pension }} · pagada el {{ p.fecha|fecha_larga }} desde {{ p.banco.nombre }}{% if p.tipo == 'N' %} · planilla de corrección{% endif %}{% if p.exonerado %} · exonerada de salud del empleador y parafiscales (art. 114-1 E.T.){% endif %}</p></div>
+  <div class="acciones">{% if p.archivo %}<a class="btn" href="/archivo/{{ p.archivo }}" target="_blank">{{ clip() }}Planilla en PDF</a>{% endif %}{% if con_nomina %}<a class="btn" href="/nomina/{{ p.periodo_pension }}">Nómina del mes</a>{% endif %}{% if causacion %}<a class="btn" href="/contabilidad/diario?desde={{ causacion.fecha }}&hasta={{ causacion.fecha }}">Ver causación</a>{% endif %}{% if asiento %}<a class="btn" href="/contabilidad/diario?desde={{ p.fecha }}&hasta={{ p.fecha }}">Ver pago</a>{% endif %}</div>
 </div>
+{% if p.causacion == 'pago' %}<div class="mensaje info">El año del mes trabajado ({{ p.periodo_pension }}) ya estaba cerrado cuando se registró: los aportes del empleador quedaron como gasto en la fecha del pago. Si reabre ese año y quiere llevarlos a su mes, elimine la planilla y regístrela de nuevo; también pasa a su mes si registra otra planilla de {{ p.periodo_pension }}.</div>{% endif %}
+{% if p.detalle_cuadra == false %}<div class="mensaje adv">El detalle por cotizante no se pudo usar para la nómina de {{ p.periodo_pension }}: créela a mano en <a href="/nomina/{{ p.periodo_pension }}">Nómina</a>.</div>{% endif %}
 
 <div class="franja" style="--cols:4">
   <div class="kpi"><div class="etq">Total pagado</div><div class="val">{{ p.total|pesos }}</div><div class="det">{{ p.empleados }} empleado(s) · nómina {{ p.total_nomina|pesos }}</div></div>
@@ -19,13 +21,13 @@
 <div class="tarjeta tabla-scroll">
   <h2>Aportes por administradora</h2>
   <table>
-    <thead><tr><th>Subsistema</th><th>Administradora</th><th>Cuenta</th><th class="n">Empleador</th><th class="n">Trabajador</th><th class="n">Mora</th><th class="n">Total</th></tr></thead>
+    <thead><tr><th>Subsistema</th><th>Administradora</th><th>Gasto</th><th>Por pagar</th><th class="n">Empleador</th><th class="n">Trabajador</th><th class="n">Mora</th><th class="n">Total</th></tr></thead>
     {% for l in p.lineas %}
     <tr><td>{{ nombres.get(l.subsistema, l.subsistema) }}</td><td class="nombre" title="{{ l.nombre }}">{% if l.tercero %}<a href="/terceros/{{ l.tercero_id }}">{{ l.nombre }}</a>{% else %}{{ l.nombre }}{% endif %}</td>
-      <td class="nota">{{ cuentas.get(l.subsistema, '510595') }}</td>
+      <td class="nota">{{ cuentas.get(l.subsistema, '510595') if l.empleador }}</td><td class="nota">{{ pasivo(l.subsistema) }}</td>
       <td class="n">{{ l.empleador|monto }}</td><td class="n">{{ l.trabajador|monto }}</td><td class="n">{{ l.mora|monto }}</td><td class="n">{{ l.total|pesos }}</td></tr>
     {% endfor %}
-    <tr class="total"><td colspan="3">Total</td><td class="n">{{ p.empleador|pesos }}</td><td class="n">{{ p.trabajador|pesos }}</td><td class="n">{{ p.mora|pesos }}</td><td class="n">{{ p.total|pesos }}</td></tr>
+    <tr class="total"><td colspan="4">Total</td><td class="n">{{ p.empleador|pesos }}</td><td class="n">{{ p.trabajador|pesos }}</td><td class="n">{{ p.mora|pesos }}</td><td class="n">{{ p.total|pesos }}</td></tr>
   </table>
 </div>
 
@@ -33,17 +35,18 @@
 <div class="tarjeta tabla-scroll">
   <h2>Cotizantes</h2>
   <table>
-    <thead><tr><th>Identificación</th><th>Nombre</th><th class="n">IBC</th><th class="n">Días</th><th class="n">Pensión</th><th class="n">Salud</th><th class="n">Riesgos</th><th class="n">Caja</th></tr></thead>
+    <thead><tr><th>Identificación</th><th>Nombre</th><th class="n">IBC</th><th class="n">Días</th><th>Novedades</th><th class="n">Pensión</th><th class="n">Salud</th><th class="n">Riesgos</th><th class="n">Caja</th></tr></thead>
     {% for c in p.cotizantes %}
-    <tr><td class="f">{{ c.documento }}</td><td class="nombre" title="{{ c.nombre }}">{{ c.nombre }}</td><td class="n">{{ c.ibc|pesos }}</td><td class="n">{{ c.dias }}</td>
+    <tr><td class="f">{{ c.documento }}</td><td class="nombre" title="{{ c.nombre }}">{{ c.nombre }}</td><td class="n">{{ c.ibc|pesos }}</td><td class="n">{{ c.dias }}</td><td>{{ (c.novedades or [])|join(', ') }}{% if c.correccion == 'A' %} antes de corregir{% elif c.correccion == 'C' %} corregido{% endif %}</td>
       <td class="n">{{ c.pension|monto }}</td><td class="n">{{ c.salud|monto }}</td><td class="n">{{ c.arl|monto }}</td><td class="n">{{ c.ccf|monto }}</td></tr>
     {% endfor %}
   </table>
 </div>
 {% endif %}
 
-<form method="post" action="/pila/{{ p.id }}/eliminar" class="botonera">
+{% if bloqueado %}<p><label class="check"><input type="checkbox" name="mover_bloqueo" form="eliminar-pila"> Permitir eliminarla aunque esté en meses bloqueados (la contabilidad está bloqueada hasta el {{ tope|fecha }}; al terminar vuelve a quedar bloqueada)</label></p>{% endif %}
+<form method="post" action="/pila/{{ p.id }}/eliminar" class="botonera" id="eliminar-pila">
   <a class="btn" href="/pila/?anio={{ p.fecha.year }}">Volver</a>
-  <button class="peligro" data-confirmar="¿Eliminar esta planilla y su asiento contable?">{{ papelera() }}Eliminar planilla</button>
+  <button class="peligro" data-confirmar="¿Eliminar esta planilla y sus asientos? La nómina del mes se vuelve a calcular sin ella.">{{ papelera() }}Eliminar planilla</button>
 </form>
 {% endblock %}

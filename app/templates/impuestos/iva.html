@@ -20,10 +20,10 @@
       <td class="n">{{ r.pagado|monto }}</td>
       <td>{{ estado_pago(r.a_pagar, r.pagado, vencimientos.get(b), ultimo_pago.get(b)) }}</td></tr>
     {% endfor %}
-    <tr class="total"><td>Año</td><td class="n">{{ anual.resumen.ingresos_gravados|pesos }}</td><td class="n">{{ anual.resumen.iva_generado_neto|pesos }}</td>
-      <td class="n">{{ anual.resumen.iva_descontable|pesos }}</td><td class="n">{{ anual.resumen.reteiva|pesos }}</td>
-      <td class="n">{{ anual.resumen.neto|pesos }}</td><td class="n">{{ filas|map(attribute='2.a_pagar')|sum|pesos }}</td>
-      <td class="n">{{ anual.pagos_bimestrales|pesos }}</td><td></td></tr>
+    <tr class="total"><td>Año</td><td class="n">{{ anual.resumen.ingresos_gravados|monto(cero='$ 0') }}</td><td class="n">{{ anual.resumen.iva_generado_neto|monto(cero='$ 0') }}</td>
+      <td class="n">{{ anual.resumen.iva_descontable|monto(cero='$ 0') }}</td><td class="n">{{ anual.resumen.reteiva|monto(cero='$ 0') }}</td>
+      <td class="n">{{ anual.resumen.neto|monto(cero='$ 0') }}</td><td class="n">{{ filas|map(attribute='2.a_pagar')|sum|monto(cero='$ 0') }}</td>
+      <td class="n">{{ anual.pagos_bimestrales|monto(cero='$ 0') }}</td><td></td></tr>
   </table>
   <p class="nota">Un neto negativo es saldo a favor del bimestre: no se paga en el 2593 y se compensa en el bimestre siguiente o en la declaración anual (F300), según lo configurado.</p>
 </div>

@@ -19,7 +19,7 @@
       {% for e in edades %}<td class="n edad-{{ loop.index0 }}">{{ f[e[0]]|monto }}</td>{% endfor %}
       <td class="n"><b>{{ f.total|pesos }}</b></td></tr>
     {% endfor %}
-    <tr class="total"><td>Total</td>{% for e in edades %}<td class="n">{{ totales[e[0]]|pesos }}</td>{% endfor %}<td class="n">{{ totales.total|pesos }}</td></tr>
+    <tr class="total"><td>Total</td>{% for e in edades %}<td class="n">{{ totales[e[0]]|monto(cero='$ 0') }}</td>{% endfor %}<td class="n">{{ totales.total|monto(cero='$ 0') }}</td></tr>
   </table>
   {% else %}
   <div class="vacio"><b>No hay cartera pendiente al {{ corte|fecha }}</b><span>Todas las facturas emitidas hasta esa fecha están pagadas.</span>

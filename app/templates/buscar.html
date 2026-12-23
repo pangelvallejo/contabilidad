@@ -1,13 +1,14 @@
 {% extends "base.html" %}
 {% block titulo %}Buscar{% endblock %}
 {% block contenido %}
-{% set total = terceros|length + ventas|length + recaudos|length + gastos|length %}
+{% set grupos = [terceros, ventas, recaudos, gastos, planillas, empleados, nominas] %}
+{% set total = grupos|map('length')|sum %}
 {% if not q %}
-<div class="encabezado"><div><h1>Buscar</h1><p class="sub">Número, cliente, NIT, CUFE, descripción o valor.</p></div></div>
+<div class="encabezado"><div><h1>Buscar</h1><p class="sub">Número de factura o de planilla, cliente, empleado, NIT, CUFE, descripción o valor.</p></div></div>
 <form class="tarjeta buscar-grande" method="get"><div class="campos"><div class="campo ancho"><label>Qué busca</label><input name="q" autofocus placeholder="ALC-110, 900100201, honorarios, 9.520.000…"></div></div>
   <button class="primario">Buscar</button></form>
 {% else %}
-<div class="encabezado"><div><h1>Resultados para «{{ q }}»</h1><p class="sub">{{ total|plural('coincidencia') }}{{ ' (se muestran hasta 50 por grupo)' if [terceros|length, ventas|length, recaudos|length, gastos|length]|max >= 50 }}</p></div></div>
+<div class="encabezado"><div><h1>Resultados para «{{ q }}»</h1><p class="sub">{{ total|plural('coincidencia') }}{{ ' (se muestran hasta 50 por grupo)' if grupos|map('length')|max >= 50 }}</p></div></div>
 {% if not total %}
 <div class="tarjeta"><div class="vacio"><b>Nada coincide con «{{ q }}»</b>
   <span>Busque el NIT sin dígito de verificación, el número de la factura sin prefijo, parte del nombre o un valor exacto (9.520.000).</span></div></div>
@@ -17,7 +18,7 @@
 <div class="tarjeta tabla-scroll"><h2>Clientes y proveedores <span class="cuenta-grupo">{{ terceros|length }}</span></h2>
   <table><thead><tr><th>Nombre</th><th>NIT</th><th>Tipo</th><th>Email</th></tr></thead>
   {% for t in terceros %}<tr><td class="nombre" title="{{ t.nombre }}"><a href="/terceros/{{ t.id }}">{{ t.nombre }}</a></td><td class="nowrap">{{ t.nit_completo }}</td>
-    <td class="nowrap">{{ 'Cliente' if t.es_cliente }}{{ ' · ' if t.es_cliente and t.es_proveedor }}{{ 'Proveedor' if t.es_proveedor }}</td><td>{{ t.email or '' }}</td></tr>{% endfor %}</table></div>
+    <td class="nowrap">{{ [('Cliente' if t.es_cliente), ('Proveedor' if t.es_proveedor), ('Empleado' if t.es_empleado)]|select|join(' · ') }}</td><td>{{ t.email or '' }}</td></tr>{% endfor %}</table></div>
 {% else %}{% set _ = sin.append('Clientes y proveedores') %}{% endif %}
 {% if ventas %}
 <div class="tarjeta tabla-scroll"><h2>Facturas de venta <span class="cuenta-grupo">{{ ventas|length }}</span></h2>
@@ -39,6 +40,24 @@
     <td class="nombre" title="{{ g.proveedor.nombre if g.proveedor else '' }}">{{ g.proveedor.nombre if g.proveedor else '' }}</td>
     <td class="nombre descripcion" title="{{ g.descripcion or '' }}">{{ g.descripcion or '' }}</td><td class="n">{{ g.total|monto }}</td></tr>{% endfor %}</table></div>
 {% else %}{% set _ = sin.append('Gastos') %}{% endif %}
+{% if empleados %}
+<div class="tarjeta tabla-scroll"><h2>Empleados <span class="cuenta-grupo">{{ empleados|length }}</span></h2>
+  <table><thead><tr><th>Nombre</th><th>Documento</th><th>Cargo</th><th class="n">Salario mensual</th></tr></thead>
+  {% for e in empleados %}<tr><td class="nombre" title="{{ e.nombre }}"><a href="/nomina/empleados/{{ e.id }}">{{ e.nombre }}</a></td><td class="nowrap">{{ e.documento }}</td>
+    <td>{{ e.cargo or '' }}{% if not e.activo %} <span class="nota">(retirado)</span>{% endif %}</td><td class="n">{{ e.salario|monto }}</td></tr>{% endfor %}</table></div>
+{% else %}{% set _ = sin.append('Empleados') %}{% endif %}
+{% if nominas %}
+<div class="tarjeta tabla-scroll"><h2>Nómina <span class="cuenta-grupo">{{ nominas|length }}</span></h2>
+  <table><thead><tr><th>Mes</th><th>Empleado</th><th class="n">Devengado</th><th class="n">Neto</th><th>Pago</th></tr></thead>
+  {% for n in nominas %}<tr><td class="nowrap"><a href="/nomina/{{ n.periodo }}">{{ n.periodo }}</a></td><td class="nombre" title="{{ n.empleado.nombre }}">{{ n.empleado.nombre }}</td>
+    <td class="n">{{ n.devengado|monto }}</td><td class="n">{{ n.neto|monto }}</td><td class="nowrap">{% if n.pago_fecha %}{{ n.pago_fecha|fecha }}{% else %}Sin pagar{% endif %}</td></tr>{% endfor %}</table></div>
+{% else %}{% set _ = sin.append('Nómina') %}{% endif %}
+{% if planillas %}
+<div class="tarjeta tabla-scroll"><h2>Planillas de seguridad social (PILA) <span class="cuenta-grupo">{{ planillas|length }}</span></h2>
+  <table><thead><tr><th>Planilla</th><th>Fecha de pago</th><th>Mes trabajado</th><th class="n">Total</th></tr></thead>
+  {% for p in planillas %}<tr><td><a href="/pila/{{ p.id }}">{{ p.numero }}</a></td><td class="f">{{ p.fecha|fecha }}</td><td class="nowrap">{{ p.periodo_pension }}</td>
+    <td class="n">{{ p.total|monto }}</td></tr>{% endfor %}</table></div>
+{% else %}{% set _ = sin.append('Planillas PILA') %}{% endif %}
 {% if sin %}<p class="nota">Sin coincidencias en: {{ sin|join(', ') }}.</p>{% endif %}
 {% endif %}
 {% endif %}

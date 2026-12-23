@@ -4,8 +4,10 @@ from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 
+from sqlalchemy.orm import selectinload
+
 from . import cartera, contab, impuestos, reportes
-from .models import CERO, Asiento, Gasto, Vencimiento
+from .models import (CERO, Asiento, Gasto, Movimiento, NominaEmpleado, PlanillaPila, Vencimiento)
 
 CTA_DEPRECIACION_GASTO = {"1524": "516015", "1528": "516020"}
 CTA_DEPRECIACION_ACUM = {"1524": "159215", "1528": "159220"}
@@ -30,6 +32,8 @@ class MesFlujo:
     pagos_proveedores: Decimal = CERO
     impuestos: Decimal = CERO
     gastos_recurrentes: Decimal = CERO
+    personal: Decimal = CERO  # sueldos netos, planilla PILA y lo que ya se debe de ambos
+    detalle_personal: list = field(default_factory=list)
     detalle_impuestos: list = field(default_factory=list)
     saldo_inicial: Decimal = CERO
 
@@ -39,15 +43,101 @@ class MesFlujo:
 
     @property
     def salidas(self):
-        return self.pagos_proveedores + self.impuestos + self.gastos_recurrentes
+        return self.pagos_proveedores + self.impuestos + self.gastos_recurrentes + self.personal
 
     @property
     def saldo_final(self):
         return self.saldo_inicial + self.entradas - self.salidas
 
 
+# Conceptos de la nómina que se pagan todos los meses; prima, cesantías, vacaciones y bonificaciones no se proyectan
+CONCEPTOS_MENSUALES = {"auxilio_transporte"}
+
+
+def _personal_del_mes(session, hasta: str):
+    """(neto de sueldos, PILA) de un mes corriente: la última nómina de los empleados activos (salario y subsidio de
+    transporte, menos salud y pensión) y la última planilla, sin mora. (0, 0) si no hay nómina."""
+    ultima = (session.query(NominaEmpleado.periodo).filter(NominaEmpleado.periodo <= hasta)
+              .order_by(NominaEmpleado.periodo.desc()).first())
+    if ultima is None:
+        return CERO, CERO
+    nominas = (session.query(NominaEmpleado).options(selectinload(NominaEmpleado.lineas), selectinload(NominaEmpleado.empleado))
+               .filter_by(periodo=ultima[0]).all())
+    activas = [n for n in nominas if n.empleado.activo]
+    neto = sum((n.salario - n.salud - n.pension + sum((l.valor for l in n.lineas if l.concepto in CONCEPTOS_MENSUALES), CERO)
+                for n in activas), CERO)
+    base, base_activa = sum((n.salario for n in nominas), CERO), sum((n.salario for n in activas), CERO)
+    if not base_activa:
+        return CERO, CERO
+    planilla = (session.query(PlanillaPila.periodo_pension).filter(PlanillaPila.periodo_pension <= hasta)
+                .order_by(PlanillaPila.periodo_pension.desc()).first())
+    if planilla is None:  # todavía sin planillas: al menos lo que se les descontó a los empleados
+        aportes = sum((n.salud + n.pension for n in activas), CERO)
+    else:
+        aportes = sum((p.total - p.mora for p in session.query(PlanillaPila).options(selectinload(PlanillaPila.lineas))
+                       .filter_by(periodo_pension=planilla[0])), CERO)
+        aportes = contab.redondear(aportes * base_activa / base, "1")  # sin la parte de quienes ya se retiraron
+    return max(neto, CERO), aportes
+
+
+def _proyectar_personal(session, filas, hoy: date):
+    """Nómina y PILA de cada mes proyectado: los sueldos se pagan en el mes trabajado y su PILA en el siguiente.
+
+    Lo que ya se debe sale de los saldos contables (salarios y demás obligaciones laborales, 25; aportes por girar, 2370
+    y 238030) y va al primer mes. Cada mes cuenta una sola vez: no se estima el sueldo de un mes cuya nómina ya está
+    registrada (se debe o ya se pagó) ni la PILA de un mes que ya tiene planilla."""
+    primero = filas[0].inicio
+    corte = _fin_mes(primero)  # la nómina del mes en curso se causa con fecha del último día
+    clave = lambda f: f"{f.year}-{f.month:02d}"  # noqa: E731
+    neto, aportes = _personal_del_mes(session, clave(primero))
+    anterior = _sumar_mes(primero, -1)
+    nominas = {n.id: n for n in session.query(NominaEmpleado).filter(NominaEmpleado.periodo <= clave(primero))}
+    con_nomina = {n.periodo for n in nominas.values()}
+    primera = min(con_nomina, default="9999")  # antes de la primera nómina no hubo sueldos ni aportes que estimar
+    planillas = {p.id: p for p in session.query(PlanillaPila)}
+    con_pila = {p.periodo_pension for p in planillas.values()}
+
+    def sumar(fila, texto, valor):
+        if valor > 0:
+            fila.personal += valor
+            fila.detalle_personal.append((texto, valor))
+
+    # Asientos de aportes que salen por otro lado: los de un mes cuya PILA se estima y los de una planilla con fecha
+    # de pago futura, que se cuenta completa en su fecha.
+    futuras = {i for i, p in planillas.items() if p.fecha > hoy}
+    aparte = {f"pilacausa:{i}" for i in futuras}
+    aparte |= {f"nomina:{n.id}" for n in nominas.values()
+               if n.planilla_id in futuras or (n.periodo >= clave(anterior) and n.periodo not in con_pila and aportes)}
+    por_pagar = {"25": CERO, "2370": CERO, "238030": CERO, "236505": CERO, "238095": CERO}
+    q = (session.query(Movimiento.cuenta, Movimiento.debito, Movimiento.credito, Asiento.fecha, Asiento.origen)
+         .join(Asiento).filter(Asiento.fecha <= corte, Movimiento.cuenta.like("2%")))
+    for cuenta, debito, credito, fecha, origen in q:
+        prefijo = next((p for p in por_pagar if cuenta.startswith(p)), None)
+        origen = origen or ""
+        if prefijo is None or (fecha > hoy and not origen.startswith(("nomina:", "pilacausa:"))):
+            continue
+        if prefijo in ("25", "236505", "238095") or origen not in aparte:
+            por_pagar[prefijo] += credito - debito
+    sumar(filas[0], "Salarios y prestaciones por pagar", por_pagar["25"])
+    sumar(filas[0], "Aportes a seguridad social por pagar", max(por_pagar["2370"], CERO) + max(por_pagar["238030"], CERO))
+    sumar(filas[0], "Retenciones por salarios y descuentos para terceros por girar",
+          max(por_pagar["236505"], CERO) + max(por_pagar["238095"], CERO))
+    if primera < clave(anterior) and clave(anterior) not in con_nomina:
+        sumar(filas[0], f"Sueldos de {anterior:%m/%Y}, sin nómina registrada", neto)
+    for i, f in enumerate(filas):
+        trabajado = _sumar_mes(f.inicio, -1)
+        if primera <= clave(trabajado) and clave(trabajado) not in con_pila:
+            sumar(f, f"PILA de {trabajado:%m/%Y} (estimada)", aportes)
+        if clave(f.inicio) not in con_nomina:
+            sumar(f, f"Sueldos de {f.inicio:%m/%Y} (estimados)", neto)
+        for p in planillas.values():
+            if p.id in futuras and clave(p.fecha) == clave(f.inicio):
+                sumar(f, f"PILA {p.numero}", p.total)
+
+
 def flujo_de_caja(session, meses=6, hoy: date | None = None):
-    """Proyección mensual: cartera por vencimiento, cuentas por pagar, impuestos pendientes y gastos recurrentes."""
+    """Proyección mensual: cartera por vencimiento, cuentas por pagar, impuestos pendientes, nómina con su seguridad social y
+    gastos recurrentes."""
     hoy = hoy or date.today()
     primero = hoy.replace(day=1)
     filas = [MesFlujo(_sumar_mes(primero, i)) for i in range(meses)]
@@ -70,7 +160,6 @@ def flujo_de_caja(session, meses=6, hoy: date | None = None):
     # Certificaciones del socio gestor (cuentas en participación) pendientes de transferir: no tienen vencimiento,
     # se esperan desde la fecha de la certificación.
     from .models import CertificacionParticipacion
-    from sqlalchemy.orm import selectinload
     for c in session.query(CertificacionParticipacion).options(selectinload(CertificacionParticipacion.pagos)):
         if c.saldo > 0:
             f = fila_para(c.fecha)
@@ -110,6 +199,7 @@ def flujo_de_caja(session, meses=6, hoy: date | None = None):
         f.gastos_recurrentes = promedio
         if i > 0:
             f.retainers = retainers
+    _proyectar_personal(session, filas, hoy)
     saldo = reportes.saldo_cuenta(session, "11", hoy)
     for f in filas:
         f.saldo_inicial = saldo

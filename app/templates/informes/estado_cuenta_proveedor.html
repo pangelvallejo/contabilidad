@@ -13,7 +13,7 @@
       <thead><tr><th>Factura</th><th>Fecha</th><th>Vence</th><th class="n">Valor</th><th class="n">Pagado / NC</th><th class="n">Saldo</th></tr></thead>
       <tbody>
       {% for g, saldo in filas %}<tr><td><a href="/gastos/{{ g.id }}">{{ g.numero or '—' }}</a></td><td class="f">{{ g.fecha|fecha }}</td><td class="f">{{ g.vencimiento|fecha if g.vencimiento else '' }}</td><td class="n">{{ g.total|monto }}</td><td class="n">{{ (g.total - saldo)|monto }}</td><td class="n">{{ saldo|monto }}</td></tr>{% endfor %}
-      <tr class="total"><td colspan="5">Total</td><td class="n">{{ total|pesos }}</td></tr>
+      <tr class="total"><td colspan="5">Total</td><td class="n">{{ total|monto(cero='$ 0') }}</td></tr>
       </tbody>
     </table>{% else %}<div class="vacio"><b>Nada pendiente con este proveedor</b></div>{% endif %}
   </div>

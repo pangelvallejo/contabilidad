@@ -48,23 +48,76 @@ def _numero(texto: str) -> Decimal:
     return Decimal(t)
 
 
+LIMITE_LECTURA = 20  # segundos para leer un PDF
+
+
+def con_limite(funcion, segundos=None):
+    """Ejecuta la lectura en un hilo aparte con un tiempo máximo: hay PDF dañados que dejan a la librería en un ciclo
+    sin fin. Al vencerse el plazo se interrumpe ese hilo y se responde un error entendible. Funciona igual en Windows
+    (no usa señales ni procesos, que el antivirus o las políticas del equipo pueden bloquear)."""
+    import ctypes
+    import threading
+    res = {}
+
+    def correr():
+        try:
+            res["valor"] = funcion()
+        except BaseException as e:  # noqa: BLE001 — se vuelve a lanzar en el hilo que espera
+            res["error"] = e
+
+    hilo = threading.Thread(target=correr, daemon=True, name="lectura-pdf")
+    hilo.start()
+    hilo.join(LIMITE_LECTURA if segundos is None else segundos)
+    if hilo.is_alive():
+        ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(hilo.ident), ctypes.py_object(SystemExit))
+        raise ValueError("El PDF tardó demasiado en leerse; puede estar dañado. Descárguelo de nuevo.")
+    if "error" in res:
+        raise res["error"]
+    return res["valor"]
+
+
 def texto_pdf(contenido: bytes) -> list[str]:
+    return [texto for texto, _ in leer_pdf(contenido)]
+
+
+def leer_pdf(contenido: bytes) -> list[tuple]:
+    """Por página: el texto y la posición de cada celda [(x, y, texto)], con tiempo máximo."""
     try:
         import logging
         from pypdf import PdfReader
         logging.getLogger("pypdf").setLevel(logging.ERROR)  # los PDF de la DIAN traen referencias cruzadas imperfectas
     except ImportError as e:  # instalación sin la librería: el usuario puede registrar el pago a mano
         raise ValueError("Falta la librería para leer PDF (pypdf). Actualice el programa o registre el pago a mano.") from e
-    try:
-        lector = PdfReader(io.BytesIO(contenido))
-        return [p.extract_text() or "" for p in lector.pages]
-    except Exception as e:  # noqa: BLE001 — PDF dañado o protegido
-        raise ValueError("El archivo no se pudo abrir como PDF.") from e
+
+    def pagina(p):
+        celdas = []
+
+        def celda(t, cm, tm, _fuente, _tam):
+            if t.strip():
+                celdas.append((tm[4] * cm[0] + tm[5] * cm[2] + cm[4], tm[4] * cm[1] + tm[5] * cm[3] + cm[5], t.strip()))
+        return p.extract_text(visitor_text=celda) or "", celdas
+
+    def leer():
+        try:
+            return [pagina(p) for p in PdfReader(io.BytesIO(contenido)).pages]
+        except Exception as e:  # noqa: BLE001 — PDF dañado o protegido
+            raise ValueError("El archivo no se pudo abrir como PDF.") from e
+    return con_limite(leer)
 
 
 def leer_2593(contenido: bytes) -> Recibo2593:
     """Interpreta el PDF del Formulario 2593. Lanza ValueError con un mensaje entendible si no lo es."""
     paginas = texto_pdf(contenido)
+    try:
+        return _interpretar_2593(paginas)
+    except ValueError:
+        raise
+    except Exception as e:  # noqa: BLE001 — formato no previsto: se avisa para ese archivo y los demás siguen
+        raise ValueError("Tiene un formato que el programa todavía no sabe leer; registre el pago a mano "
+                         f"({type(e).__name__}).") from e
+
+
+def _interpretar_2593(paginas) -> Recibo2593:
     if not paginas or "2593" not in "".join(paginas[:1]) + "".join(paginas):
         raise ValueError("No parece un Formulario 2593 de la DIAN.")
     p1 = paginas[0]

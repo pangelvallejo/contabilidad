@@ -1,4 +1,5 @@
 """Modelo de datos."""
+import calendar
 from datetime import date, datetime
 from decimal import Decimal
 
@@ -11,6 +12,12 @@ from .db import Base
 
 Dinero = Numeric(18, 2)
 CERO = Decimal("0")
+
+
+def fin_de_mes(periodo: str) -> date:
+    """Último día de un periodo AAAA-MM."""
+    anio, mes = int(periodo[:4]), int(periodo[5:7])
+    return date(anio, mes, calendar.monthrange(anio, mes)[1])
 
 
 class Config(Base):
@@ -448,7 +455,13 @@ class PlanillaPila(Base):
     total_nomina: Mapped[Decimal] = mapped_column(Dinero, default=CERO)
     empleados: Mapped[int] = mapped_column(Integer, default=0)
     exonerado: Mapped[bool] = mapped_column(Boolean, default=True)
-    detalle: Mapped[str | None] = mapped_column(Text)          # cotizantes (JSON), solo informativo
+    detalle: Mapped[str | None] = mapped_column(Text)          # registros por cotizante (JSON): de aquí sale la nómina
+    tipo: Mapped[str | None] = mapped_column(String(2))        # E empleados, N correcciones, I independientes…
+    # Si los aportes del detalle suman lo pagado a cada administradora; si no, no se arma la nómina con él
+    detalle_cuadra: Mapped[bool | None] = mapped_column(Boolean)
+    # Dónde quedó el gasto del empleador: 'mes' (el último día del mes trabajado) o 'pago' (en la fecha de pago, porque
+    # el año del mes trabajado ya estaba cerrado). Vacío: planilla de la 1.7.0 sin pasar al esquema de causación.
+    causacion: Mapped[str | None] = mapped_column(String(4))
     archivo: Mapped[str | None] = mapped_column(String(250))
     creado: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
 
@@ -476,6 +489,11 @@ class PlanillaPila(Base):
         return self.suma("empleador", "pension")
 
     @property
+    def fecha_causacion(self):
+        """Último día del mes trabajado (periodo de pensión)."""
+        return fin_de_mes(self.periodo_pension)
+
+    @property
     def cotizantes(self):
         import json
         try:
@@ -497,6 +515,9 @@ class LineaPila(Base):
     empleador: Mapped[Decimal] = mapped_column(Dinero, default=CERO)
     trabajador: Mapped[Decimal] = mapped_column(Dinero, default=CERO)
     mora: Mapped[Decimal] = mapped_column(Dinero, default=CERO)
+    # Aportes voluntarios a pensión incluidos en la línea (no van en el 5012). Vacío: planilla registrada antes de
+    # que se guardara este dato
+    voluntario: Mapped[Decimal | None] = mapped_column(Dinero)
     total: Mapped[Decimal] = mapped_column(Dinero, default=CERO)
     afiliados: Mapped[int] = mapped_column(Integer, default=0)
 
@@ -512,6 +533,8 @@ class Empleado(Base):
     salario: Mapped[Decimal] = mapped_column(Dinero, default=CERO)   # salario mensual (30 días)
     cargo: Mapped[str | None] = mapped_column(String(80))
     fecha_ingreso: Mapped[date | None] = mapped_column(Date)
+    # Salario integral (art. 132 CST): los aportes se liquidan sobre el 70 %, así que el IBC no es el salario
+    salario_integral: Mapped[bool] = mapped_column(Boolean, default=False)
     activo: Mapped[bool] = mapped_column(Boolean, default=True)
     creado: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
 
@@ -528,12 +551,19 @@ class Empleado(Base):
 
 CONCEPTOS_NOMINA = {  # clave: (nombre, cuenta, salarial)
     "auxilio_transporte": ("Subsidio de transporte", "510527", False),
-    "vacaciones": ("Vacaciones", "510539", True),
+    "vacaciones": ("Vacaciones compensadas en dinero", "510539", True),
     "prima": ("Prima de servicios", "510536", False),
     "cesantias": ("Cesantías", "510530", False),
     "intereses_cesantias": ("Intereses sobre cesantías", "510533", False),
     "bonificacion": ("Bonificación no salarial", "510548", False),
     "otro": ("Otro pago", "510595", False),
+}
+
+DESCUENTOS_NOMINA = {  # clave: (nombre, cuenta que se acredita)
+    "retencion": ("Retención en la fuente por salarios", "236505"),
+    "prestamo": ("Préstamo o anticipo que le hizo la empresa", "138095"),
+    "tercero": ("Libranza, embargo o cuota para un tercero", "238095"),
+    "otro": ("Otro descuento", "238095"),
 }
 
 
@@ -550,6 +580,9 @@ class NominaEmpleado(Base):
     salud: Mapped[Decimal] = mapped_column(Dinero, default=CERO)       # descuento salud del trabajador
     pension: Mapped[Decimal] = mapped_column(Dinero, default=CERO)     # descuento pensión (y solidaridad)
     planilla_id: Mapped[int | None] = mapped_column(ForeignKey("planillas_pila.id", ondelete="SET NULL"))
+    origen: Mapped[str | None] = mapped_column(String(6))              # 'manual' (creada antes de la PILA) o 'pila'
+    previo: Mapped[str | None] = mapped_column(Text)                   # valores a mano antes de llegar la PILA (JSON)
+    ajustada: Mapped[bool] = mapped_column(Boolean, default=False)     # el usuario cambió lo que dejó la PILA
     pago_fecha: Mapped[date | None] = mapped_column(Date)
     pago_banco_id: Mapped[int | None] = mapped_column(ForeignKey("bancos.id"))
     pago_valor: Mapped[Decimal | None] = mapped_column(Dinero)
@@ -561,6 +594,8 @@ class NominaEmpleado(Base):
     pago_banco: Mapped[Banco | None] = relationship()
     lineas: Mapped[list["LineaNomina"]] = relationship(back_populates="nomina", cascade="all, delete-orphan",
                                                        order_by="LineaNomina.id")
+    descuentos: Mapped[list["DescuentoNomina"]] = relationship(back_populates="nomina", cascade="all, delete-orphan",
+                                                               order_by="DescuentoNomina.id")
 
     @property
     def adicionales(self):
@@ -571,8 +606,12 @@ class NominaEmpleado(Base):
         return self.salario + self.adicionales
 
     @property
+    def otros_descuentos(self):
+        return sum((x.valor for x in self.descuentos), CERO)
+
+    @property
     def deducciones(self):
-        return self.salud + self.pension
+        return self.salud + self.pension + self.otros_descuentos
 
     @property
     def neto(self):
@@ -580,9 +619,7 @@ class NominaEmpleado(Base):
 
     @property
     def fecha(self):
-        import calendar
-        anio, mes = int(self.periodo[:4]), int(self.periodo[5:7])
-        return date(anio, mes, calendar.monthrange(anio, mes)[1])
+        return fin_de_mes(self.periodo)
 
 
 class LineaNomina(Base):
@@ -599,6 +636,22 @@ class LineaNomina(Base):
     @property
     def nombre(self):
         return self.descripcion or CONCEPTOS_NOMINA.get(self.concepto, ("Otro pago",))[0]
+
+
+class DescuentoNomina(Base):
+    """Descuento distinto de salud y pensión: retención en la fuente por salarios, préstamos, libranzas…"""
+    __tablename__ = "descuentos_nomina"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    nomina_id: Mapped[int] = mapped_column(ForeignKey("nominas.id", ondelete="CASCADE"))
+    concepto: Mapped[str] = mapped_column(String(20))
+    descripcion: Mapped[str | None] = mapped_column(String(160))
+    valor: Mapped[Decimal] = mapped_column(Dinero)
+
+    nomina: Mapped[NominaEmpleado] = relationship(back_populates="descuentos")
+
+    @property
+    def nombre(self):
+        return self.descripcion or DESCUENTOS_NOMINA.get(self.concepto, ("Otro descuento",))[0]
 
 
 class Gasto(Base):

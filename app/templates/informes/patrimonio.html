@@ -11,7 +11,7 @@
     <thead><tr><th>Cuenta</th><th class="n">Saldo inicial</th><th class="n">Aumentos</th><th class="n">Disminuciones</th><th class="n">Saldo final</th></tr></thead>
     <tbody>
     {% for f in filas %}<tr><td>{{ f.cuenta }}</td><td class="n">{{ f.inicial|monto }}</td><td class="n">{{ f.aumentos|monto }}</td><td class="n">{{ f.disminuciones|monto }}</td><td class="n">{{ f.final|monto }}</td></tr>{% endfor %}
-    <tr class="total"><td>Total patrimonio</td><td class="n">{{ total.inicial|pesos }}</td><td class="n">{{ total.aumentos|pesos }}</td><td class="n">{{ total.disminuciones|pesos }}</td><td class="n">{{ total.final|pesos }}</td></tr>
+    <tr class="total"><td>Total patrimonio</td><td class="n">{{ total.inicial|monto(cero='$ 0') }}</td><td class="n">{{ total.aumentos|monto(cero='$ 0') }}</td><td class="n">{{ total.disminuciones|monto(cero='$ 0') }}</td><td class="n">{{ total.final|monto(cero='$ 0') }}</td></tr>
     </tbody>
   </table>
   <p class="nota">El resultado del ejercicio es la utilidad (o pérdida) del año según el estado de resultados; con el cierre del año pasa a utilidades o pérdidas acumuladas.</p>

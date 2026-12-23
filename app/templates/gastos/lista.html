@@ -47,7 +47,7 @@
     <tbody>
     {% for mes, filas, sumas in meses %}
     <tr class="grupo"><td colspan="4">{{ mes }} · {{ sumas.n|plural('gasto') }}</td>
-      <td class="n">{{ sumas.subtotal|pesos }}</td><td class="n">{{ sumas.iva|pesos }}</td><td class="n">{{ sumas.total|pesos }}</td><td colspan="2"></td></tr>
+      <td class="n">{{ sumas.subtotal|monto(cero='$ 0') }}</td><td class="n">{{ sumas.iva|monto(cero='$ 0') }}</td><td class="n">{{ sumas.total|monto(cero='$ 0') }}</td><td colspan="2"></td></tr>
     {% for g in filas %}
     {% set prov = g.proveedor.nombre if g.proveedor else '—' %}
     <tr><td class="f">{{ g.fecha|fecha }}</td>
@@ -61,9 +61,9 @@
       <td class="acc">{% if g.xml_archivo or g.soporte_archivo %}<a href="/archivo/{{ g.soporte_archivo or g.xml_archivo }}" target="_blank" title="Ver soporte">{{ clip('Ver soporte') }}</a>{% else %}<a class="etiqueta Nota sin-soporte" href="/gastos/{{ g.id }}" title="Adjunte el PDF o el XML en el detalle del gasto">Sin soporte</a>{% endif %}</td></tr>
     {% endfor %}
     {% endfor %}
-    <tr class="total"><td colspan="4">Total{% if paginas > 1 %} de todas las páginas{% endif %}</td><td class="n">{{ totales.subtotal|pesos }}</td>
-      <td class="n">{{ totales.iva|pesos }}{% if totales.iva_desc_valor != totales.iva %}<div class="nota" title="IVA descontable">desc. {{ totales.iva_desc_valor|pesos }}</div>{% endif %}</td>
-      <td class="n">{{ totales.total|pesos }}</td><td colspan="2"></td></tr>
+    <tr class="total"><td colspan="4">Total{% if paginas > 1 %} de todas las páginas{% endif %}</td><td class="n">{{ totales.subtotal|monto(cero='$ 0') }}</td>
+      <td class="n">{{ totales.iva|monto(cero='$ 0') }}{% if totales.iva_desc_valor != totales.iva %}<div class="nota" title="IVA descontable">desc. {{ totales.iva_desc_valor|monto(cero='$ 0') }}</div>{% endif %}</td>
+      <td class="n">{{ totales.total|monto(cero='$ 0') }}</td><td colspan="2"></td></tr>
     </tbody>
   </table>
   {% include "_paginacion.html" %}

@@ -24,14 +24,14 @@
   <table class="movimientos">
     <thead><tr><th>Fecha</th><th>Comprobante</th><th>Descripción</th><th>Tercero</th><th class="n">Entradas</th><th class="n">Salidas</th><th class="n">Saldo</th></tr></thead>
     <tbody>
-    <tr class="grupo"><td class="f">{{ desde|fecha }}</td><td></td><td colspan="4">Saldo inicial</td><td class="n">{{ inicial|pesos }}</td></tr>
+    <tr class="grupo"><td class="f">{{ desde|fecha }}</td><td></td><td colspan="4">Saldo inicial</td><td class="n">{{ inicial|monto(cero='$ 0') }}</td></tr>
     {% for m, saldo in filas %}
     {% set desc = m.descripcion or m.asiento.descripcion %}
     <tr><td class="f">{{ m.asiento.fecha|fecha }}</td><td class="f"><a href="/contabilidad/asiento/{{ m.asiento.id }}">{{ m.asiento.tipo }}-{{ m.asiento.numero }}</a></td>
       <td class="nombre desc" title="{{ desc }}">{{ desc }}</td><td class="nombre" title="{{ m.tercero.nombre if m.tercero else '' }}">{{ m.tercero.nombre if m.tercero else '' }}</td>
       <td class="n">{{ m.debito|monto if m.debito else '' }}</td><td class="n">{{ m.credito|monto if m.credito else '' }}</td><td class="n saldo">{{ saldo|monto }}</td></tr>
     {% endfor %}
-    <tr class="total"><td colspan="4">Saldo final</td><td class="n">{{ entradas|pesos }}</td><td class="n">{{ salidas|pesos }}</td><td class="n">{{ final|pesos }}</td></tr>
+    <tr class="total"><td colspan="4">Saldo final</td><td class="n">{{ entradas|monto(cero='$ 0') }}</td><td class="n">{{ salidas|monto(cero='$ 0') }}</td><td class="n">{{ final|monto(cero='$ 0') }}</td></tr>
     </tbody>
   </table>
   {% else %}<div class="vacio"><b>Sin movimientos entre el {{ desde|fecha }} y el {{ hasta|fecha }}</b><span>Saldo de la cuenta: {{ inicial|pesos }}. Pruebe con un periodo más amplio.</span><a class="btn sutil" href="/bancos/movimientos?banco={{ banco.id }}&desde={{ desde.replace(month=1, day=1) }}&hasta={{ hasta }}">Ver desde el 1 de enero</a></div>{% endif %}

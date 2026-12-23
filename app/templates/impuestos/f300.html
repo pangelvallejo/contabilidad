@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "impuestos/_macros.html" import copiable %}
+{% from "impuestos/_macros.html" import copiable, pagos_declaracion %}
 {% block titulo %}Declaración IVA {{ anio }}{% endblock %}
 {% block contenido %}
 {% set r = dec.resumen %}{% set fm = dec.formulario %}
@@ -31,7 +31,7 @@
       <tr class="subtotal"><td>Saldo del año</td>{{ copiable(r.neto, redondeado=fm.neto) }}</tr>
       <tr><td>(−) Pagos bimestrales de IVA (recibos 2593)</td>{{ copiable(dec.pagos_bimestrales) }}</tr>
       {% if dec.saldo_favor_anterior %}<tr><td>(−) Saldo a favor del periodo anterior</td>{{ copiable(dec.saldo_favor_anterior) }}</tr>{% endif %}
-      <tr class="final saldo"><td>{{ 'Saldo a pagar' if fm.saldo >= 0 else 'Saldo a favor' }}</td>{{ copiable(dec.saldo, abs=True, redondeado=fm.saldo) }}</tr>
+      <tr class="final saldo"><td>{{ 'Saldo a pagar' if fm.saldo >= 0 else 'Saldo a favor' }}</td>{{ copiable(dec.saldo, abs=True, redondeado=fm.saldo, exacto=saldo_exacto) }}</tr>
     </table>
     <p class="nota">Valores redondeados a miles (art. 577 E.T.); el valor exacto aparece al pasar el cursor. Clic en un valor para copiarlo sin puntos.</p>
   </div>
@@ -39,18 +39,19 @@
     <h2>Por bimestre</h2>
     <table><thead><tr><th>Bimestre</th><th class="n">Neto</th><th class="n">Pagado</th></tr></thead>
       {% for b, nombre, rb in bimestres %}<tr><td><a href="/impuestos/iva/{{ anio }}/{{ b }}">{{ b }}. {{ nombre }}</a></td><td class="n">{{ rb.neto|monto }}</td><td class="n">{{ rb.pagado|monto }}</td></tr>{% endfor %}
-      <tr class="total"><td>Año</td><td class="n">{{ r.neto|pesos }}</td><td class="n">{{ dec.pagos_bimestrales|pesos }}</td></tr>
+      <tr class="total"><td>Año</td><td class="n">{{ r.neto|monto(cero='$ 0') }}</td><td class="n">{{ dec.pagos_bimestrales|monto(cero='$ 0') }}</td></tr>
     </table>
     <div class="paso">
-      <h3>Registrar el pago del F300
-        {% for p in pagos %}<span class="etiqueta ok">Pagado {{ p.fecha|fecha }} · {{ p.total|pesos }}</span>{% endfor %}</h3>
-      <form method="post" action="/impuestos/pago">
+      <h3>Registrar el pago del F300{% if pagos and not por_pagar %} <span class="etiqueta ok">Pagado</span>{% endif %}</h3>
+      {{ pagos_declaracion(pagos, asientos, '/impuestos/f300?anio=%d'|format(anio)) }}
+      <form method="post" action="/impuestos/pago" enctype="multipart/form-data">
         <input type="hidden" name="formulario" value="300"><input type="hidden" name="anio" value="{{ anio }}">
         <input type="hidden" name="volver" value="/impuestos/f300?anio={{ anio }}">
         <div class="campos">
           <div><label>Fecha de pago</label><input type="date" name="fecha" value="{{ hoy.isoformat() }}"></div>
-          <div><label>Valor pagado</label><div class="pesos"><input class="n" inputmode="decimal" name="valor_iva" value="{{ (dec.saldo if dec.saldo > 0 else 0)|entrada }}"></div></div>
+          <div><label>Valor pagado</label><div class="pesos"><input class="n" inputmode="decimal" name="valor_iva" value="{{ por_pagar|entrada }}"></div></div>
           <div><label>Desde</label><select name="banco_id">{% for b in bancos %}<option value="{{ b.id }}">{{ b.nombre }}</option>{% endfor %}</select></div>
+          <div><label>Formulario (PDF)</label><input type="file" name="archivo" accept=".pdf"></div>
         </div>
         <button>Registrar pago del F300</button>
       </form>

@@ -4,7 +4,7 @@
 {% block titulo %}Gastos por categoría{% endblock %}
 {% block contenido %}
 <div class="encabezado">
-  <div><h1>Gastos por categoría mes a mes</h1><p class="sub">Año {{ anio }}, sin IVA descontable; los meses en miles de pesos. Para fijar un presupuesto por categoría vaya a <a href="/informes/presupuesto?anio={{ anio }}">Presupuesto</a>.</p></div>
+  <div><h1>Gastos por categoría mes a mes</h1><p class="sub">Año {{ anio }}, sin IVA descontable, con el personal y los demás gastos contables: suma lo mismo que el estado de resultados. Los meses, en miles de pesos. Para fijar un presupuesto por categoría vaya a <a href="/informes/presupuesto?anio={{ anio }}">Presupuesto</a>.</p></div>
   <div class="acciones">{% include "_anio.html" %}<a class="btn" href="?anio={{ anio }}&xlsx=1">{{ descargar() }}Excel</a></div>
 </div>
 <div class="tarjeta tabla-scroll">

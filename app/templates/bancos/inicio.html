@@ -36,7 +36,7 @@
         <td class="n">{{ f.saldo|monto }}</td>
       </tr>
       {% endfor %}
-      <tr class="total"><td colspan="4">Total cuentas activas</td><td class="n">{{ total|pesos }}</td></tr>
+      <tr class="total"><td colspan="4">Total cuentas activas</td><td class="n">{{ total|monto(cero='$ 0') }}</td></tr>
       </tbody>
     </table>
     <p class="nota">El saldo es el de la contabilidad (recaudos, pagos, impuestos e ingresos registrados). Importe el extracto del banco en Conciliación para detectar lo que falte.</p>
@@ -51,8 +51,8 @@
       {% for o in ingresos %}
       <tr><td class="f">{{ o.fecha|fecha }}</td><td class="nombre" title="{{ o.concepto }}"><a href="/bancos/ingresos/{{ o.id }}">{{ o.concepto }}</a></td>{% if varios_bancos %}<td class="f">{{ o.banco.nombre }}</td>{% endif %}<td class="n">{{ o.valor|monto }}</td></tr>
       {% endfor %}
-      {% if por_cuenta|length > 1 %}{% for nombre, v in por_cuenta %}<tr class="grupo"><td colspan="{{ 3 if varios_bancos else 2 }}">{{ nombre }}</td><td class="n">{{ v|pesos }}</td></tr>{% endfor %}{% endif %}
-      <tr class="total"><td colspan="{{ 3 if varios_bancos else 2 }}">Total del año ({{ n_ingresos }})</td><td class="n">{{ total_ingresos|pesos }}</td></tr>
+      {% if por_cuenta|length > 1 %}{% for nombre, v in por_cuenta %}<tr class="grupo"><td colspan="{{ 3 if varios_bancos else 2 }}">{{ nombre }}</td><td class="n">{{ v|monto(cero='$ 0') }}</td></tr>{% endfor %}{% endif %}
+      <tr class="total"><td colspan="{{ 3 if varios_bancos else 2 }}">Total del año ({{ n_ingresos }})</td><td class="n">{{ total_ingresos|monto(cero='$ 0') }}</td></tr>
       </tbody>
     </table>
     <p class="nota"><a href="/bancos/ingresos?anio={{ corte.year }}">Ver todos</a>. Estos ingresos hacen parte de los ingresos brutos del SIMPLE y se reportan en la exógena (formato 1007).</p>

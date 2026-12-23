@@ -46,8 +46,8 @@
       <td class="n">{{ gastos|monto }}</td>
       <td class="acc"><a class="btn peq" href="/ventas?asunto={{ a.id }}">Facturas</a></td></tr>
     {% endfor %}
-    <tr class="total"><td colspan="2">Total</td><td class="n">{{ tot.pactado|pesos }}</td><td class="n">{{ tot.facturado|pesos }}</td>
-      <td class="n">{{ tot.por|pesos }}</td><td></td><td class="n">{{ tot.gastos|pesos }}</td><td></td></tr>
+    <tr class="total"><td colspan="2">Total</td><td class="n">{{ tot.pactado|monto(cero='$ 0') }}</td><td class="n">{{ tot.facturado|monto(cero='$ 0') }}</td>
+      <td class="n">{{ tot.por|monto(cero='$ 0') }}</td><td></td><td class="n">{{ tot.gastos|monto(cero='$ 0') }}</td><td></td></tr>
   </table>
   {% else %}
   <div class="vacio"><b>No hay asuntos {{ {'abierto': 'abiertos', 'cerrado': 'cerrados'}.get(estado, '') }}</b><span>Cree un asunto por cada proceso, contrato o proyecto para ver lo facturado y lo gastado en él.</span>
