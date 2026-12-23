@@ -8,6 +8,7 @@
   <div class="acciones">
     {% include "_anio.html" %}
     <a class="btn primario" href="/participacion/certificacion/nueva">Reconocer ingreso</a>
+    <a class="btn" href="/participacion/certificaciones?anio={{ anio }}" title="Certificación del artículo 18 de cada gestor, de este año o de los anteriores">Certificaciones</a>
     <a class="btn" href="/participacion/contrato/nuevo">Nuevo contrato</a>
     <a class="btn" href="{{ url_con(xlsx=1) }}">{{ descargar() }}Excel</a>
   </div>

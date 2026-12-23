@@ -10,6 +10,7 @@ import hashlib
 import imaplib
 import re
 import smtplib
+import threading
 from dataclasses import dataclass, field
 from email.header import decode_header
 from email.message import EmailMessage
@@ -31,8 +32,10 @@ class ResultadoCorreo:
     revisados: int = 0
     importados: int = 0
     pendientes: int = 0  # quedaron en la bandeja de Adjuntar
+    quedan: bool = False  # hay más mensajes sin leer que los que caben en una revisión
     mensajes: list = field(default_factory=list)
     error: str | None = None
+    ocupado: bool = False  # otra revisión estaba leyendo el buzón: no es una falla
 
 
 def configuracion(session):
@@ -290,8 +293,21 @@ def _avisar_falla(session, mid, error):
     session.commit()
 
 
+_REVISANDO = threading.Lock()  # la revisión automática y la del botón no leen el buzón a la vez
+
+
 def revisar(session, limite=50) -> ResultadoCorreo:
     """Busca mensajes recientes con adjuntos XML/ZIP y los importa como gastos."""
+    if not _REVISANDO.acquire(blocking=False):
+        return ResultadoCorreo(error="El programa ya está revisando el correo. Espere un momento y vuelva a intentarlo.",
+                               ocupado=True)
+    try:
+        return _revisar(session, limite)
+    finally:
+        _REVISANDO.release()
+
+
+def _revisar(session, limite):
     res = ResultadoCorreo()
     # Lo que se necesita de la base se lee antes de conectar (que suelta el bloqueo); después solo hay escrituras
     # cortas, una por mensaje.
@@ -321,13 +337,14 @@ def revisar(session, limite=50) -> ResultadoCorreo:
             return res
         ids = datos[0].split()
         cabeceras = _cabeceras(imap, ids)  # un FETCH por cada 300 mensajes, no uno por mensaje
-        nuevos = 0
+        nuevos, sin_descargar = 0, False
         for uid in ids:  # del más antiguo al más reciente; se procesan hasta `limite` mensajes nuevos por revisión
-            if nuevos >= limite:
-                break
             mid = _clave_mensaje(cabeceras.get(uid), uid)
             if mid in procesados:
                 continue
+            if nuevos >= limite:
+                res.quedan = True
+                break
             procesados.add(mid)
             nuevos += 1
             estado, partes = imap.uid("fetch", uid, "(BODY.PEEK[])")
@@ -337,6 +354,8 @@ def revisar(session, limite=50) -> ResultadoCorreo:
                                             resultado=bandeja.SIN_DESCARGAR))
                 bandeja.avisar_sin_descargar(session)
                 session.commit()
+                res.pendientes += not sin_descargar  # un solo aviso en la bandeja para todos
+                sin_descargar = True
                 continue
             try:
                 _procesar(session, mid, partes[0][1], res)
@@ -346,7 +365,9 @@ def revisar(session, limite=50) -> ResultadoCorreo:
                 res.pendientes += 1
     except Exception as e:  # noqa: BLE001
         session.rollback()
-        res.error = f"Error leyendo el correo: {e}"
+        # Un disco lleno también es OSError: solo las fallas de red se explican como falta de conexión
+        red = isinstance(e, (TimeoutError, ConnectionError, imaplib.IMAP4.abort))
+        res.error = f"La lectura del correo se interrumpió: {'se perdió la conexión con el servidor.' if red else e}"
     finally:
         try:
             imap.logout()

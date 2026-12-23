@@ -173,6 +173,33 @@ def avisar_por_resolver(s, resueltos=True):
             "Queda" if n == 1 else "Quedan", plural(n, "documento")), "info")
 
 
+def avisar_correo(s, res):
+    """El resultado de buscar facturas en el correo, en pocas líneas: los avisos viajan en una cookie, que tiene tope."""
+    from ..correo import configuracion
+    from ..models import Gasto
+    if res.error:  # lo que se registró antes de la falla también se dice
+        flash(res.error, "error")
+        if not (res.importados or res.pendientes or res.mensajes):
+            return
+    elif not (res.importados or res.pendientes or res.quedan):
+        dias = configuracion(s)["correo_dias"] or 30
+        flash(f"No hay facturas nuevas en el correo (últimos {dias} días).", "info")
+    if res.importados or res.pendientes:
+        por_revisar = res.importados and s.query(Gasto.id).filter_by(revisado=False).first()
+        flash(Markup("Correo revisado: {}{}.{}{}").format(
+            plural(res.importados, "documento registrado", "documentos registrados"),
+            f" y {res.pendientes} por resolver" if res.pendientes else "",
+            Markup(' <a href="/gastos/revisar">Ver gastos por revisar</a>') if por_revisar else "",
+            Markup(' <a href="/adjuntar#bandeja">Resolver en Adjuntar</a>') if res.pendientes else ""), "ok")
+    lineas = [f"{asunto}: {linea}"[:180] for asunto, varias in res.mensajes for linea in varias]
+    for texto in lineas[:5]:
+        flash(texto, "info")
+    if len(lineas) > 5:
+        flash(f"Y {len(lineas) - 5} resultados más.", "info")
+    if res.quedan:
+        flash("Quedan mensajes por leer: vuelva a buscar.", "info")
+
+
 POR_PAGINA = 100
 
 

@@ -1,11 +1,11 @@
 """Adjuntar: un solo lugar para los documentos, con la bandeja de los que falta resolver."""
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 
-from .. import bancos, bandeja, contab, duplicados
+from .. import bancos, bandeja, contab, correo, duplicados
 from ..clasificador import NOMBRES
 from ..db import Session
 from ..models import Banco, DocumentoPendiente, Gasto
-from . import avisar_por_resolver, check, destino_seguro, entero_requerido, explicar
+from . import avisar_correo, avisar_por_resolver, check, destino_seguro, entero_requerido, explicar
 from .gastos import opciones_pago
 
 bp = Blueprint("adjuntar", __name__)
@@ -50,6 +50,16 @@ def inicio():
                                    for t in ("pila", "2593")},
                            cuentas=dict(opciones_pago(s)), tope=contab.periodo_bloqueado_hasta(s),
                            bancos=s.query(Banco).filter_by(activo=True).order_by(Banco.id).all())
+
+
+@bp.route("/adjuntar/correo", methods=["POST"])
+def buscar_en_correo():
+    """El botón del tablero y de Adjuntar: lo mismo que la revisión automática, en el momento."""
+    s = Session()
+    if not correo.configuracion(s)["activo"]:
+        return redirect(url_for("ajustes.inicio", falta="correo") + "#correo")
+    avisar_correo(s, correo.revisar(s))
+    return redirect(destino_seguro(request.form.get("volver"), url_for("adjuntar.inicio")))
 
 
 @bp.route("/adjuntar/<int:id>", methods=["POST"])

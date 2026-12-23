@@ -2,7 +2,7 @@
 conviene revisar. El ingreso se reconoce en el bimestre certificado, aunque el gestor expida el documento después."""
 import re
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 
 from sqlalchemy import func
@@ -27,6 +27,7 @@ class Periodo:
     anio: int
     bimestre: int
     sin_ingresos: bool = False
+    marcable: bool = False  # ningún ingreso cae en él: se puede marcar sin ingresos
 
     @property
     def nombre(self):
@@ -98,11 +99,16 @@ def olvidar_contrato(session, contrato_id):
             session.delete(c)
 
 
-def _cubierto(k, comienzo, anio, bimestre):
-    """¿Las certificaciones del contrato cubren todos los meses del bimestre desde que empezó el contrato?"""
+def _meses_sin_cubrir(k, comienzo, anio, bimestre):
+    """[(primer día, último día)] de los meses del bimestre, desde que empezó el contrato, sin certificación."""
     periodos = [periodo_de(c) for c in k.certificaciones]
     meses = [(date(anio, m, 1), fin_de_mes(f"{anio}-{m:02d}")) for m in (2 * bimestre - 1, 2 * bimestre)]
-    return all(fin < comienzo or any(d <= fin and h >= inicio for d, h in periodos) for inicio, fin in meses)
+    return [(inicio, fin) for inicio, fin in meses
+            if fin >= comienzo and not any(d <= fin and h >= inicio for d, h in periodos)]
+
+
+def _cubierto(k, comienzo, anio, bimestre):
+    return not _meses_sin_cubrir(k, comienzo, anio, bimestre)
 
 
 def del_bimestre(session, anio, bimestre):
@@ -257,4 +263,117 @@ def avisos(session, c):
                    "del periodo como fecha."
                    + (" Son años distintos, así que cambia el impuesto de ambos: consúltelo con el contador."
                       if fecha[0] != periodo[0] else ""))
+    return res
+
+
+# ------------------------------------------------------------------ certificación del gestor (art. 18 E.T.)
+
+@dataclass
+class Fila:
+    """Un periodo del certificado: un ingreso registrado o, sin `cert`, un bimestre marcado sin ingresos."""
+    desde: date
+    hasta: date
+    cert: CertificacionParticipacion | None = None
+    cruza: bool = False  # otro ingreso del contrato cubre parte del mismo periodo
+
+    def dato(self, campo):
+        """La marca solo dice que no hubo ingresos: de los costos y gastos no se sabe."""
+        if self.cert:
+            return getattr(self.cert, campo)
+        return None if campo in ("costos_contrato", "gastos_contrato") else CERO
+
+    @property
+    def bimestre(self):
+        return impuestos.bimestre_de(self.desde)
+
+    @property
+    def porcentaje(self):
+        """El registrado o, si no se escribió, el pactado cuando los valores del periodo lo confirman."""
+        if self.cert is None or self.cert.porcentaje:
+            return self.cert.porcentaje if self.cert else None
+        pactado, base = self.cert.contrato.porcentaje, self.cert.ingresos_contrato
+        return pactado if pactado and base and abs(base * pactado / 100 - self.cert.valor) <= 1 else None
+
+    @property
+    def no_cuadra(self):
+        """Los ingresos del contrato por el porcentaje no dan lo que le corresponde al partícipe."""
+        c = self.cert
+        return bool(c and c.ingresos_contrato is not None and c.porcentaje
+                    and abs(c.ingresos_contrato * c.porcentaje / 100 - c.valor) > 1)
+
+
+@dataclass
+class Certificado:
+    """Lo que certifica el gestor de un contrato en un periodo, con lo que ya está registrado."""
+    contrato: ContratoParticipacion
+    filas: list
+    faltan: list          # bimestres terminados del periodo pedido sin información completa
+    parciales: list       # ingresos cuyo periodo se sale del pedido: no se pueden partir
+    huecos: list = field(default_factory=list)  # nombres de los que faltan dentro de lo certificado: el documento lo dice
+
+    @property
+    def desde(self):
+        return min(f.desde for f in self.filas)
+
+    @property
+    def hasta(self):
+        return max(f.hasta for f in self.filas)
+
+    def total(self, campo):
+        """None si a algún periodo le falta el dato: una suma parcial parecería el total."""
+        valores = [f.dato(campo) for f in self.filas]
+        return None if any(v is None for v in valores) else sum(valores, CERO)
+
+    @property
+    def con_retencion(self):
+        return any(f.dato("retencion") for f in self.filas)
+
+    @property
+    def por_periodo(self):
+        """Un certificado por cada ingreso registrado."""
+        return [Certificado(self.contrato, [f], [], []) for f in self.filas if f.cert]
+
+
+def certificado_de(c):
+    """El de un solo ingreso, con su propio periodo."""
+    return Certificado(c.contrato, [Fila(*periodo_de(c), c)], [], [])
+
+
+def certificados(session, desde, hasta, hoy, contrato_id=None):
+    """Un certificado por contrato, activo o no, con los ingresos registrados cuyo periodo cae entre `desde` y `hasta`."""
+    q = (session.query(ContratoParticipacion)
+         .options(selectinload(ContratoParticipacion.certificaciones), selectinload(ContratoParticipacion.gestor)))
+    if contrato_id:
+        q = q.filter(ContratoParticipacion.id == contrato_id)
+    marcados, res = _marcados(session), []
+    for k in q.order_by(ContratoParticipacion.nombre, ContratoParticipacion.id):
+        filas, parciales = [], []
+        for c in k.certificaciones:
+            d, h = periodo_de(c)
+            if desde <= d and h <= hasta:
+                filas.append(Fila(d, h, c))
+            elif d <= hasta and h >= desde:
+                parciales.append(c)
+        if not filas and not parciales:
+            continue
+        # Lo certificado puede ser anterior a lo que se pide en la lista: sus huecos también cuentan
+        comienzo, faltan, meses = min([_comienzo(session, k), *(f.desde for f in filas)]), [], []
+        for f in filas:
+            f.cruza = any(o is not f and o.desde <= f.hasta and o.hasta >= f.desde for o in filas)
+        ultimo = hoy if k.activo else max(periodo_de(c)[1] for c in k.certificaciones) + timedelta(days=1)
+        for d, h in bimestres(desde, hasta):
+            anio, bimestre = bimestre_de(d)
+            if h < comienzo or h >= ultimo or _cubierto(k, comienzo, anio, bimestre):
+                continue
+            libre = not any(f.desde <= h and f.hasta >= d for f in filas) and not any(
+                periodo_de(c)[0] <= h and periodo_de(c)[1] >= d for c in parciales)
+            if libre and (k.id, anio, bimestre) in marcados:
+                filas.append(Fila(max(d, comienzo), h))
+            else:
+                faltan.append(Periodo(k, anio, bimestre, marcable=libre))
+                meses += [(m, faltan[-1].nombre) for m in _meses_sin_cubrir(k, comienzo, anio, bimestre)]
+        x = Certificado(k, sorted(filas, key=lambda f: (f.desde, f.hasta)) if any(f.cert for f in filas) else [], faltan, parciales)
+        if x.filas:
+            x.huecos = list(dict.fromkeys(nombre for (d, h), nombre in meses if d <= x.hasta and h >= x.desde))
+        res.append(x)
     return res

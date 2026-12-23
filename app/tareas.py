@@ -29,6 +29,8 @@ def ciclo_correo(session_factory):
     try:
         if correo.configuracion(s)["activo"]:
             res = correo.revisar(s)
+            if res.ocupado:
+                return
             ESTADO["ultimo_correo"] = (datetime.now(), res)
             if res.error:
                 _registrar_error(res.error)

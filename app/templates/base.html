@@ -120,8 +120,11 @@ document.addEventListener('submit', e => {
   const msg = e.submitter && e.submitter.dataset.confirmar;
   if (msg && !confirm(msg)) { e.preventDefault(); return; }
   const b = e.submitter;
-  if (b && b.dataset.espera) { setTimeout(() => { b.disabled = true; b.textContent = b.dataset.espera; }, 0); }
+  if (b && b.dataset.espera) { setTimeout(() => { b.dataset.antes = b.innerHTML; b.disabled = true; b.textContent = b.dataset.espera; }, 0); }
 });
+// Al volver con «Atrás» el navegador muestra la página como quedó: los botones en espera se habilitan de nuevo
+window.addEventListener('pageshow', e => { if (e.persisted) document.querySelectorAll('button[data-antes]').forEach(b => {
+  b.disabled = false; b.innerHTML = b.dataset.antes; delete b.dataset.antes; }); });
 // <lectura de cifras> La misma regla del servidor (leer_pesos y leer_porcentaje en app/formato.py): si cambia una, cambia la otra
 // Pesos: '4.711.000', '4711000', '1.234,50', '4,711,000' y '1,500,000.00'. '1,500' se puede leer de dos maneras: NaN.
 window.leerPesos = v => {

@@ -12,7 +12,7 @@ from ..tareas import ESTADO
 from ..db import Session
 from ..models import Banco, CategoriaGasto, Cuenta, Empleado, Gasto, Tercero
 from ..formato import pesos
-from . import a_pesos, check, explicar
+from . import a_pesos, avisar_correo, check, explicar
 
 bp = Blueprint("ajustes", __name__, url_prefix="/configuracion")
 
@@ -166,14 +166,7 @@ def inicio():
             except Exception as e:  # noqa: BLE001
                 flash(f"No se pudo conectar al correo: {correo.explicar_error(e)}", "error")
         elif accion == "revisar_correo":
-            res = correo.revisar(s)
-            if res.error:
-                flash(res.error, "error")
-            else:
-                flash(f"Correo revisado: {res.revisados} mensaje(s) nuevo(s), {res.importados} documento(s) importado(s)"
-                      + (f" y {res.pendientes} por resolver en Adjuntar." if res.pendientes else "."), "ok")
-                for asunto, lineas in res.mensajes:
-                    flash(f"{asunto}: " + " | ".join(lineas), "info")
+            avisar_correo(s, correo.revisar(s))
         elif accion == "enviar_resumen":
             try:
                 from .. import tareas
