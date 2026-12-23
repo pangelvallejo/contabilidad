@@ -217,6 +217,8 @@ def _llenar_certificacion(s, c):
     c.valor = dinero("valor")
     if c.valor <= 0:
         raise ValueError("El ingreso certificado a su favor debe ser mayor que cero.")
+    if base is not None and c.valor > base:
+        raise ValueError("El ingreso certificado a su favor no puede ser mayor que los ingresos del contrato en el periodo.")
     if c.id and c.valor < c.cobrado:
         raise ValueError("El valor certificado no puede ser menor que lo que el socio gestor ya le pagó "
                          f"({c.cobrado:,.0f}).".replace(",", "."))

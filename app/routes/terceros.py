@@ -7,7 +7,7 @@ from sqlalchemy import or_
 from ..db import Session
 from ..exogena import faltantes
 from ..models import CERO, Asunto, DocumentoVenta, Recaudo, Tercero
-from . import check, destino_seguro
+from . import check, destino_seguro, dinero, explicar
 
 bp = Blueprint("terceros", __name__)
 
@@ -50,13 +50,11 @@ def editar(id=None):
         t.es_proveedor = check("es_proveedor")
         t.aplica_reteiva = check("aplica_reteiva")
         try:
-            from ..contab import d
-            valor = d(request.form.get("retainer_mensual") or 0)
+            valor = dinero("retainer_mensual")
             t.retainer_mensual = valor if valor > 0 else None
-        except Exception:  # noqa: BLE001 — InvalidOperation o ValueError
+        except Exception as e:  # noqa: BLE001 — InvalidOperation o ValueError
             s.rollback()
-            flash(f"El valor de honorarios mensuales '{request.form.get('retainer_mensual', '')}' no es un número válido "
-                  "(use 1.234.567,89).", "error")
+            flash(f"Honorarios mensuales: {explicar(e)}", "error")
             return render_template("terceros/form.html", t=t)
         try:
             t.plazo_dias = max(0, int(request.form.get("plazo_dias") or 0))

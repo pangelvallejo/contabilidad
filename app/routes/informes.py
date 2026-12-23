@@ -7,7 +7,7 @@ from flask import Blueprint, abort, flash, redirect, render_template, request, u
 from .. import contab, exportar, informes
 from ..db import Session
 from ..models import CERO, Asunto, Banco, Gasto, Tercero
-from . import XLSX, anio_arg, descargar, dinero, explicar, fecha_arg, periodo
+from . import XLSX, a_pesos, anio_arg, descargar, dinero, explicar, fecha_arg, periodo
 
 bp = Blueprint("informes", __name__, url_prefix="/informes")
 
@@ -420,9 +420,9 @@ def conciliacion():
     saldo = None
     if saldo_txt:
         try:
-            saldo = contab.d(saldo_txt)
-        except Exception:  # noqa: BLE001
-            flash("El saldo del extracto no es un número válido (use 1.234.567,89).", "error")
+            saldo = a_pesos(saldo_txt)
+        except Exception as e:  # noqa: BLE001
+            flash(f"Saldo del extracto: {explicar(e)}", "error")
             saldo_txt = ""
     inf = informes.informe_conciliacion(s, banco, corte, saldo)
     if request.args.get("pdf"):

@@ -39,7 +39,7 @@ CONCEPTOS_FLUJO = [
 ]
 # Para asientos manuales o de conciliación se clasifica por la cuenta de contrapartida,
 # del prefijo más específico al más general.
-PREFIJOS_FLUJO = [("5105", "empleados"), ("2370", "empleados"), ("238030", "empleados"), ("1355", "impuestos"), ("1330", "proveedores"), ("13", "clientes"), ("28", "clientes"),
+PREFIJOS_FLUJO = [("5105", "empleados"), ("2370", "empleados"), ("238030", "empleados"), ("2365", "impuestos"), ("1355", "impuestos"), ("1330", "proveedores"), ("13", "clientes"), ("28", "clientes"),
                   ("4", "otros_ingresos"), ("2355", "socios"), ("22", "proveedores"), ("23", "proveedores"),
                   ("24", "impuestos"), ("25", "empleados"), ("26", "proveedores"), ("5", "proveedores"),
                   ("6", "proveedores"), ("15", "activos"), ("16", "activos"), ("12", "activos"),

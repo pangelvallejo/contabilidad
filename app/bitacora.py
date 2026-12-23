@@ -8,7 +8,7 @@ from sqlalchemy.orm import object_session
 from .formato import pesos
 from .models import (Asiento, Banco, Bitacora, CategoriaGasto, CertificacionParticipacion, Config, ContratoParticipacion,
                      CruceAnticipo, DocumentoVenta, Gasto, MovimientoBanco, OtroIngreso, PagoGasto, PagoImpuesto, PagoParticipacion,
-                     Empleado, LineaNomina, NominaEmpleado, PlanillaPila,
+                     DescuentoNomina, Empleado, LineaNomina, NominaEmpleado, PlanillaPila,
                      Recaudo, Tercero, Vencimiento)
 
 
@@ -41,6 +41,7 @@ VIGILADOS = {
     Empleado: ("Empleado", lambda o: f"{_empleado(o)} · salario {pesos(o.salario or 0)}"),
     NominaEmpleado: ("Nómina", lambda o: f"{o.periodo} {_empleado(o)} · salario {pesos(o.salario or 0)}"),
     LineaNomina: ("Pago adicional de nómina", _linea_nomina),
+    DescuentoNomina: ("Descuento de nómina", _linea_nomina),
     Gasto: ("Gasto", lambda o: f"{o.numero or o.tipo_soporte} {o.fecha} {o.total}"),
     PagoGasto: ("Pago a proveedor", lambda o: f"{o.fecha} {o.valor}"),
     PagoImpuesto: ("Pago de impuesto", lambda o: f"{o.formulario} {o.anio} {o.fecha}"),
@@ -55,7 +56,7 @@ VIGILADOS = {
     CertificacionParticipacion: ("Certificación de cuentas en participación", lambda o: f"{o.fecha} {o.valor}"),
     PagoParticipacion: ("Pago de cuentas en participación", lambda o: f"{o.fecha} {o.valor}"),
 }
-IGNORAR_CAMPOS = {"creado", "importado", "xml_archivo", "pdf_archivo", "soporte_archivo"}
+IGNORAR_CAMPOS = {"creado", "importado", "xml_archivo", "pdf_archivo", "soporte_archivo", "previo", "detalle_cuadra", "causacion"}
 
 
 # Campos que guardan el número interno de otro registro: en el historial sale su nombre

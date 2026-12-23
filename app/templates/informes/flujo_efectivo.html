@@ -12,11 +12,11 @@
   <table class="liquidacion estado">
     <tr><td>Saldo inicial de caja y bancos</td><td class="n det"></td><td class="n">{{ fe.saldo_inicial|pesos }}</td></tr>
     {% for sec in fe.secciones %}
-    <tr class="grupo"><td>{{ sec.nombre }}</td><td class="n det"></td><td class="n">{{ sec.total|pesos }}</td></tr>
+    <tr class="grupo"><td>{{ sec.nombre }}</td><td class="n det"></td><td class="n">{{ sec.total|monto(cero='$ 0') }}</td></tr>
     {% for nombre, v in sec.filas %}<tr class="{{ 'cierra' if loop.last }}"><td class="sangria">{{ nombre }}</td><td class="n det">{{ v|monto(salida=True) }}</td><td class="n"></td></tr>{% endfor %}
     {% endfor %}
-    <tr class="subtotal"><td>Variación neta del efectivo</td><td class="n det"></td><td class="n">{{ fe.neto|pesos }}</td></tr>
-    <tr class="final"><td>Saldo final de caja y bancos</td><td class="n det"></td><td class="n">{{ fe.saldo_final|pesos }}</td></tr>
+    <tr class="subtotal"><td>Variación neta del efectivo</td><td class="n det"></td><td class="n">{{ fe.neto|monto(cero='$ 0') }}</td></tr>
+    <tr class="final"><td>Saldo final de caja y bancos</td><td class="n det"></td><td class="n">{{ fe.saldo_final|monto(cero='$ 0') }}</td></tr>
   </table>
   {% if fe.cuadre != 0 %}<p class="mensaje advertencia">El flujo no cuadra con los saldos por {{ fe.cuadre|pesos }}: hay asientos con movimientos de caja o bancos cuya contrapartida no se pudo clasificar. Revise el libro diario.</p>{% endif %}
   {% if not fe.secciones %}<p class="vacio">Sin movimientos de efectivo en el periodo.</p>{% endif %}

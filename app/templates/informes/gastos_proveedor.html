@@ -18,7 +18,7 @@
       <td class="n">{{ f.n }}</td><td class="n">{{ f.total|monto }}</td><td class="n">{{ f.iva|monto }}</td><td class="n">{{ f.pct|pct1 }}</td>
       <td class="barra"><div class="hbar" style="grid-template-columns:1fr"><div class="pista"><div class="relleno" style="width:{{ (f.pct or 0)|float }}%"></div></div></div></td></tr>
     {% endfor %}
-    <tr class="total"><td colspan="3">Total</td><td class="n">{{ total|pesos }}</td><td colspan="3"></td></tr>
+    <tr class="total"><td colspan="3">Total</td><td class="n">{{ total|monto(cero='$ 0') }}</td><td colspan="3"></td></tr>
     </tbody>
   </table>
   {% else %}<div class="vacio"><b>Sin gastos en el periodo</b><span>Pruebe con otras fechas.</span></div>{% endif %}

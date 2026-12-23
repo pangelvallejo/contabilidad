@@ -399,21 +399,41 @@ def recibos():
     from sqlalchemy.orm import selectinload
     from .. import recibos_dian
     from ..models import CertificacionParticipacion, ContratoParticipacion, Tercero
+    # Los PDF se leen antes de abrir la transacción: mientras dure, nadie más podría escribir en la base
+    registrar = request.method == "POST" and request.form.get("accion") == "registrar"
+    leidos, nuevos, errores = [], [], []
+    if registrar:
+        try:
+            for i in [i for i in request.form.getlist("fila") if i.isdecimal()]:
+                archivo = request.form.get(f"archivo_{i}", "")
+                leidos.append((i, _leer_guardado(archivo), archivo))
+        except ValueError as e:
+            flash(f"No se registró nada: {e}", "error")
+            return redirect(url_for("impuestos.recibos"))
+        leidos.sort(key=lambda x: (x[1].anio, x[1].bimestre))
+    elif request.method == "POST":  # adjuntar
+        for f in request.files.getlist("pdf"):
+            if not f or not f.filename:
+                continue
+            contenido = f.read()
+            try:
+                r = recibos_dian.leer_2593(contenido)
+            except ValueError as e:
+                errores.append(f"{f.filename}: {e}")
+                continue
+            if not any(x.numero == r.numero for x, _ in nuevos):
+                nuevos.append((r, archivos.guardar("impuestos", f"2593_{r.anio}_bim{r.bimestre}_{r.numero}.pdf", contenido)))
+        if not nuevos and not errores:
+            errores.append("Seleccione uno o varios PDF del Formulario 2593.")
     s = Session()
     contratos = (s.query(ContratoParticipacion).options(selectinload(ContratoParticipacion.gestor))
                  .filter_by(activo=True).order_by(ContratoParticipacion.nombre).all())
     bancos_activos = s.query(Banco).filter_by(activo=True).order_by(Banco.id).all()
-    if request.method == "POST" and request.form.get("accion") == "registrar":
+    if registrar:
         try:
-            filas = [i for i in request.form.getlist("fila") if i.isdecimal()]
             banco_id = entero_requerido("banco_id", "Seleccione el banco desde el que pagó.")
             if s.get(Banco, banco_id) is None:
                 raise ValueError("Seleccione el banco desde el que pagó.")
-            leidos = []
-            for i in filas:
-                r = _leer_guardado(request.form.get(f"archivo_{i}", ""))
-                leidos.append((i, r, request.form.get(f"archivo_{i}")))
-            leidos.sort(key=lambda x: (x[1].anio, x[1].bimestre))
             # Bimestres ya bloqueados: solo con permiso expreso se corre la fecha de bloqueo (y luego se restituye)
             tope_original = contab.periodo_bloqueado_hasta(s)
             fechas = [impuestos.rango_bimestre(r.anio, r.bimestre)[1] for i, r, _ in leidos if request.form.get(f"reconocer_{i}")]
@@ -513,31 +533,17 @@ def recibos():
             s.rollback()
             flash(f"No se registró nada: {explicar(e)}", "error")
             return redirect(url_for("impuestos.recibos"))
-    propuestas, errores = [], []
-    if request.method == "POST":  # adjuntar y leer
-        for f in request.files.getlist("pdf"):
-            if not f or not f.filename:
-                continue
-            contenido = f.read()
-            try:
-                r = recibos_dian.leer_2593(contenido)
-            except ValueError as e:
-                errores.append(f"{f.filename}: {e}")
-                continue
-            if any(x["r"].numero == r.numero for x in propuestas):
-                continue
-            nombre = f"2593_{r.anio}_bim{r.bimestre}_{r.numero}.pdf"
-            x = _propuesta(s, r, archivos.guardar("impuestos", nombre, contenido))
-            if any((y["r"].anio, y["r"].bimestre) == (r.anio, r.bimestre) for y in propuestas):
-                # Otro 2593 del mismo bimestre (por ejemplo, una corrección): no se marca por defecto
-                x["avisos"].append("Hay otro formulario del mismo bimestre en esta carga; marque solo el que corresponde.")
-                x["por_reconocer"] = contab.CERO
-                if x["estado"] in ("nuevo", "completar"):
-                    x["estado"] = "otro"
-            propuestas.append(x)
-        if not propuestas and not errores:
-            errores.append("Seleccione uno o varios PDF del Formulario 2593.")
-        propuestas.sort(key=lambda x: (x["r"].anio, x["r"].bimestre))
+    propuestas = []
+    for r, archivo in nuevos:
+        x = _propuesta(s, r, archivo)
+        if any((y["r"].anio, y["r"].bimestre) == (r.anio, r.bimestre) for y in propuestas):
+            # Otro 2593 del mismo bimestre (por ejemplo, una corrección): no se marca por defecto
+            x["avisos"].append("Hay otro formulario del mismo bimestre en esta carga; marque solo el que corresponde.")
+            x["por_reconocer"] = contab.CERO
+            if x["estado"] in ("nuevo", "completar"):
+                x["estado"] = "otro"
+        propuestas.append(x)
+    propuestas.sort(key=lambda x: (x["r"].anio, x["r"].bimestre))
     tope = contab.periodo_bloqueado_hasta(s)
     return render_template("impuestos/recibos.html", propuestas=propuestas, errores=errores, contratos=contratos,
                            bancos=bancos_activos, tope=tope, nombres=impuestos.nombre_bimestre,

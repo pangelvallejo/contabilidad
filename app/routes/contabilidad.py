@@ -175,7 +175,8 @@ def resultados():
                                    f"Del {desde:%d/%m/%Y} al {hasta:%d/%m/%Y}", [("Concepto", 140, "L"), ("Valor", 45, "R")],
                                    filas)
         return descargar(pdf, f"estado_resultados_{hasta}.pdf", "application/pdf")
-    return render_template("contabilidad/resultados.html", er=er, desde=desde, hasta=hasta)
+    return render_template("contabilidad/resultados.html", er=er, desde=desde, hasta=hasta,
+                           por_causar=reportes.personal_por_causar(s, hasta))
 
 
 def _filas_resultados(er):

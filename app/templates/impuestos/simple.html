@@ -19,7 +19,7 @@
     {% for r in recibos %}
     <tr{% if r.bimestre == ns_prox.b %} class="proximo" title="Próximo recibo por pagar"{% endif %}><td class="nowrap">{{ r.bimestre }}. {{ nombres(r.bimestre) }}</td><td class="f">{{ r.vencimiento|fecha }}</td>
       <td class="n">{{ r.ingresos|monto }}</td><td class="n">{{ r.tarifa|pct }}</td>
-      <td class="n">{{ r.anticipo_simple|monto }}{% if r.aportes_pension %}<div class="nota">− {{ r.aportes_pension|pesos }} de aportes a pensión</div>{% endif %}</td><td class="n">{{ r.iva_a_pagar|monto }}</td>
+      <td class="n">{{ r.anticipo_simple|monto }}{% if r.aportes_pension %}<div class="nota nowrap" title="Aportes a pensión del empleador que se descuentan (art. 903, parágrafo 4, E.T.)">− {{ r.aportes_pension|pesos }} pensión</div>{% endif %}</td><td class="n">{{ r.iva_a_pagar|monto }}</td>
       <td class="n col-total"><b>{{ r.total|monto }}</b></td>
       <td class="n">{{ r.pagado|monto }}</td>
       <td>{{ estado_pago(r.total, r.pagado, r.vencimiento, (r.pagos|map(attribute='fecha')|max) if r.pagos else None) }}</td></tr>
@@ -61,13 +61,13 @@
     <input type="hidden" name="formulario" value="2593"><input type="hidden" name="anio" value="{{ anio }}">
     <input type="hidden" name="volver" value="/impuestos/simple?anio={{ anio }}">
     <div class="campos">
-      <div><label>Bimestre</label><select name="bimestre" id="bim">{% for r in recibos %}<option value="{{ r.bimestre }}" data-simple="{{ r.anticipo_simple }}" data-iva="{{ r.iva_a_pagar }}" {{ 'selected' if r.bimestre == ns_prox.b }}>{{ r.bimestre }}. {{ nombres(r.bimestre) }}</option>{% endfor %}</select></div>
+      <div><label>Bimestre</label><select name="bimestre" id="bim">{% for r in recibos %}<option value="{{ r.bimestre }}" data-simple="{{ r.anticipo_neto }}" data-pension="{{ r.aportes_pension }}" data-iva="{{ r.iva_a_pagar }}" {{ 'selected' if r.bimestre == ns_prox.b }}>{{ r.bimestre }}. {{ nombres(r.bimestre) }}</option>{% endfor %}</select></div>
       <div><label>Fecha de pago</label><input type="date" name="fecha" value="{{ hoy.isoformat() }}"></div>
       <div><label>Valor anticipo SIMPLE</label><div class="pesos"><input class="n" inputmode="decimal" name="valor_simple" id="vs"></div></div>
       <div><label>Valor IVA</label><div class="pesos"><input class="n" inputmode="decimal" name="valor_iva" id="vi"></div></div>
       <div><label>Pagado desde</label><select name="banco_id">{% for b in bancos %}<option value="{{ b.id }}">{{ b.nombre }}</option>{% endfor %}</select></div>
       <div><label>Número del formulario</label><input name="numero_formulario"></div>
-      <div><label>Aportes a pensión descontados</label><div class="pesos"><input class="n" inputmode="decimal" name="aportes_pension" placeholder="0"></div></div>
+      <div><label>Aportes a pensión descontados</label><div class="pesos"><input class="n" inputmode="decimal" name="aportes_pension" id="vp" placeholder="0"></div></div>
       <div><label>ICA consolidado incluido (informativo)</label><div class="pesos"><input class="n" inputmode="decimal" name="componente_ica" placeholder="0"></div></div>
       <div><label>Ingresos declarados (informativo)</label><div class="pesos"><input class="n" inputmode="decimal" name="ingresos_declarados"></div></div>
       <div class="campo ancho"><label>Recibo (PDF)</label><input type="file" name="archivo" accept=".pdf"></div>
@@ -91,7 +91,7 @@
 <script>
 const bim = document.getElementById('bim');
 const miles = v => { const n = parseFloat(v); return isNaN(n) ? '' : n.toLocaleString('es-CO', {maximumFractionDigits: 2}); };
-const llenar = () => { const o = bim.selectedOptions[0]; document.getElementById('vs').value = miles(o.dataset.simple); document.getElementById('vi').value = miles(o.dataset.iva); };
+const llenar = () => { const o = bim.selectedOptions[0]; document.getElementById('vs').value = miles(o.dataset.simple); document.getElementById('vi').value = miles(o.dataset.iva); document.getElementById('vp').value = parseFloat(o.dataset.pension) ? miles(o.dataset.pension) : ''; };
 bim.addEventListener('change', llenar); llenar();
 </script>
 {% endblock %}

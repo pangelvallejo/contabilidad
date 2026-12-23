@@ -560,6 +560,7 @@ def _completar(p, leida):
         x = nuevas.get((l.subsistema, l.codigo))
         if x is not None and x.total == l.total:
             l.empleador, l.trabajador = x.empleador, x.trabajador
+            l.voluntario = x.voluntario_afiliado + x.voluntario_aportante
 
 
 def _completar_sin_pdf(p):

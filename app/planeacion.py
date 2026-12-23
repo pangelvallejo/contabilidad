@@ -56,7 +56,7 @@ CONCEPTOS_MENSUALES = {"auxilio_transporte"}
 
 def _personal_del_mes(session, hasta: str):
     """(neto de sueldos, PILA) de un mes corriente: la última nómina de los empleados activos (salario y subsidio de
-    transporte, menos sus descuentos) y la última planilla, sin mora. (0, 0) si no hay nómina."""
+    transporte, menos salud y pensión) y la última planilla, sin mora. (0, 0) si no hay nómina."""
     ultima = (session.query(NominaEmpleado.periodo).filter(NominaEmpleado.periodo <= hasta)
               .order_by(NominaEmpleado.periodo.desc()).first())
     if ultima is None:
@@ -64,7 +64,7 @@ def _personal_del_mes(session, hasta: str):
     nominas = (session.query(NominaEmpleado).options(selectinload(NominaEmpleado.lineas), selectinload(NominaEmpleado.empleado))
                .filter_by(periodo=ultima[0]).all())
     activas = [n for n in nominas if n.empleado.activo]
-    neto = sum((n.salario - n.deducciones + sum((l.valor for l in n.lineas if l.concepto in CONCEPTOS_MENSUALES), CERO)
+    neto = sum((n.salario - n.salud - n.pension + sum((l.valor for l in n.lineas if l.concepto in CONCEPTOS_MENSUALES), CERO)
                 for n in activas), CERO)
     base, base_activa = sum((n.salario for n in nominas), CERO), sum((n.salario for n in activas), CERO)
     if not base_activa:
@@ -72,7 +72,7 @@ def _personal_del_mes(session, hasta: str):
     planilla = (session.query(PlanillaPila.periodo_pension).filter(PlanillaPila.periodo_pension <= hasta)
                 .order_by(PlanillaPila.periodo_pension.desc()).first())
     if planilla is None:  # todavía sin planillas: al menos lo que se les descontó a los empleados
-        aportes = sum((n.deducciones for n in activas), CERO)
+        aportes = sum((n.salud + n.pension for n in activas), CERO)
     else:
         aportes = sum((p.total - p.mora for p in session.query(PlanillaPila).options(selectinload(PlanillaPila.lineas))
                        .filter_by(periodo_pension=planilla[0])), CERO)
@@ -108,7 +108,7 @@ def _proyectar_personal(session, filas, hoy: date):
     aparte = {f"pilacausa:{i}" for i in futuras}
     aparte |= {f"nomina:{n.id}" for n in nominas.values()
                if n.planilla_id in futuras or (n.periodo >= clave(anterior) and n.periodo not in con_pila and aportes)}
-    por_pagar = {"25": CERO, "2370": CERO, "238030": CERO}
+    por_pagar = {"25": CERO, "2370": CERO, "238030": CERO, "236505": CERO, "238095": CERO}
     q = (session.query(Movimiento.cuenta, Movimiento.debito, Movimiento.credito, Asiento.fecha, Asiento.origen)
          .join(Asiento).filter(Asiento.fecha <= corte, Movimiento.cuenta.like("2%")))
     for cuenta, debito, credito, fecha, origen in q:
@@ -116,10 +116,12 @@ def _proyectar_personal(session, filas, hoy: date):
         origen = origen or ""
         if prefijo is None or (fecha > hoy and not origen.startswith(("nomina:", "pilacausa:"))):
             continue
-        if prefijo == "25" or origen not in aparte:
+        if prefijo in ("25", "236505", "238095") or origen not in aparte:
             por_pagar[prefijo] += credito - debito
     sumar(filas[0], "Salarios y prestaciones por pagar", por_pagar["25"])
     sumar(filas[0], "Aportes a seguridad social por pagar", max(por_pagar["2370"], CERO) + max(por_pagar["238030"], CERO))
+    sumar(filas[0], "Retenciones por salarios y descuentos para terceros por girar",
+          max(por_pagar["236505"], CERO) + max(por_pagar["238095"], CERO))
     if primera < clave(anterior) and clave(anterior) not in con_nomina:
         sumar(filas[0], f"Sueldos de {anterior:%m/%Y}, sin nómina registrada", neto)
     for i, f in enumerate(filas):

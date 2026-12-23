@@ -1084,3 +1084,8 @@ body.pagina-sola .tarjeta > .nota:last-child { margin: 14px 0 0; }
   .acciones form.en-acciones { flex-wrap: wrap; }
   main code { overflow-wrap: anywhere; }
 }
+
+/* En pantalla angosta los botones que no caben pasan al renglón siguiente en vez de ensanchar la página */
+@media (max-width: 800px) { .botonera { flex-wrap: wrap; } }
+/* La etiqueta «Parcial · falta…» y el descuento de pensión caben a 1366 px */
+@media (min-width: 801px) and (max-width: 1440px) { .recibos-2593 th, .recibos-2593 td { padding-left: 6px; padding-right: 6px; } }

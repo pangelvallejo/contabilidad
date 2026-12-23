@@ -8,7 +8,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import joinedload, selectinload
 
 from . import contab
-from .models import CERO, Asiento, Cuenta, Gasto, Movimiento
+from .models import CERO, Asiento, Cuenta, Gasto, Movimiento, fin_de_mes
 
 NIVELES = (1, 2, 4, 6, 8)
 
@@ -282,6 +282,18 @@ def gastos_personal(session, desde, hasta) -> Decimal:
                .filter(Movimiento.cuenta.like("5105%"), Asiento.fecha.between(desde, hasta), Asiento.tipo != "CI",
                        func.coalesce(Asiento.origen, "").notlike("gasto:%")).one())
     return contab.redondear(dbt or 0) - contab.redondear(cr or 0)
+
+
+def personal_por_causar(session, hasta):
+    """(último día del mes, valor) de la nómina y los aportes ya registrados del mes de `hasta` que quedan después del
+    corte, porque se causan el último día."""
+    fin = fin_de_mes(f"{hasta:%Y-%m}")
+    if hasta >= fin:
+        return fin, CERO
+    valor = (session.query(func.sum(Movimiento.debito)).join(Asiento)
+             .filter(Asiento.fecha > hasta, Asiento.fecha <= fin, Movimiento.cuenta.like("5%"),
+                     Asiento.origen.like("nomina:%") | Asiento.origen.like("pilacausa:%")).scalar())
+    return fin, contab.redondear(valor or 0)
 
 
 def gastos_por_categoria(session, desde, hasta):

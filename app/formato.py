@@ -172,6 +172,9 @@ CAMPOS_LEGIBLES = {
     "iva_arrastre_saldo_favor": "Saldo a favor de IVA", "acceso_red": "Acceso desde la red",
     "clave_acceso": "Contraseña de acceso", "actualizaciones_repo": "Repositorio de actualizaciones",
     "github_token": "Token de GitHub", "ica_por_mil": "ICA por mil", "socio_tercero_id": "Socio que paga gastos",
+    # nómina
+    "ajustada": "Ajustada a mano", "salario_integral": "Salario integral", "fecha_de_pago": "Fecha de pago",
+    "planilla_de_la_pila": "Planilla de la PILA", "dias": "Días", "pension": "Pensión",
 }
 # Campos cuyo valor es dinero: en el detalle se les antepone '$'. Los demás (NIT, cuenta, número) quedan tal cual.
 CAMPOS_PESOS = {"aportes_pension", "base", "base_gravada", "credito", "debito", "descuentos", "honorarios_pactados",

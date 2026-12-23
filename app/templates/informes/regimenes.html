@@ -21,13 +21,13 @@
     <table class="liquidacion">
       <tr><td>Ingresos proyectados</td><td class="n">{{ c.ingresos|pesos }}</td></tr>
       <tr><td>(−) Gastos deducibles proyectados</td><td class="n">{{ c.gastos|pesos }}</td></tr>
-      <tr><td>(−) ICA ({{ c.ica_por_mil }} por mil sobre ingresos), deducible</td><td class="n">{{ c.ica|pesos }}</td></tr>
+      <tr><td>(−) ICA ({{ c.ica_por_mil|string|replace('.', ',') }} por mil sobre ingresos), deducible</td><td class="n">{{ c.ica|pesos }}</td></tr>
       <tr class="subtotal"><td>Renta líquida <span class="nota">(margen {{ c.margen|pct1 }})</span></td><td class="n">{{ c.utilidad|pesos }}</td></tr>
       <tr><td>Impuesto de renta {{ (c.tarifa_renta * 100)|pct1 }}</td><td class="n">{{ c.renta|pesos }}</td></tr>
       <tr><td>(+) ICA a pagar</td><td class="n">{{ c.ica|pesos }}</td></tr>
       <tr class="final"><td>Total renta + ICA</td><td class="n">{{ c.ordinario|pesos }}</td></tr>
     </table>
-    <form method="post" class="ica"><div><label for="ica">Tarifa ICA (por mil)</label><input class="n" id="ica" name="ica_por_mil" value="{{ c.ica_por_mil }}" data-sin-miles></div><button class="peq">Guardar tarifa</button></form>
+    <form method="post" class="ica"><div><label for="ica">Tarifa ICA (por mil)</label><input class="n" id="ica" name="ica_por_mil" value="{{ c.ica_por_mil|string|replace('.', ',') }}" data-sin-miles></div><button class="peq">Guardar tarifa</button></form>
   </div>
 </div>
 <div class="tarjeta">

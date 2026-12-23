@@ -10,6 +10,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import joinedload, selectinload
 
 from . import cartera, contab
+from .nomina import PARAFISCALES
 from .models import (CERO, Asiento, CertificacionParticipacion, ContratoParticipacion, DocumentoVenta, Empleado, Gasto,
                      Movimiento, OtroIngreso, PlanillaPila, Tercero)
 from .formato import pesos, plural
@@ -20,8 +21,12 @@ COL_TERCERO = ["Tipo de documento", "Número identificación", "DV", "Primer ape
                "País de residencia"]
 
 
+# Documentos de personas naturales: registro civil, tarjeta de identidad, cédulas, pasaporte, PEP y PPT
+PERSONA_NATURAL = {"11", "12", "13", "22", "41", "47", "48"}
+
+
 def _datos_tercero(t: Tercero):
-    natural = t.tipo_doc == "13"
+    natural = t.tipo_doc in PERSONA_NATURAL
     return [t.tipo_doc, t.nit, t.dv or "",
             (t.primer_apellido or "") if natural else "", (t.segundo_apellido or "") if natural else "",
             (t.primer_nombre or "") if natural else "", (t.otros_nombres or "") if natural else "",
@@ -35,7 +40,7 @@ def faltantes(t: Tercero):
         falta.append("dirección")
     if not t.cod_municipio and (t.pais or "169") == "169":  # los terceros del exterior van sin dpto. ni municipio
         falta.append("municipio")
-    if t.tipo_doc == "13" and not (t.primer_apellido and t.primer_nombre):
+    if t.tipo_doc in PERSONA_NATURAL and not (t.primer_apellido and t.primer_nombre):
         falta.append("nombres y apellidos")
     if t.tipo_doc == "31" and not t.dv:
         falta.append("DV")
@@ -50,8 +55,7 @@ def _aviso(texto, enlace, falta=("tercero",)):
 
 
 # Entidades que la contabilidad no siempre trae como tercero: (NIT, DV, nombre)
-ENTIDADES = {"sena": ("899999034", "1", "SERVICIO NACIONAL DE APRENDIZAJE SENA"),
-             "icbf": ("899999239", "2", "INSTITUTO COLOMBIANO DE BIENESTAR FAMILIAR ICBF"),
+ENTIDADES = {**PARAFISCALES,
              "dian": ("800197268", "4", "DIRECCION DE IMPUESTOS Y ADUANAS NACIONALES DIAN")}
 CONCEPTO_PILA = {"pension": "5012", "salud": "5011", "arl": "5011", "ccf": "5010", "sena": "5010", "icbf": "5010"}
 # Pasivos por aportes de la nómina y la PILA: cuenta -> subsistemas a los que se giran
@@ -80,8 +84,10 @@ class _Entidades:
 
 
 def _voluntarios(planilla):
-    """Aportes voluntarios a pensión por código de administradora, leídos del PDF adjunto de la planilla (la base de
-    datos guarda solo el total de cada línea). None si el PDF ya no está o no se puede leer."""
+    """Aportes voluntarios a pensión por código de administradora. Las planillas antiguas no los guardaron y se leen
+    de su PDF adjunto; None si ya no está o no se puede leer."""
+    if all(l.voluntario is not None for l in planilla.lineas if l.subsistema == "pension"):
+        return {l.codigo: l.voluntario for l in planilla.lineas if l.subsistema == "pension"}
     from . import archivos, pila
     try:
         leida = pila.leer_pila(archivos.ruta_absoluta(planilla.archivo).read_bytes())
@@ -107,7 +113,7 @@ def _aportes_pila(session, anio, entidades):
     for p in planillas:
         if causacion.get(p.id, p.fecha).year != anio:
             continue
-        # Solo hay que abrir el PDF si en pensión se pagó más que la cotización: solidaridad (obligatoria) o voluntarios
+        # Solo hay que buscarlos si en pensión se pagó más que la cotización: solidaridad (obligatoria) o voluntarios
         exceso = any(l.subsistema == "pension" and l.empleador + l.trabajador > l.cotizacion for l in p.lineas)
         aparte = _voluntarios(p) if exceso else {}
         if aparte is None:
@@ -302,9 +308,9 @@ def generar(session, anio):
                 laborales_sin_tercero += v
             elif v > 0:
                 f1009[(concepto, t)] = f1009.get((concepto, t), CERO) + v
-    # Impuestos por pagar al 31-12, a nombre de la DIAN (2204): SIMPLE (2404) e IVA (2408). Un saldo a favor no es
+    # Impuestos por pagar al 31-12, a nombre de la DIAN (2204): retenciones (2365), SIMPLE (2404) e IVA (2408). Un saldo a favor no es
     # cuenta por pagar.
-    impuestos_por_pagar = sum((max(-saldo_cuenta(session, c, fin), CERO) for c in ("2404", "2408")), CERO)
+    impuestos_por_pagar = sum((max(-saldo_cuenta(session, c, fin), CERO) for c in ("2365", "2404", "2408")), CERO)
     if impuestos_por_pagar:
         f1009[("2204", entidades.id("dian"))] = impuestos_por_pagar
 

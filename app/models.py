@@ -515,6 +515,9 @@ class LineaPila(Base):
     empleador: Mapped[Decimal] = mapped_column(Dinero, default=CERO)
     trabajador: Mapped[Decimal] = mapped_column(Dinero, default=CERO)
     mora: Mapped[Decimal] = mapped_column(Dinero, default=CERO)
+    # Aportes voluntarios a pensión incluidos en la línea (no van en el 5012). Vacío: planilla registrada antes de
+    # que se guardara este dato
+    voluntario: Mapped[Decimal | None] = mapped_column(Dinero)
     total: Mapped[Decimal] = mapped_column(Dinero, default=CERO)
     afiliados: Mapped[int] = mapped_column(Integer, default=0)
 

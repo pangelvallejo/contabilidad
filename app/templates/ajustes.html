@@ -43,7 +43,8 @@
     <div><label>Contabilidad bloqueada hasta</label><input type="date" name="periodo_bloqueado_hasta" value="{{ v.periodo_bloqueado_hasta }}">
       <p class="nota">Se fija sola al pagar un 2593 o cerrar el año. Hasta esa fecha no se pueden crear, editar ni borrar documentos. Bórrela para corregir algo ya declarado.</p></div>
     <div class="campo doble"><label>UVT: año</label><select name="uvt_anio">{% for a, v, propio in uvts %}<option value="{{ a }}">{{ a }} (actual {{ v|pesos }}{{ ', fija del programa' if not propio }})</option>{% endfor %}</select></div>
-    <div><label>UVT: valor</label><input name="uvt_valor" placeholder="Solo si cambia; p. ej. la UVT 2027"></div>
+    <div><label>UVT: valor</label><input name="uvt_valor" placeholder="Solo si cambia; p. ej. la UVT 2027">
+      <p class="nota">Para volver al valor del programa escriba «fija».</p></div>
   </div>
   <div class="botonera"><button class="primario">Guardar</button></div>
 </form>

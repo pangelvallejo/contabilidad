@@ -108,6 +108,16 @@ def leer_pdf(contenido: bytes) -> list[tuple]:
 def leer_2593(contenido: bytes) -> Recibo2593:
     """Interpreta el PDF del Formulario 2593. Lanza ValueError con un mensaje entendible si no lo es."""
     paginas = texto_pdf(contenido)
+    try:
+        return _interpretar_2593(paginas)
+    except ValueError:
+        raise
+    except Exception as e:  # noqa: BLE001 — formato no previsto: se avisa para ese archivo y los demás siguen
+        raise ValueError("Tiene un formato que el programa todavía no sabe leer; registre el pago a mano "
+                         f"({type(e).__name__}).") from e
+
+
+def _interpretar_2593(paginas) -> Recibo2593:
     if not paginas or "2593" not in "".join(paginas[:1]) + "".join(paginas):
         raise ValueError("No parece un Formulario 2593 de la DIAN.")
     p1 = paginas[0]

@@ -283,25 +283,8 @@ def test_1001_avisa_de_las_lineas_de_pila_sin_tercero(cliente_web, s):
 
 # ------------------------------------------------------------------ 13: aportes voluntarios fuera del 5012
 
-def test_5012_no_incluye_los_aportes_voluntarios(cliente_web, s, monkeypatch):
-    original = pila.tokens_pdf
-
-    def con_voluntario(contenido):  # el afiliado aportó 500.000 voluntarios: columna 2 de la fila de la AFP
-        pags = original(contenido)
-        t = pags[0]
-        i = t.index("230201")
-        assert t[i + 4] == "0"
-        t[i + 4], t[i + 11] = "500.000", pila_num(t[i + 11], 500_000)
-        for q in pags:
-            k = next((k for k, x in enumerate(q) if x == "E" and q[k + 1].startswith("$")), None)
-            if k is not None:
-                q[k + 1] = "$" + pila_num(q[k + 1][1:], 500_000)
-        return pags
-
-    def pila_num(v, mas):
-        return f"{int(v.replace('.', '')) + mas:,}".replace(",", ".")
-    monkeypatch.setattr(pila, "tokens_pdf", con_voluntario)
-    _pila(cliente_web, s, cotizantes=[("10000001", "EMPLEADO UNO FICTICIO", 5_000_000, "230201")])
+def test_5012_no_incluye_los_aportes_voluntarios(cliente_web, s):
+    _pila(cliente_web, s, cotizantes=[("10000001", "EMPLEADO UNO FICTICIO", 5_000_000, "230201", {"voluntario": 500_000})])
     hojas, avisos = exogena.generar(s, 2026)
     assert [f["Pago o abono en cuenta deducible"] for f in _hoja(hojas, "1001") if f["Concepto"] == "5012"] == [D("800000")]
     assert any("voluntarios" in t.nombre and "500.000" in t.nombre for t, _ in avisos)

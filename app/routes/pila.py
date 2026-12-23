@@ -51,14 +51,8 @@ def _saldos_2593(s, anio, arrastre):
 def _bimestres(s, anio):
     """Aportes a pensión a cargo del empleador pagados en cada bimestre (por fecha de pago) frente al descuento que se
     tomó en el recibo 2593. Art. 903, parágrafo 4, E.T.: el descuento no cubre el componente ICA y el exceso se toma en
-    los recibos siguientes, así que el saldo se arrastra de un bimestre a otro y también desde el año anterior. Los
-    años sin ningún 2593 registrado no arrastran: no se sabe qué se descontó."""
-    arrastre = CERO
-    primero = s.query(PagoImpuesto.anio).filter_by(formulario="2593").order_by(PagoImpuesto.anio).limit(1).scalar()
-    for previo in range(max(primero or anio, anio - 10), anio):
-        filas = _saldos_2593(s, previo, arrastre)
-        arrastre = filas[-1]["saldo"] if any(f["recibos"] for f in filas) else CERO
-    return _saldos_2593(s, anio, arrastre)
+    los recibos siguientes, así que el saldo se arrastra de un bimestre a otro y también desde el año anterior."""
+    return _saldos_2593(s, anio, impuestos.excedente_pension_anterior(s, anio))
 
 
 def _propuesta(s, p, archivo):
@@ -98,7 +92,8 @@ def _guardar_planilla(s, p, archivo, fecha, banco_id):
         pl.lineas.append(LineaPila(subsistema=l.subsistema, codigo=l.codigo, nombre=l.nombre[:120],
                                    tercero_id=nomina.tercero_administradora(s, l.nit, l.nombre, l.subsistema),
                                    cotizacion=l.cotizacion, empleador=l.empleador, trabajador=l.trabajador,
-                                   mora=l.mora, total=l.total, afiliados=l.afiliados))
+                                   mora=l.mora, voluntario=l.voluntario_afiliado + l.voluntario_aportante, total=l.total,
+                                   afiliados=l.afiliados))
     s.add(pl)
     s.flush()
     s.refresh(pl)

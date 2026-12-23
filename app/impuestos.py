@@ -40,7 +40,7 @@ def uvt(anio, session=None):
     """UVT del año: la configurada por el usuario (clave uvt_<año>) o la fija en config.py."""
     if session is not None:
         valor = contab.config(session, f"uvt_{anio}")
-        if valor:
+        if valor and contab.d(valor) > 0:  # un cero guardado por una versión anterior no sirve para liquidar
             return contab.d(valor)
     return Decimal(cfg.UVT.get(anio) or cfg.UVT[max(cfg.UVT)])
 
@@ -327,13 +327,40 @@ def _saldo_clase(session, inicio, fin, prefijo):
 class DescuentoPension:
     """Aportes a pensión del empleador que se pueden descontar en el 2593 de un bimestre (art. 903 par. 4 E.T.)."""
     pagada: Decimal = CERO        # pensión del empleador de las PILA pagadas en el bimestre (casilla 45)
-    anterior: Decimal = CERO      # lo que no se alcanzó a descontar en los bimestres anteriores del año (casilla 46)
+    anterior: Decimal = CERO      # lo que no se alcanzó a descontar en los bimestres anteriores (casilla 46)
     limite: Decimal = CERO        # componente nacional del anticipo: el descuento no cubre el ICA consolidado
     tomado: Decimal = CERO        # lo descontado en el recibo pagado o, si no se ha pagado, lo que se puede descontar
 
     @property
     def disponible(self):
         return self.pagada + self.anterior
+
+
+def excedente_pension_anterior(session, anio) -> Decimal:
+    """Pensión del empleador pagada en años anteriores que no se alcanzó a descontar: el parágrafo 4 del art. 903 E.T.
+    permite tomarla en los recibos siguientes. Los años sin ningún 2593 registrado no arrastran: no se sabe qué se
+    descontó."""
+    from .models import PlanillaPila
+    recibos = (session.query(PagoImpuesto).filter(PagoImpuesto.formulario == "2593", PagoImpuesto.anio < anio,
+                                                  PagoImpuesto.anio >= anio - 10).all())
+    if not recibos:
+        return CERO
+    primero = min(r.anio for r in recibos)
+    movimientos = {}  # {(año, bimestre): [pagado, descontado]}
+    for p in (session.query(PlanillaPila).options(selectinload(PlanillaPila.lineas))
+              .filter(PlanillaPila.fecha.between(date(primero, 1, 1), date(anio - 1, 12, 31)))):
+        movimientos.setdefault((p.fecha.year, bimestre_de(p.fecha)), [CERO, CERO])[0] += p.pension_empleador
+    for r in recibos:
+        movimientos.setdefault((r.anio, r.bimestre), [CERO, CERO])[1] += r.aportes_pension or CERO
+    saldo = CERO
+    con_recibo = {r.anio for r in recibos}
+    for previo in range(primero, anio):
+        for b in range(1, 7):
+            pagado, tomado = movimientos.get((previo, b), (CERO, CERO))
+            saldo = max(saldo + pagado - tomado, CERO)
+        if previo not in con_recibo:
+            saldo = CERO
+    return saldo
 
 
 def _anticipo_simple(session, anio, bim):
@@ -344,9 +371,9 @@ def _anticipo_simple(session, anio, bim):
 
 def descuentos_pension(session, anio, hasta_bim=6) -> list[DescuentoPension]:
     """Descuento de pensión de los bimestres 1 a `hasta_bim`. En un bimestre pagado vale lo que descontó el recibo;
-    en uno sin pagar se estima con las PILA pagadas en el bimestre más el excedente que venía. El excedente no se pasa
-    de un año a otro: el programa no lo supone."""
-    res, excedente = [], CERO
+    en uno sin pagar se estima con las PILA pagadas en el bimestre más el excedente que venía, también del
+    año anterior (la misma cuenta de la pantalla Seguridad social)."""
+    res, excedente = [], excedente_pension_anterior(session, anio)
     pagada = {b: pension_empleador_pagada(session, *rango_bimestre(anio, b)) for b in range(1, hasta_bim + 1)}
     recibos = session.query(PagoImpuesto).filter_by(formulario="2593", anio=anio).all()
     for b in range(1, hasta_bim + 1):
@@ -391,7 +418,7 @@ class Recibo2593:
 
     @property
     def pension_anterior(self):
-        """Excedente de aportes a pensión de bimestres anteriores del año que aún no se ha descontado."""
+        """Excedente de aportes a pensión de bimestres anteriores que aún no se ha descontado."""
         return self.pension.anterior
 
     @property
