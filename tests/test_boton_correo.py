@@ -38,7 +38,7 @@ def test_sin_novedades_y_error(cliente_web, s, monkeypatch):
     _activar(s)
     monkeypatch.setattr(correo, "revisar", lambda s: correo.ResultadoCorreo(revisados=3))
     _buscar(cliente_web)
-    assert "No hay facturas nuevas en el correo" in cliente_web.get("/").text
+    assert "No hay facturas ni soportes nuevos en el correo" in cliente_web.get("/").text
     monkeypatch.setattr(correo, "revisar", lambda s: correo.ResultadoCorreo(error="No se pudo conectar"))
     _buscar(cliente_web)
     assert "No se pudo conectar" in cliente_web.get("/").text
@@ -75,7 +75,7 @@ def test_dice_que_quedan_mensajes(s, monkeypatch):
             pass
 
     monkeypatch.setattr(correo, "conectar", lambda s: (Buzon(), correo.configuracion(s)))
-    monkeypatch.setattr(correo, "_cabeceras", lambda imap, ids: {i: i.decode() for i in ids})
+    monkeypatch.setattr(correo, "_cabeceras", lambda imap, ids: {i: {"Message-ID": i.decode()} for i in ids})
     primera, segunda = correo.revisar(s, limite=2), correo.revisar(s, limite=2)
     assert (primera.revisados, primera.quedan, segunda.revisados, segunda.quedan) == (2, True, 1, False)
 
@@ -94,12 +94,12 @@ def test_mensaje_sin_descargar_no_dice_que_no_hay_nada(s, monkeypatch):
             pass
 
     monkeypatch.setattr(correo, "conectar", lambda s: (Buzon(), correo.configuracion(s)))
-    monkeypatch.setattr(correo, "_cabeceras", lambda imap, ids: {i: i.decode() for i in ids})
+    monkeypatch.setattr(correo, "_cabeceras", lambda imap, ids: {i: {"Message-ID": i.decode()} for i in ids})
     assert correo.revisar(s).pendientes == 1  # un solo aviso en la bandeja para los dos
     from app.models import DocumentoPendiente
     s.query(DocumentoPendiente).one().estado = "descartado"
     s.commit()
-    monkeypatch.setattr(correo, "_cabeceras", lambda imap, ids: {i: "otro" + i.decode() for i in ids})
+    monkeypatch.setattr(correo, "_cabeceras", lambda imap, ids: {i: {"Message-ID": "otro" + i.decode()} for i in ids})
     assert correo.revisar(s).pendientes == 1 and s.query(DocumentoPendiente).one().estado == "pendiente"
 
 

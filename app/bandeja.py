@@ -42,7 +42,7 @@ def guardar(session, tipo, nombre, contenido, motivo, mensaje, *, clave="", huel
         session.add(p)
     elif p.estado == "resuelto":
         p.estado = "pendiente"
-    if not (p.lectura and tipo == "otro"):  # el mismo archivo otra vez: se conserva lo que ya se leyó en él
+    if not ((p.lectura or p.motivo == "por_leer") and tipo == "otro"):  # el mismo archivo otra vez: se conserva la lectura
         p.motivo, p.mensaje = motivo, mensaje
     p.tipo, p.gasto_id = tipo, gasto_id
     p.clave = clave or p.clave or ""

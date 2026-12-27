@@ -176,21 +176,30 @@ def avisar_por_resolver(s, resueltos=True):
 def avisar_correo(s, res):
     """El resultado de buscar facturas en el correo, en pocas líneas: los avisos viajan en una cookie, que tiene tope."""
     from ..correo import configuracion
-    from ..models import Gasto
+    from .. import lectura
+    from ..models import DocumentoPendiente, Gasto
+    if lectura.activa() and s.query(DocumentoPendiente.id).filter_by(estado="pendiente", motivo="por_leer").first():
+        from ..tareas import leer_aparte
+        leer_aparte()  # también los que quedaron de antes
     if res.error:  # lo que se registró antes de la falla también se dice
         flash(res.error, "error")
         if not (res.importados or res.pendientes or res.mensajes):
             return
     elif not (res.importados or res.pendientes or res.quedan):
         dias = configuracion(s)["correo_dias"] or 30
-        flash(f"No hay facturas nuevas en el correo (últimos {dias} días).", "info")
-    if res.importados or res.pendientes:
+        flash(f"No hay facturas ni soportes nuevos en el correo (últimos {dias} días).", "info")
+    if res.por_leer:
+        flash(Markup('{}. Claude {} está leyendo; puede tardar un minuto. <a href="/adjuntar#bandeja">Ver en Adjuntar</a>').format(
+            "Llegó un soporte que usted envió" if res.por_leer == 1 else f"Llegaron {res.por_leer} soportes que usted envió",
+            "lo" if res.por_leer == 1 else "los"), "ok")
+    pendientes = res.pendientes - res.por_leer
+    if res.importados or pendientes:
         por_revisar = res.importados and s.query(Gasto.id).filter_by(revisado=False).first()
         flash(Markup("Correo revisado: {}{}.{}{}").format(
             plural(res.importados, "documento registrado", "documentos registrados"),
-            f" y {res.pendientes} por resolver" if res.pendientes else "",
+            f" y {pendientes} por resolver" if pendientes else "",
             Markup(' <a href="/gastos/revisar">Ver gastos por revisar</a>') if por_revisar else "",
-            Markup(' <a href="/adjuntar#bandeja">Resolver en Adjuntar</a>') if res.pendientes else ""), "ok")
+            Markup(' <a href="/adjuntar#bandeja">Resolver en Adjuntar</a>') if pendientes else ""), "ok")
     lineas = [f"{asunto}: {linea}"[:180] for asunto, varias in res.mensajes for linea in varias]
     for texto in lineas[:5]:
         flash(texto, "info")

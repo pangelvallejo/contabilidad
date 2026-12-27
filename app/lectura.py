@@ -1,8 +1,8 @@
 """Lectura de soportes con la API de Claude: cuentas de cobro, recibos, tiquetes y facturas sin XML.
 
 Claude solo lee el documento y devuelve lo que dice. El programa comprueba las sumas, el NIT y la fecha, y el gasto se
-registra cuando el usuario lo confirma en el formulario. Está apagado mientras no haya una clave guardada, y cada
-documento se envía únicamente cuando el usuario lo pide.
+registra cuando el usuario lo confirma en el formulario. Está apagado mientras no haya una clave guardada. Un documento
+se envía cuando el usuario pulsa el botón, o cuando él mismo lo mandó a su buzón desde un correo que autorizó.
 
 Se usa urllib y no la librería oficial (`anthropic`) porque esta depende de dos componentes compilados sin firma
 (pydantic-core y jiter), que el "Control de aplicaciones inteligente" de Windows 11 bloquea y que no tienen versión en
@@ -36,11 +36,13 @@ PRECIO, PRECIO_RESPALDO = (Decimal(4), Decimal(20)), (Decimal(5), Decimal(25))  
 TOPE_DEFECTO = Decimal(10)  # US$ al mes
 ESPERA = 180  # segundos por intento
 REINTENTOS = (2, 6)  # segundos antes de repetir cuando el servicio está ocupado
-MAX_PDF, MAX_IMAGEN, MAX_PAGINAS = 20 * 1024 * 1024, 5 * 1024 * 1024, 15
+MAX_PDF, MAX_IMAGEN, MAX_PAGINAS = 20 * 1024 * 1024, 7 * 1024 * 1024, 15  # la API admite 10 MB ya en base64
 IMAGENES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp"}
+EXTENSIONES = {"application/pdf": ".pdf", "image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp", "image/heic": ".heic"}
 LEGIBLES = (".pdf", *IMAGENES)  # lo que se puede enviar; las fotos .heic del iPhone, no
 
 TIPOS = {"factura_electronica": "FE", "documento_soporte": "DS", "cuenta_de_cobro": "CC", "recibo_o_tiquete": "RE",
+         "comprobante_de_pago": "OT",
          "factura_del_exterior": "OT", "nota_credito": "NC", "otro_soporte_de_gasto": "OT", "no_es_un_gasto": None}
 # El texto que falta llega vacío y no como null: la API limita cuántos campos admiten null
 TEXTO, NUMERO = {"type": "string"}, {"type": ["number", "null"]}
@@ -80,6 +82,10 @@ dígito de verificación.
 - «cufe»: solo si el código está escrito completo.
 - «tipo»: use «no_es_un_gasto» para lo que no es el cobro o el comprobante de una compra, como un contrato, un extracto \
 bancario, una planilla de seguridad social, un formulario de impuestos o una certificación.
+- Puede ser una captura de pantalla de un celular. La hora, la batería, los botones y la publicidad no son del documento.
+- «tipo»: «comprobante_de_pago» es el de una transferencia o un pago por el banco o una billetera (Nequi, Daviplata, PSE) que \
+no dice qué se compró. Ahí «proveedor» es quien recibió la plata y «numero», la referencia. El dinero que le llega a la firma \
+no es un gasto.
 - «dudas»: frases cortas en español para quien revisa. Lista vacía si todo es claro."""
 
 
@@ -167,7 +173,7 @@ def _costo(respuesta) -> Decimal:
 def _bloque(nombre, contenido):
     """El documento como lo recibe la API, o un mensaje de por qué no se puede enviar. Manda el contenido: una foto
     descargada de WhatsApp o del correo puede traer la extensión de otro formato."""
-    ext, medio = Path(nombre).suffix.lower(), _formato_real(contenido)
+    ext, medio = Path(nombre).suffix.lower(), formato_real(contenido)
     if ext == ".heic" or medio == "image/heic":
         raise ValueError("Las fotos .heic del iPhone no se pueden enviar. Ábrala y guárdela como JPG, o tómele una captura "
                          "de pantalla, y adjunte esa.")
@@ -181,7 +187,7 @@ def _bloque(nombre, contenido):
         tipo = "document"
     elif medio:
         if len(contenido) > MAX_IMAGEN:
-            raise ValueError("La imagen pesa más de 5 MB. Guárdela con menor tamaño y adjúntela de nuevo.")
+            raise ValueError("La imagen pesa más de 7 MB. Guárdela con menor tamaño y adjúntela de nuevo.")
         tipo = "image"
     elif ext == ".pdf":
         raise ValueError("El archivo no se pudo abrir como PDF.")
@@ -191,7 +197,7 @@ def _bloque(nombre, contenido):
                                      "data": base64.standard_b64encode(contenido).decode("ascii")}}
 
 
-def _formato_real(contenido):
+def formato_real(contenido):
     if b"%PDF-" in contenido[:1024]:
         return "application/pdf"
     if contenido[4:8] == b"ftyp" and contenido[8:12] in (b"heic", b"heix", b"hevc", b"heif", b"mif1", b"msf1"):
@@ -201,6 +207,22 @@ def _formato_real(contenido):
     if contenido.startswith(b"\xff\xd8"):
         return "image/jpeg"
     return "image/webp" if contenido[:4] == b"RIFF" and contenido[8:12] == b"WEBP" else None
+
+
+def medidas(contenido):
+    """(ancho, alto) de una imagen PNG o JPG, o None."""
+    try:
+        if contenido.startswith(b"\x89PNG"):
+            return int.from_bytes(contenido[16:20], "big"), int.from_bytes(contenido[20:24], "big")
+        i = 2
+        while contenido.startswith(b"\xff\xd8") and contenido[i] == 0xFF:
+            marca = contenido[i + 1]
+            if 0xC0 <= marca <= 0xCF and marca not in (0xC4, 0xC8, 0xCC):
+                return int.from_bytes(contenido[i + 7:i + 9], "big"), int.from_bytes(contenido[i + 5:i + 7], "big")
+            i += 1 if marca == 0xFF else 2 + int.from_bytes(contenido[i + 2:i + 4], "big")
+    except IndexError:
+        pass
+    return None
 
 
 def _paginas(contenido):
@@ -222,17 +244,23 @@ def _paginas(contenido):
         raise ValueError("El archivo no se pudo abrir como PDF.") from e
 
 
-def _peticion(bloque, categorias):
+def _peticion(bloque, categorias, enviado=None):
+    fecha = (f"\n\nEl documento se envió el {enviado.isoformat()}. Use esa fecha solo si el documento dice «hoy» o «ayer», o "
+             "escribe el día y el mes sin el año; en ese caso, dígalo en «dudas».") if enviado else ""
     return {
         "model": MODELO, "max_tokens": 16000, "system": INSTRUCCIONES,
         "output_config": {"effort": "medium", "format": {"type": "json_schema", "schema": ESQUEMA}},
         "fallbacks": "default",  # si el modelo se niega a leerlo, la API lo intenta con el modelo de respaldo
         "messages": [{"role": "user", "content": [
             bloque, {"type": "text", "text": "Categorías de gasto:\n" + "\n".join(f"- {c}" for c in categorias)
-                     + "\n\nLea el documento y devuelva sus datos."}]}]}
+                     + fecha + "\n\nLea el documento y devuelva sus datos."}]}]}
 
 
-class ClaveRechazada(ValueError):
+class Pasajera(ValueError):
+    """Falla que no depende del documento (conexión, saldo, tope): vale la pena intentarlo de nuevo más tarde."""
+
+
+class ClaveRechazada(Pasajera):
     pass
 
 
@@ -250,54 +278,56 @@ def _enviar(cuerpo, llave):
                 e.close()
                 time.sleep(espera)
                 continue
-            raise (ClaveRechazada if e.code in (401, 403) else ValueError)(_explicar_http(e)) from e
-        except TimeoutError as e:
+            texto, sin_saldo = _explicar_http(e)
+            raise (ClaveRechazada if e.code in (401, 403) else Pasajera if sin_saldo or e.code not in (400, 413)
+                   else ValueError)(texto) from e
+        except URLError as e:  # al conectar o al enviar: no alcanzó a recibirla
+            if isinstance(e.reason, ssl.SSLError):
+                raise Pasajera("No se pudo establecer una conexión segura con Claude. Revise el antivirus o la red.") from e
+            raise Pasajera("No hubo conexión con Claude. Revise internet e intente de nuevo.") from e
+        except TimeoutError as e:  # desde aquí ya la había recibido y pudo cobrarla: no se repite sola
             raise ValueError("Claude tardó demasiado en responder. Intente de nuevo.") from e
-        except ssl.SSLError as e:
-            raise ValueError("No se pudo establecer una conexión segura con Claude. Revise el antivirus o la red.") from e
-        except (URLError, ConnectionError, http.client.HTTPException) as e:
-            if isinstance(getattr(e, "reason", None), TimeoutError):
-                raise ValueError("Claude tardó demasiado en responder. Intente de nuevo.") from e
-            if isinstance(getattr(e, "reason", None), ssl.SSLError):
-                raise ValueError("No se pudo establecer una conexión segura con Claude. Revise el antivirus o la red.") from e
-            raise ValueError("No hubo conexión con Claude. Revise internet e intente de nuevo.") from e
+        except (OSError, http.client.HTTPException) as e:
+            raise ValueError("Se cortó la conexión con Claude antes de recibir la respuesta. Intente de nuevo.") from e
         except ValueError as e:  # un proxy o portal de la red respondió otra cosa
-            raise ValueError("La respuesta no vino de Claude. Revise la conexión a internet.") from e
+            raise Pasajera("La respuesta no vino de Claude. Revise la conexión a internet.") from e
 
 
-def _explicar_http(e):
+def _explicar_http(e) -> tuple[str, bool]:
+    """(mensaje, si es falta de saldo)."""
     try:
         detalle = str(json.loads(e.read())["error"]["message"])[:300]
     except Exception:  # noqa: BLE001 — respuesta sin el formato de la API
         detalle = ""
+    sin_saldo = e.code == 402 or "credit balance" in detalle.lower()
     texto = {401: "Claude no aceptó la clave. Revísela en Configuración → Lectura con Claude.",
              402: "La cuenta de Claude Console no tiene saldo o tiene un problema de pago.",
              403: "La clave no tiene permiso para esta función.",
              404: "Su cuenta de Claude Console no tiene acceso al modelo que usa el programa.",
              413: "El documento es demasiado grande para enviarlo.",
-             429: "Su cuenta de Claude Console llegó a su límite de uso. Espere unos minutos o revise el límite."}.get(e.code)
+             429: "Su cuenta de Claude Console llegó a su límite de uso. Espere unos minutos o revise el límite."}.get(402 if sin_saldo else e.code)
     if texto is None:
         texto = ("El servicio de Claude no está disponible en este momento. Intente más tarde." if e.code >= 500
                  else "Claude rechazó la petición.")
-    return f"{texto} (Error {e.code}{': ' + detalle if detalle else ''})"
+    return f"{texto} (Error {e.code}{': ' + detalle if detalle else ''})", sin_saldo
 
 
 _LEYENDO = set()
 _CANDADO = threading.Lock()
 
 
-def leer(session, nombre, contenido) -> dict:
+def leer(session, nombre, contenido, enviado=None) -> dict:
     """Lo que Claude lee en el documento, sin comprobar. Anota el costo aunque la lectura no sirva."""
     llave = clave()
     if not llave:
-        raise ValueError("Falta la clave de la API de Claude. Guárdela en Configuración → Lectura con Claude.")
+        raise Pasajera("Falta la clave de la API de Claude. Guárdela en Configuración → Lectura con Claude.")
     gastado, limite = uso(session)["usd"], tope(session)
     if gastado >= limite:
-        raise ValueError(f"Las lecturas de este mes ya suman unos US${gastado:.2f} y el tope es US${limite:.2f}. Puede subirlo en "
+        raise Pasajera(f"Las lecturas de este mes ya suman unos US${gastado:.2f} y el tope es US${limite:.2f}. Puede subirlo en "
                          "Configuración → Lectura con Claude.")
     categorias = [c.nombre for c in session.query(CategoriaGasto).filter_by(activa=True).order_by(CategoriaGasto.nombre)]
     soltar_bloqueo(session)  # la lectura puede tardar un minuto: sin retener la base mientras tanto
-    cuerpo = _peticion(_bloque(nombre, contenido), categorias)
+    cuerpo = _peticion(_bloque(nombre, contenido), categorias, enviado)
     for intento in (1, 2):
         r = _enviar(cuerpo, llave)
         if not isinstance(r, dict):
@@ -333,7 +363,7 @@ def leer_pendiente(session, p) -> dict:
         if lectura_de(p) is not None:  # otra pestaña, o el botón Atrás del navegador
             return lectura_de(p)
         nombre, contenido = p.nombre, bandeja.leer(p)
-        datos = leer(session, nombre, contenido)
+        datos = leer(session, nombre, contenido, p.creado.date() if p.motivo == "por_leer" else None)
         p = session.get(DocumentoPendiente, pid)
         if p is None or p.estado != "pendiente":
             raise ValueError("El documento se resolvió o se descartó mientras se leía.")
@@ -342,9 +372,83 @@ def leer_pendiente(session, p) -> dict:
         p.mensaje = _resumen(datos)
         session.commit()
         return datos
+    except Pasajera:
+        raise
+    except Exception as e:  # noqa: BLE001 — repetirla sola costaría otra vez: lo decide el usuario
+        session.rollback()
+        p = session.get(DocumentoPendiente, pid, populate_existing=True)
+        if p is not None and p.estado == "pendiente" and p.motivo == "por_leer":
+            p.motivo, p.mensaje = "error", f"{SIN_LEER} {e}"
+            session.commit()
+        raise
     finally:
         with _CANDADO:
             _LEYENDO.discard(pid)
+
+
+SIN_LEER = "Claude no lo ha leído:"
+
+
+def encolar(session, r, asunto, enviado, comprobado=True) -> bool:
+    """Un soporte que el usuario mandó a su buzón, ya en la bandeja: lo leerá Claude si puede. `r`: importacion.Resultado."""
+    p = session.get(DocumentoPendiente, r.pendiente) if r.pendiente else None
+    if p is None or p.estado != "pendiente" or p.lectura:
+        return False
+    p.creado = enviado
+    p.mensaje = r.mensaje = f"Lo envió usted por correo{f': «{asunto[:120]}»' if asunto.strip() else ''}."
+    if not comprobado:
+        p.mensaje = r.mensaje = (f"Llegó con su dirección{f' y el asunto «{asunto[:120]}»' if asunto.strip() else ''}, pero su "
+                                 "correo no confirma que lo haya enviado usted. Por eso Claude no lo leyó solo.")
+        return False
+    if not (activa() and se_puede_leer(p.nombre)):
+        return False
+    p.motivo = r.motivo = "por_leer"
+    return True
+
+
+_COLA = threading.Lock()
+POR_EMPEZAR = threading.Event()  # se pidió leer la cola en otro hilo, que aún no arranca
+
+
+def leyendo_cola() -> bool:
+    return _COLA.locked() or POR_EMPEZAR.is_set()
+
+
+def _siguiente(session, vistos):
+    """El próximo por leer. Los que ya fallaron van de últimos: uno que siempre falle no detiene a los nuevos."""
+    q = session.query(DocumentoPendiente).filter(DocumentoPendiente.estado == "pendiente", DocumentoPendiente.motivo == "por_leer",
+                                                 DocumentoPendiente.id.notin_(vistos | _LEYENDO))
+    return q.order_by(DocumentoPendiente.mensaje.like(SIN_LEER + "%"), DocumentoPendiente.id).populate_existing().first()
+
+
+def leer_cola(session) -> int:
+    """Lee los soportes que el usuario mandó a su buzón, uno por uno. Devuelve cuántos leyó."""
+    leidos = 0
+    if not activa() or not _COLA.acquire(blocking=False):
+        return leidos
+    try:
+        vistos = set()
+        while (p := _siguiente(session, vistos)) is not None:  # también los que lleguen mientras tanto
+            pid = p.id
+            vistos.add(pid)
+            try:
+                leer_pendiente(session, p)
+                leidos += 1
+            except Pasajera as e:  # a los demás les pasaría lo mismo
+                session.rollback()
+                p = session.get(DocumentoPendiente, pid, populate_existing=True)
+                if p is not None and p.motivo == "por_leer":
+                    p.mensaje = f"{SIN_LEER} {e} El programa lo intentará de nuevo."
+                    session.commit()
+                break
+            except ValueError:  # ya quedó dicho en el documento
+                session.rollback()
+        return leidos
+    finally:
+        try:
+            session.rollback()
+        finally:
+            _COLA.release()
 
 
 def _resumen(datos):
@@ -432,6 +536,9 @@ def formulario(session, datos, texto_pdf="") -> tuple[dict, list[str]]:
     form["iva_descontable"] = "on" if con_iva and propio else ""
     if con_iva and not propio and _numero(datos.get("iva")):
         avisos.append("El documento no muestra el NIT de la firma como comprador, así que el IVA quedó como no descontable.")
+    if datos["tipo"] == "comprobante_de_pago":
+        avisos.append("Es el comprobante de un pago, no la factura. Si ya registró esa compra, no la registre otra vez; si no, "
+                      "pídale al proveedor la factura.")
     if tipo == "NC":
         avisos.append("Es una nota crédito: elija la factura del proveedor que afecta.")
     if datos.get("a_credito") is None:

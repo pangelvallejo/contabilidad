@@ -2,8 +2,9 @@
 
 Funciona con Gmail usando una "contraseña de aplicación" (requiere verificación en dos pasos) y con
 cualquier proveedor IMAP. Se importan los adjuntos .zip y .xml; un PDF sin XML solo se recibe si es una
-planilla PILA o un 2593, y queda por confirmar; los demás, solo si se activa en Configuración. Cada mensaje se procesa una sola vez, y lo que no se pudo registrar
-queda en la bandeja de Adjuntar.
+planilla PILA o un 2593, y queda por confirmar; los demás, solo si se activa en Configuración. De los correos propios
+que el usuario escriba allí también se reciben capturas, fotos y PDF: quedan en Adjuntar y Claude los lee (ver lectura.py).
+Cada mensaje se procesa una sola vez, y lo que no se pudo registrar queda en la bandeja de Adjuntar.
 """
 import email
 import hashlib
@@ -12,11 +13,12 @@ import re
 import smtplib
 import threading
 from dataclasses import dataclass, field
+from datetime import datetime
 from email.header import decode_header
 from email.message import EmailMessage
-from email.utils import formataddr
+from email.utils import formataddr, getaddresses, parsedate_to_datetime
 
-from . import bandeja, clasificador, contab
+from . import bandeja, clasificador, contab, lectura
 from .db import soltar_bloqueo
 from .importacion import importar_archivo
 from .models import CorreoProcesado
@@ -24,7 +26,9 @@ from .models import CorreoProcesado
 SERVIDORES = {"gmail": ("imap.gmail.com", 993), "outlook": ("outlook.office365.com", 993)}
 SMTP = {"gmail": ("smtp.gmail.com", 465, True), "outlook": ("smtp.office365.com", 587, False)}  # (host, puerto, SSL directo)
 CLAVES = ("correo_servidor", "correo_usuario", "correo_clave", "correo_carpeta", "correo_dias", "correo_filtro",
-          "correo_smtp", "correo_copia")
+          "correo_smtp", "correo_copia", "correo_soportes")
+MARCA = "X-Contabilidad"  # cabecera de lo que envía el programa: su copia en el buzón no es un soporte
+SIN_ADJUNTOS = "Sin adjuntos XML/ZIP"
 
 
 @dataclass
@@ -32,6 +36,7 @@ class ResultadoCorreo:
     revisados: int = 0
     importados: int = 0
     pendientes: int = 0  # quedaron en la bandeja de Adjuntar
+    por_leer: int = 0  # de los pendientes, los que va a leer Claude
     quedan: bool = False  # hay más mensajes sin leer que los que caben en una revisión
     mensajes: list = field(default_factory=list)
     error: str | None = None
@@ -127,6 +132,7 @@ def enviar(session, para, asunto, cuerpo, adjuntos=()):
     msg["From"] = formataddr((remitente, c["correo_usuario"]))
     msg["To"] = para
     msg["Subject"] = asunto
+    msg[MARCA] = "1"
     if (c.get("correo_copia") or "si") != "no":
         msg["Bcc"] = c["correo_usuario"]  # copia al propio buzón, para tener constancia
     msg.set_content(cuerpo)
@@ -167,26 +173,26 @@ def probar(session) -> str:
         imap.logout()
 
 
-def _cabeceras(imap, uids):
-    """Message-ID de muchos mensajes con pocas peticiones: {uid: message_id}."""
+def _cabeceras(imap, uids, campos="HEADER.FIELDS (MESSAGE-ID)"):
+    """Cabeceras de muchos mensajes con pocas peticiones: {uid: mensaje sin cuerpo}."""
     res = {}
     for i in range(0, len(uids), 300):
         lote = uids[i:i + 300]
         try:
-            estado, partes = imap.uid("fetch", b",".join(lote).decode(), "(UID BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])")
+            estado, partes = imap.uid("fetch", b",".join(lote).decode(), f"(UID BODY.PEEK[{campos}])")
         except Exception:  # noqa: BLE001 — se vuelve al modo mensaje a mensaje
             estado, partes = "NO", []
         if estado != "OK" or not partes:
             for uid in lote:
-                estado, partes = imap.uid("fetch", uid, "(BODY.PEEK[HEADER.FIELDS (MESSAGE-ID)])")
+                estado, partes = imap.uid("fetch", uid, f"(BODY.PEEK[{campos}])")
                 if estado == "OK" and partes and isinstance(partes[0], tuple):
-                    res[uid] = email.message_from_bytes(partes[0][1]).get("Message-ID")
+                    res[uid] = email.message_from_bytes(partes[0][1])
             continue
         for parte in partes:
             if isinstance(parte, tuple) and len(parte) >= 2:
                 m = re.search(rb"UID (\d+)", parte[0] or b"")
                 if m:
-                    res[m.group(1)] = email.message_from_bytes(parte[1]).get("Message-ID")
+                    res[m.group(1)] = email.message_from_bytes(parte[1])
     return res
 
 
@@ -252,35 +258,163 @@ def _pdf_solos(msg):
     return adjuntos
 
 
-def _procesar(session, mid, crudo, res):
+# ------------------------------------------------------------------ soportes que envía el usuario
+
+def leer_direcciones(texto) -> list[str]:
+    """Correos separados por comas, espacios o renglones. ValueError si alguno no es válido."""
+    direcciones = [x.lower() for x in re.split(r"[\s,;]+", texto or "") if x]
+    for x in direcciones:
+        if not re.fullmatch(r"[a-z0-9._%+'-]+@[a-z0-9-]+(\.[a-z0-9-]+)+", x):
+            raise ValueError(f"«{x}» no es un correo válido.")
+    return list(dict.fromkeys(direcciones))
+
+
+def _misma(direccion):
+    """La dirección sin lo que Gmail ignora: los puntos y lo que sigue a un «+»."""
+    usuario, _, dominio = direccion.strip().lower().partition("@")
+    if dominio in ("gmail.com", "googlemail.com"):
+        return usuario.partition("+")[0].replace(".", "") + "@gmail.com"
+    return f"{usuario}@{dominio}"
+
+
+def _direcciones(msg, *cabeceras):
+    return {_misma(d) for _, d in getaddresses([str(v) for c in cabeceras for v in msg.get_all(c, [])]) if "@" in d}
+
+
+def _es_soporte(msg, mios, buzon) -> bool:
+    """Un mensaje del usuario solo para este buzón. El que también va a un cliente, o el que su correo reenvía solo por una
+    regla, puede llevar documentos reservados."""
+    de = _direcciones(msg, "From")
+    automatico = ((msg.get("Auto-Submitted") or "no").partition(";")[0].strip().lower() != "no"
+                  or any(msg.get(c) is not None for c in (MARCA, "X-MS-Exchange-Generated-Message-Source",
+                                                          "X-MS-Exchange-Inbox-Rules-Loop")))
+    destinos = getaddresses([str(v) for c in ("To", "Cc", "Bcc") for v in msg.get_all(c, [])])
+    return (bool(de) and de <= {_misma(x) for x in mios} and not automatico and all("@" in d for _, d in destinos)
+            and _direcciones(msg, "To", "Cc", "Bcc") == {_misma(buzon)})
+
+
+def _comprobado(msg, buzon) -> bool:
+    """Si el servidor que recibió el mensaje confirma que salió del correo que dice: el remitente se puede falsificar.
+    Solo vale la primera cabecera, que es la que pone ese servidor. Lo que el buzón se envía a sí mismo no la trae."""
+    de, r = _direcciones(msg, "From"), str(msg.get("Authentication-Results") or "")
+    if not r.strip():
+        return de == {_misma(buzon)}
+    # Fuera los comentarios y los usuarios entre comillas: ahí puede escribir cualquiera
+    r = re.sub(r'"[^"]*(@[^"@]*)"', r"x\1", re.sub(r"\([^()]*\)", " ", r)).lower()
+    servidor, *partes = [" ".join(x.split()) for x in r.split(";")]
+    if _misma(buzon).endswith("@gmail.com") and servidor.split(" ")[0] != "mx.google.com":
+        return False
+    dmarc = [x for x in partes if x.startswith("dmarc=")]
+    if dmarc:
+        return all(re.match(r"dmarc=pass\b", x) for x in dmarc)
+    dominio = re.escape(next(iter(de)).partition("@")[2])
+    propio = rf"(spf=pass .*smtp\.mailfrom=|dkim=pass .*header\.[id]=)([^\s@]*@)?([\w-]+\.)*{dominio}( |$)"
+    return any(re.match(propio, x) for x in partes)
+
+
+def _soportes(msg, con_factura=False):
+    """([(nombre, contenido)], [renglones de lo que no se tomó]) de las imágenes y los PDF de un mensaje del usuario.
+    `con_factura`: trae además un XML o ZIP; sus PDF ya van con él, y las imágenes menores suelen ser logos."""
+    docs, chicas, omitidos = [], [], []
+    for parte in msg.walk():
+        if parte.is_multipart() or not (contenido := parte.get_payload(decode=True)):
+            continue
+        ext = lectura.EXTENSIONES.get(lectura.formato_real(contenido))
+        if ext is None or (con_factura and ext == ".pdf"):
+            continue
+        original = _decodificar(parte.get_filename() or "").replace("\\", "/").rsplit("/", 1)[-1]
+        nombre = (original.rpartition(".")[0] or original or "imagen")[-150:] + ext
+        medidas = lectura.medidas(contenido)
+        if medidas and (min(medidas) < (500 if con_factura else 250) or medidas[0] > 3 * medidas[1]):
+            chicas.append((nombre, contenido, min(medidas)))
+        else:
+            docs.append((nombre, contenido))
+    if not docs and not con_factura:  # si es lo único que trae, es una captura recortada y no el logo de una firma
+        docs = [(n, c) for n, c, lado in chicas if lado >= 100]
+    for nombre, contenido, _ in chicas:
+        if (nombre, contenido) not in docs:
+            omitidos.append(f"NO {nombre}: es una imagen pequeña, como el logo de una firma; no se tomó.")
+    return docs, omitidos
+
+
+def _enviado(msg):
+    """Cuándo se envió, en la hora de este computador. Ahora, si la cabecera no sirve."""
+    ahora = datetime.now()
+    try:
+        fecha = parsedate_to_datetime(msg.get("Date"))
+        fecha = fecha.astimezone().replace(tzinfo=None) if fecha.tzinfo else fecha
+        return min(fecha, ahora)
+    except (TypeError, ValueError, OverflowError, OSError):
+        return ahora
+
+
+def guardar_remitentes(session, texto):
+    """Desde qué correos envía soportes el usuario. Al agregar uno, la próxima revisión mira lo que ya había enviado."""
+    nuevos = leer_direcciones(texto)
+    agregados = set(nuevos) - set((contab.config(session, "correo_soportes", "") or "").split())
+    contab.set_config(session, "correo_soportes", " ".join(nuevos))
+    if agregados:
+        contab.set_config(session, "correo_releer", "si")
+
+
+def _olvidar(session, claves, procesados):
+    """De los mensajes del usuario leídos antes de que autorizara su correo, los que no dejaron nada: se leen otra vez."""
+    for m in session.query(CorreoProcesado).filter(CorreoProcesado.resultado.like(SIN_ADJUNTOS + "%")
+                                                   | CorreoProcesado.resultado.like("NO %PDF sin XML que no es%")).all():
+        if m.mensaje_id in claves and "\nOK " not in m.resultado and "Quedó en Adjuntar" not in m.resultado:
+            procesados.discard(m.mensaje_id)
+            session.delete(m)
+    contab.set_config(session, "correo_releer", "")
+    session.commit()
+
+
+def _procesar(session, mid, crudo, res, mios=(), buzon=""):
     """Registra lo que trae un mensaje, en una sola transacción: si algo falla, el mensaje no queda como leído."""
     msg = email.message_from_bytes(crudo)
     asunto = _decodificar(msg.get("Subject"))
     lineas = []
     # Los PDF se leen antes de tocar la base
-    pdfs = [(n, c, clasificador.clasificar(n, c)) for n, c in _pdf_solos(msg)]
+    adjuntos, sueltos = _adjuntos(msg), _pdf_solos(msg)
+    mio = bool(mios) and _es_soporte(msg, mios, buzon)
+    if mio:
+        sueltos, lineas = _soportes(msg, con_factura=bool(adjuntos))
+    pdfs = [(n, c, clasificador.clasificar(n, c)) for n, c in sueltos]
     aviso = bandeja.buscar(session, "correo", bandeja.huella_de(mid), mid)  # de que se debía volver a leer
     ya_registrados = (aviso.ya_registrados or "").splitlines() if aviso is not None else ()
     resultados = []
-    for nombre, contenido in _adjuntos(msg):
+    for nombre, contenido in adjuntos:
         resultados += importar_archivo(session, nombre, contenido, origen="correo", confirmar=False,
                                        ya_registrados=ya_registrados)
-    todos = contab.config(session, "correo_pdf", "no") == "si"
+    todos = mio or contab.config(session, "correo_pdf", "no") == "si"
+    silencio = []  # lo que va a leer Claude se avisa junto
     for nombre, contenido, c in pdfs:
         if todos or c.tipo in ("pila", "2593"):
-            resultados += bandeja.registrar(session, c, nombre, contenido, "correo")
+            recibidos = bandeja.registrar(session, c, nombre, contenido, "correo")
+            resultados += recibidos
+            if mio and c.tipo == "otro":
+                for r in recibidos:
+                    if lectura.encolar(session, r, asunto, _enviado(msg), _comprobado(msg, buzon)):
+                        silencio.append(r.linea)
         else:
             lineas.append(f"NO {nombre}: PDF sin XML que no es una planilla PILA ni un 2593; no se guardó.")
     lineas = [r.linea for r in resultados] + lineas
     if aviso is not None:
         aviso.estado = "resuelto"
+    vacio = mio and not resultados
+    if vacio:
+        bandeja.guardar(session, "correo", asunto or "(sin asunto)", None, "error",
+                        "Este mensaje que usted envió no traía una captura, una foto ni un PDF que se pueda leer. Si era un "
+                        "soporte, envíelo de nuevo como imagen o PDF, o adjúntelo aquí.", clave=mid,
+                        huella=bandeja.huella_de(mid), origen="correo")
+        lineas = lineas or ["NO Mensaje suyo: no traía una imagen ni un PDF."]
     session.add(CorreoProcesado(mensaje_id=mid, asunto=asunto[:250],
-                                resultado="\n".join(lineas) or "Sin adjuntos XML/ZIP"))
+                                resultado="\n".join(lineas) or SIN_ADJUNTOS))
     session.commit()
     res.revisados += 1
     res.importados += sum(r.ok for r in resultados)
-    res.pendientes += sum(bool(r.pendiente and r.motivo != "descartado") for r in resultados)
-    if lineas:
+    res.pendientes += vacio + sum(bool(r.pendiente and r.motivo != "descartado") for r in resultados)
+    res.por_leer += len(silencio)
+    if lineas := [x for x in lineas if x not in silencio]:
         res.mensajes.append((asunto, lineas))
 
 
@@ -314,18 +448,32 @@ def _revisar(session, limite):
     # cortas, una por mensaje.
     try:
         procesados = {m.mensaje_id for m in session.query(CorreoProcesado.mensaje_id)}
+        releer = contab.config(session, "correo_releer", "") == "si"
         imap, c = conectar(session)
     except Exception as e:  # noqa: BLE001
         res.error = f"No se pudo conectar al correo: {explicar_error(e)}"
         return res
+    mios, buzon = (c.get("correo_soportes") or "").split(), c.get("correo_usuario") or ""
     try:
+        dias = int(c["correo_dias"] or 30)
+        from datetime import date, timedelta
+        desde = (date.today() - timedelta(days=dias)).strftime("%d-%b-%Y")
+        cuenta = {"nuevos": 0, "sin_descargar": False}
+        # Primero lo que envió el usuario: a la bandeja de entrada, sin el filtro ni la carpeta de las facturas
+        if mios and imap.select("INBOX", readonly=True)[0] == "OK":
+            propios = []
+            for x in mios:
+                estado, datos = imap.uid("search", None, "SINCE", desde, "FROM", f'"{x}"')
+                propios += datos[0].split() if estado == "OK" and datos and datos[0] else []
+            cabeceras = {u: m for u, m in _cabeceras(imap, sorted(set(propios), key=int), "HEADER").items()
+                         if _es_soporte(m, mios, buzon)}
+            if releer:
+                _olvidar(session, {_clave_mensaje(m.get("Message-ID"), u) for u, m in cabeceras.items()}, procesados)
+            _leer_mensajes(session, imap, cabeceras, procesados, limite, res, cuenta, mios, buzon)
         estado, datos = imap.select(c["correo_carpeta"] or "INBOX", readonly=True)
         if estado != "OK":
             res.error = f"La carpeta '{c['correo_carpeta'] or 'INBOX'}' no existe en el buzón."
             return res
-        dias = int(c["correo_dias"] or 30)
-        from datetime import date, timedelta
-        desde = (date.today() - timedelta(days=dias)).strftime("%d-%b-%Y")
         filtro = (c["correo_filtro"] or "").strip()
         if filtro:
             # El asunto puede llevar tildes: se envía como literal UTF-8 (imaplib solo codifica ASCII).
@@ -338,32 +486,7 @@ def _revisar(session, limite):
             return res
         ids = datos[0].split()
         cabeceras = _cabeceras(imap, ids)  # un FETCH por cada 300 mensajes, no uno por mensaje
-        nuevos, sin_descargar = 0, False
-        for uid in ids:  # del más antiguo al más reciente; se procesan hasta `limite` mensajes nuevos por revisión
-            mid = _clave_mensaje(cabeceras.get(uid), uid)
-            if mid in procesados:
-                continue
-            if nuevos >= limite:
-                res.quedan = True
-                break
-            procesados.add(mid)
-            nuevos += 1
-            estado, partes = imap.uid("fetch", uid, "(BODY.PEEK[])")
-            if estado != "OK" or not partes or not isinstance(partes[0], tuple):
-                # Se deja constancia para que no vuelva a gastar cupo en cada revisión
-                session.add(CorreoProcesado(mensaje_id=mid, asunto=f"(mensaje {uid.decode()})",
-                                            resultado=bandeja.SIN_DESCARGAR))
-                bandeja.avisar_sin_descargar(session)
-                session.commit()
-                res.pendientes += not sin_descargar  # un solo aviso en la bandeja para todos
-                sin_descargar = True
-                continue
-            try:
-                _procesar(session, mid, partes[0][1], res)
-            except Exception as e:  # noqa: BLE001 — un mensaje con problemas no detiene la lectura de los demás
-                session.rollback()
-                _avisar_falla(session, mid, e)
-                res.pendientes += 1
+        _leer_mensajes(session, imap, {u: cabeceras.get(u) for u in ids}, procesados, limite, res, cuenta, mios, buzon)
     except Exception as e:  # noqa: BLE001
         session.rollback()
         # Un disco lleno también es OSError: solo las fallas de red se explican como falta de conexión
@@ -375,3 +498,32 @@ def _revisar(session, limite):
         except Exception:  # noqa: BLE001
             pass
     return res
+
+
+def _leer_mensajes(session, imap, cabeceras, procesados, limite, res, cuenta, mios, buzon):
+    """Del más antiguo al más reciente; se procesan hasta `limite` mensajes nuevos por revisión."""
+    for uid, cabecera in cabeceras.items():
+        mid = _clave_mensaje(cabecera.get("Message-ID") if cabecera is not None else None, uid)
+        if mid in procesados:
+            continue
+        if cuenta["nuevos"] >= limite:
+            res.quedan = True
+            break
+        procesados.add(mid)
+        cuenta["nuevos"] += 1
+        estado, partes = imap.uid("fetch", uid, "(BODY.PEEK[])")
+        if estado != "OK" or not partes or not isinstance(partes[0], tuple):
+            # Se deja constancia para que no vuelva a gastar cupo en cada revisión
+            session.add(CorreoProcesado(mensaje_id=mid, asunto=f"(mensaje {uid.decode()})",
+                                        resultado=bandeja.SIN_DESCARGAR))
+            bandeja.avisar_sin_descargar(session)
+            session.commit()
+            res.pendientes += not cuenta["sin_descargar"]  # un solo aviso en la bandeja para todos
+            cuenta["sin_descargar"] = True
+            continue
+        try:
+            _procesar(session, mid, partes[0][1], res, mios, buzon)
+        except Exception as e:  # noqa: BLE001 — un mensaje con problemas no detiene la lectura de los demás
+            session.rollback()
+            _avisar_falla(session, mid, e)
+            res.pendientes += 1

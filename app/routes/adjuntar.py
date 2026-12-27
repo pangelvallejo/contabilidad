@@ -15,7 +15,7 @@ ESTADOS = {"registrado": ("Nota", "Ya estaba"), "acuse": ("Nota", "No se registr
 MOTIVOS = {"posible_duplicado": ("adv", "¿Es el mismo gasto?"), "bloqueado": ("adv", "Periodo bloqueado"),
            "ajeno": ("crit", "De otra empresa"), "error": ("crit", "No se pudo registrar"),
            "eliminado": ("adv", "¿Registrarla de nuevo?"), "por_confirmar": ("ok", "Listo para revisar"), "elegir_banco": ("ok", "Falta el banco"),
-           "leido": ("ok", "Leído, falta confirmar")}
+           "por_leer": ("Nota", "Por leer"), "leido": ("ok", "Leído, falta confirmar")}
 ORIGENES = {"manual": "adjuntado", "correo": "llegó por correo", "carpeta": "de la carpeta vigilada"}
 
 
@@ -49,7 +49,9 @@ def inicio():
                            comparaciones=comparaciones, nombres=NOMBRES, estados=ESTADOS, motivos=MOTIVOS, origenes=ORIGENES,
                            listos={t: [p.id for p in pendientes if p.tipo == t and p.motivo == "por_confirmar"]
                                    for t in ("pila", "2593")},
-                           lectura_activa=lectura.activa(), legibles={p.id for p in pendientes if p.archivo and lectura.se_puede_leer(p.nombre)},
+                           lectura_activa=lectura.activa(), leyendo=request.method == "GET" and lectura.leyendo_cola()
+                           and any(p.motivo == "por_leer" for p in pendientes),
+                           legibles={p.id for p in pendientes if p.archivo and lectura.se_puede_leer(p.nombre)},
                            cuentas=dict(opciones_pago(s)), tope=contab.periodo_bloqueado_hasta(s),
                            bancos=s.query(Banco).filter_by(activo=True).order_by(Banco.id).all())
 

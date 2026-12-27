@@ -585,7 +585,7 @@ def test_tope_mensual(api, cliente_web, s):
 
 
 @pytest.mark.parametrize("nombre, contenido, mensaje", [
-    ("foto.heic", b"x", ".heic"), ("grande.png", PNG + b"0" * (5 * 1024 * 1024), "5 MB"), ("malo.pdf", b"%PDF-roto", "PDF"),
+    ("foto.heic", b"x", ".heic"), ("grande.png", PNG + b"0" * (7 * 1024 * 1024), "7 MB"), ("malo.pdf", b"%PDF-roto", "PDF"),
     ("foto.jpg", b"\0\0\0\x18ftypheic", ".heic"), ("pagina.png", b"<html></html>", "no es una imagen"), ("otro.pdf", b"hola", "PDF")])
 def test_archivos_que_no_se_envian(api, cliente_web, s, nombre, contenido, mensaje):
     pid = _adjuntar(cliente_web, s, nombre, contenido)
@@ -706,3 +706,403 @@ def test_xml_con_propina_y_otra_fecha(cliente_web, s):
     texto = cliente_web.post("/adjuntar", data={"archivos": (io.BytesIO(xml), "f.xml")}, follow_redirects=True).text
     s.expire_all()
     assert s.query(Gasto).one().xml_archivo and "propina" in texto and "el XML dice" in texto and "con el número 1" in texto
+
+
+# ------------------------------------------------------------------ soportes que el usuario manda a su buzón
+
+BUZON, MIO = "buzon.ejemplo@gmail.com", "yo@ejemplo.com"
+
+
+def _imagen(ancho=1179, alto=2556, relleno=b""):
+    """Cabecera de un PNG de ese tamaño: el programa solo mira las medidas."""
+    return b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR" + ancho.to_bytes(4, "big") + alto.to_bytes(4, "big") + b"\x08\x06\0\0\0" + relleno
+
+
+def _correo(*adjuntos, de=MIO, para=BUZON, asunto="Taxi", **cabeceras):
+    from email.message import EmailMessage
+    from email.utils import format_datetime
+    from datetime import datetime
+    msg = EmailMessage()
+    msg["From"], msg["To"], msg["Subject"] = f"Persona Ficticia <{de}>", para, asunto
+    msg["Date"] = format_datetime(datetime.now().astimezone() - timedelta(days=2))
+    for k, v in cabeceras.items():
+        if v is not None:
+            msg[k.replace("_", "-")] = v
+    if "Authentication_Results" not in cabeceras and de != BUZON:
+        msg["Authentication-Results"] = f"mx.google.com; dmarc=pass (p=NONE) header.from={de.partition('@')[2]}"
+    msg.set_content("Enviado desde mi iPhone")
+    for nombre, contenido in adjuntos:
+        msg.add_attachment(contenido, maintype="image", subtype="png", filename=nombre, disposition="inline")
+    return msg
+
+
+@pytest.fixture()
+def buzon(app, s, monkeypatch):
+    """Buzón simulado: `buzon.carpetas` tiene los mensajes de cada carpeta."""
+    from app import contab, correo
+
+    class Buzon:
+        carpetas, config = {"INBOX": []}, {}
+
+        def llega(self, *mensajes, carpeta="INBOX"):
+            for m in mensajes:
+                m["Message-ID"] = f"<{carpeta}-{len(self.carpetas.setdefault(carpeta, []))}@prueba>"
+                self.carpetas[carpeta].append(m)
+
+        def select(self, carpeta, readonly=True):
+            self.actual = self.carpetas.get(carpeta)
+            return ("OK" if self.actual is not None else "NO"), [b""]
+
+        def logout(self):
+            pass
+
+        def uid(self, cmd, *args):
+            if cmd == "search":
+                de = args[-1].strip('"').lower() if "FROM" in args else ""
+                asunto = getattr(self, "literal", None) if "SUBJECT" in args else None
+                self.literal = None
+                return "OK", [b" ".join(str(i).encode() for i, m in enumerate(self.actual, 1) if de in m["From"].lower()
+                                        and (not asunto or asunto.decode() in m["Subject"]))]
+            ids = [int(x) for x in (args[0].decode() if isinstance(args[0], bytes) else args[0]).split(",") if x]
+            return "OK", [(b"%d (UID %d" % (i, i), self.actual[i - 1].as_bytes()) for i in ids]
+
+    b = Buzon()
+    b.carpetas = {"INBOX": []}
+    contab.set_config(s, "correo_usuario", BUZON)
+    contab.set_config(s, "correo_clave", "x")
+    contab.set_config(s, "correo_soportes", MIO)
+    s.commit()
+
+    def conectar(session):
+        c = correo.configuracion(session)
+        correo.soltar_bloqueo(session)  # como el de verdad
+        return b, c
+
+    monkeypatch.setattr(correo, "conectar", conectar)
+    return b
+
+
+def test_captura_enviada_al_buzon(api, cliente_web, s, buzon):
+    from app import correo, lectura
+    from app.models import DocumentoPendiente, Gasto
+    buzon.llega(_correo(("image0.png", _imagen())))
+    r = correo.revisar(s)
+    assert (r.error, r.pendientes, r.por_leer, r.mensajes) == (None, 1, 1, [])
+    p = s.query(DocumentoPendiente).one()
+    assert (p.motivo, p.origen) == ("por_leer", "correo") and "«Taxi»" in p.mensaje
+    assert "próxima revisión" in cliente_web.get("/adjuntar").text
+    api.respuestas.append(_respuesta(_datos()))
+    assert lectura.leer_cola(s) == 1
+    pedido = json.dumps(api.recibidas[0][1], ensure_ascii=False)
+    assert f"se envió el {(date.today() - timedelta(days=2)).isoformat()}" in pedido and '"image/png"' in pedido
+    s.expire_all()
+    p = s.query(DocumentoPendiente).one()
+    assert p.motivo == "leido" and s.query(Gasto).count() == 0  # nada se registra sin confirmar
+    pagina = cliente_web.get("/adjuntar").text
+    assert "Revisar y registrar" in pagina and "se actualiza sola" not in pagina
+    assert "84.500" in cliente_web.get(f"/gastos/nuevo?doc={p.id}").text
+    assert correo.revisar(s).revisados == 0 and lectura.leer_cola(s) == 0 and len(api.recibidas) == 1
+
+
+def test_varias_imagenes_con_el_mismo_nombre(api, s, buzon):
+    from app import correo
+    from app.models import DocumentoPendiente
+    buzon.llega(_correo(("image0.png", _imagen()), ("image0.png", _imagen(relleno=b"2"))))
+    assert correo.revisar(s).por_leer == 2 and s.query(DocumentoPendiente).filter_by(motivo="por_leer").count() == 2
+
+
+def test_pdf_de_una_captura_de_pagina_completa(api, s, buzon):
+    from app import correo
+    from app.models import DocumentoPendiente
+    buzon.llega(_correo(("Recibo", _pdf("Recibo de caja", "Total 84.500"))))
+    assert correo.revisar(s).por_leer == 1 and s.query(DocumentoPendiente).one().nombre == "Recibo.pdf"
+
+
+@pytest.mark.parametrize("cambios", [
+    {"de": "otro@ejemplo.com"}, {"para": f"{BUZON}, cliente@ejemplo.com"}, {"Cc": "cliente@ejemplo.com"},
+    {"para": "cliente@ejemplo.com"}, {"X_Contabilidad": "1"}, {"Bcc": "cliente@ejemplo.com"},
+    {"para": "undisclosed-recipients:;", "Cc": BUZON}, {"Cc": "Cliente SA"},
+    {"Auto_Submitted": "auto-generated"}, {"X_MS_Exchange_Generated_Message_Source": "Mailbox Rules Agent"}])
+def test_solo_se_envia_lo_que_el_usuario_mando_a_su_buzon(api, s, buzon, cambios):
+    from app import correo, lectura
+    from app.models import DocumentoPendiente
+    buzon.llega(_correo(("contrato.png", _imagen()), ("contrato.pdf", _pdf("Contrato")), **cambios))
+    assert correo.revisar(s).por_leer == 0 and lectura.leer_cola(s) == 0
+    assert s.query(DocumentoPendiente).count() == 0 and api.recibidas == []
+
+
+def test_lo_que_envia_el_programa_queda_marcado(s, buzon, monkeypatch):
+    from app import correo
+    enviados = []
+
+    class Smtp:
+        def __init__(self, *a, **k): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def login(self, *a): pass
+        def send_message(self, m): enviados.append(m)
+
+    monkeypatch.setattr(correo.smtplib, "SMTP_SSL", Smtp)
+    correo.enviar(s, BUZON, "Estado de cuenta", "Adjunto")
+    assert not correo._es_soporte(enviados[0], [BUZON], BUZON)
+
+
+def test_direccion_de_gmail_con_puntos_o_etiqueta():
+    from app import correo
+    m = _correo(de="Buzon.Ejemplo@gmail.com", para="buzonejemplo+recibos@gmail.com")
+    assert correo._es_soporte(m, ["buzonejemplo@gmail.com"], BUZON)
+
+
+def test_logo_de_la_firma_no_es_un_soporte(api, s, buzon):
+    from app import correo
+    from app.models import CorreoProcesado, DocumentoPendiente
+    buzon.llega(_correo(("logo.png", _imagen(600, 180)), ("image0.png", _imagen())), _correo())
+    assert correo.revisar(s).por_leer == 1
+    assert s.query(DocumentoPendiente).filter_by(tipo="otro").one().nombre == "image0.png"
+    textos = [m.resultado for m in s.query(CorreoProcesado).order_by(CorreoProcesado.id)]
+    assert "logo de una firma" in textos[0] and "no traía una imagen" in textos[1]
+
+
+@pytest.mark.parametrize("resultado, comprobado", [
+    (None, False), ("mx.google.com; dkim=pass header.i=@ejemplo.com; dmarc=pass (p=NONE) header.from=ejemplo.com", True),
+    ("mx.google.com; spf=pass (google.com: domain of yo@ejemplo.com designates 1.2.3.4) smtp.mailfrom=yo@ejemplo.com", True),
+    ("mx.google.com; dkim=pass header.i=@ejemplo.com header.s=s1", True),
+    ("mx.google.com; spf=fail smtp.mailfrom=x@malo.example; dmarc=fail (p=NONE) header.from=ejemplo.com", False),
+    ("mx.google.com; spf=pass smtp.mailfrom=x@malo.example; dkim=pass header.i=@malo.example", False),
+    ("mx.google.com; spf=pass smtp.mailfrom=x@ejemplo.com.malo.example", False),
+    ("mx.google.com; spf=pass smtp.mailfrom=x@mi-ejemplo.com", False), ("otro.example; dmarc=pass", False),
+    ("mx.google.com; spf=pass smtp.mailfrom=x@correo.ejemplo.com", True),
+    ("mx.google.com; arc=pass (i=1 dmarc=pass fromdomain=malo.example); dmarc=fail header.from=ejemplo.com", False),
+    ("mx.google.com; arc=pass (i=1 dmarc=pass fromdomain=malo.example); spf=pass smtp.mailfrom=x@malo.example", False),
+    ('mx.google.com; spf=pass smtp.mailfrom="b+yo=ejemplo.com@malo.example"', False),
+    ('mx.google.com; spf=pass smtp.mailfrom="dmarc=pass@malo.example"', False),
+    ("mx.google.com; dkim=pass header.i=ejemplo.com@malo.example", False)])
+def test_remitente_falsificado_no_se_lee_solo(api, cliente_web, s, buzon, resultado, comprobado):
+    from app import correo, lectura
+    from app.models import DocumentoPendiente
+    buzon.llega(_correo(("image0.png", _imagen()), Authentication_Results=resultado))
+    assert correo.revisar(s).por_leer == comprobado
+    p = s.query(DocumentoPendiente).one()  # en ningún caso se pierde
+    if not comprobado:
+        assert "no confirma" in p.mensaje and lectura.leer_cola(s) == 0 and "Leer con Claude" in cliente_web.get("/adjuntar").text
+
+
+def test_el_buzon_se_envia_a_si_mismo(api, s, buzon):
+    from app import contab, correo
+    contab.set_config(s, "correo_soportes", BUZON)
+    s.commit()
+    buzon.llega(_correo(("image0.png", _imagen()), de=BUZON))
+    assert correo.revisar(s).por_leer == 1
+
+
+def test_la_base_queda_libre_mientras_se_habla_con_el_correo(api, s, buzon, monkeypatch):
+    from app import correo
+    libres, uid = [], type(buzon).uid
+
+    def espia(self, *a):
+        libres.append(not s().in_transaction())
+        return uid(self, *a)
+
+    monkeypatch.setattr(type(buzon), "uid", espia)
+    buzon.llega(_correo(("a.png", _imagen())), _correo(("b.png", _imagen(relleno=b"4"))), _correo(de="otro@ejemplo.com"))
+    correo.revisar(s)
+    correo.revisar(s)
+    assert len(libres) > 8 and all(libres)
+
+
+def test_captura_recortada_o_mensaje_sin_imagen(api, s, buzon):
+    from app import correo
+    from app.models import DocumentoPendiente
+    buzon.llega(_correo(("recorte.png", _imagen(1179, 380))), _correo(("chica.png", _imagen(148, 320))),
+                _correo(("cuenta.docx", b"PK\x03\x04"), asunto="Cuenta"))
+    r = correo.revisar(s)
+    assert (r.por_leer, r.pendientes) == (2, 3)
+    aviso = s.query(DocumentoPendiente).filter_by(tipo="correo").one()
+    assert aviso.nombre == "Cuenta" and "envíelo de nuevo como imagen o PDF" in aviso.mensaje
+
+
+def test_captura_junto_a_una_factura_xml(api, s, buzon):
+    from app import correo
+    from app.models import DocumentoPendiente
+    buzon.llega(_correo(("f.xml", b"<x/>"), ("logo.png", _imagen(900, 400)), ("image0.png", _imagen())))
+    assert correo.revisar(s).por_leer == 1
+    assert s.query(DocumentoPendiente).filter_by(motivo="por_leer").one().nombre == "image0.png"
+
+
+def test_medidas():
+    from app import lectura
+    jpg = b"\xff\xd8\xff\xe0\0\x04ab\xff\xc0\0\x11\x08" + (2556).to_bytes(2, "big") + (1179).to_bytes(2, "big") + b"\x03"
+    assert lectura.medidas(jpg) == lectura.medidas(_imagen()) == (1179, 2556)
+    assert lectura.medidas(b"\xff\xd8\xff") is lectura.medidas(b"\xff\xd8" + b"\xff" * 9) is None is lectura.medidas(b"RIFF")
+
+
+def test_captura_aunque_las_facturas_esten_en_otra_carpeta(api, s, buzon):
+    from app import contab, correo
+    contab.set_config(s, "correo_carpeta", "Facturas")
+    contab.set_config(s, "correo_filtro", "factura")
+    s.commit()
+    buzon.llega(_correo(("image0.png", _imagen())), _correo(("x.png", _imagen(relleno=b"3")), de="otro@ejemplo.com"))
+    buzon.llega(_correo(de="proveedor@ejemplo.com", asunto="factura 1"), carpeta="Facturas")
+    contab.set_config(s, "correo_pdf", "si")
+    s.commit()
+    buzon.llega(_correo(("contrato.pdf", _pdf("Contrato")), para="cliente@ejemplo.com", Cc=BUZON))
+    r = correo.revisar(s)
+    assert (r.error, r.revisados, r.por_leer, r.pendientes) == (None, 2, 1, 1)  # lo demás de INBOX no se mira
+
+
+def test_la_captura_va_antes_que_el_resto_del_buzon(api, s, buzon):
+    from app import correo
+    buzon.llega(*[_correo(de="boletin@ejemplo.com") for _ in range(5)], _correo(("image0.png", _imagen())))
+    r = correo.revisar(s, limite=3)
+    assert r.por_leer == 1 and r.quedan
+
+
+def test_al_escribir_el_correo_se_leen_las_capturas_ya_recibidas(api, cliente_web, s, buzon):
+    from app import contab, correo
+    from app.models import CorreoProcesado
+    contab.set_config(s, "correo_soportes", "")
+    s.commit()
+    buzon.llega(_correo(de="boletin@ejemplo.com"), _correo(("image0.png", _imagen())), _correo(("recibo.pdf", _pdf("Recibo")), asunto="Hotel"))
+    assert correo.revisar(s).por_leer == 0 and correo.revisar(s).revisados == 0
+    cliente_web.post("/configuracion/", data={"accion": "empresa", "correo_soportes": "no-es-correo"})
+    assert contab.config(s, "correo_soportes", "") == ""
+    cliente_web.post("/configuracion/", data={"accion": "empresa", "correo_soportes": f" {MIO.upper()}, yo@gmail.com"})
+    assert contab.config(s, "correo_soportes", "") == f"{MIO} yo@gmail.com"
+    assert f"{MIO}, yo@gmail.com" in cliente_web.get("/configuracion/").text
+    vistos = {m.mensaje_id for m in s.query(CorreoProcesado)}
+    r = correo.revisar(s)
+    assert r.por_leer == r.revisados == 2 and correo.revisar(s).revisados == 0
+    assert {m.mensaje_id for m in s.query(CorreoProcesado)} == vistos
+
+
+def test_heic_y_sin_clave_quedan_en_adjuntar(api, cliente_web, s, buzon):
+    from app import correo, lectura
+    from app.models import DocumentoPendiente
+    buzon.llega(_correo(("IMG_1.HEIC", b"\0\0\0\x18ftypheic" + b"\0" * 50)))
+    r = correo.revisar(s)
+    assert (r.pendientes, r.por_leer) == (1, 0) and "guárdelo como JPG" in cliente_web.get("/adjuntar").text
+    lectura.quitar_clave()
+    buzon.llega(_correo(("image0.png", _imagen())))
+    assert correo.revisar(s).por_leer == 0 and lectura.leer_cola(s) == 0
+    assert s.query(DocumentoPendiente).filter_by(motivo="error").count() == 2
+
+
+def test_sin_conexion_se_intenta_de_nuevo(api, s, buzon):
+    from app import correo, lectura
+    from app.models import DocumentoPendiente
+    buzon.llega(_correo(("a.png", _imagen())), _correo(("b.png", _imagen(relleno=b"4"))))
+    correo.revisar(s)
+    api.respuestas += [_error(529)] * 3
+    assert lectura.leer_cola(s) == 0 and len(api.recibidas) == 3  # el segundo espera
+    p = s.query(DocumentoPendiente).order_by(DocumentoPendiente.id).first()
+    assert p.motivo == "por_leer" and "lo intentará de nuevo" in p.mensaje
+    api.respuestas += [_respuesta(_datos()), _respuesta("", "refusal")]  # el que falló va de último
+    assert lectura.leer_cola(s) == 1
+    assert [x.motivo for x in s.query(DocumentoPendiente).order_by(DocumentoPendiente.id)] == ["error", "leido"]
+    assert lectura.leer_cola(s) == 0 and len(api.recibidas) == 5
+
+
+def test_si_tarda_demasiado_no_se_repite_sola(api, s, buzon, monkeypatch):
+    from app import correo, lectura
+    from app.models import DocumentoPendiente
+    buzon.llega(_correo(("a.png", _imagen())), _correo(("b.png", _imagen(relleno=b"4"))))
+    correo.revisar(s)
+    original, veces = lectura.urlopen, []
+
+    def lento(*a, **k):
+        veces.append(1)
+        if len(veces) == 1:
+            raise TimeoutError
+        return original(*a, **k)
+
+    monkeypatch.setattr(lectura, "urlopen", lento)
+    api.respuestas.append(_respuesta(_datos()))
+    assert lectura.leer_cola(s) == 1 and lectura.leer_cola(s) == 0 and len(veces) == 2
+    p = s.query(DocumentoPendiente).order_by(DocumentoPendiente.id).first()
+    assert p.motivo == "error" and "tardó demasiado" in p.mensaje
+
+
+@pytest.mark.parametrize("falla", [ConnectionResetError(), __import__("http.client").client.IncompleteRead(b"{")])
+def test_conexion_cortada_despues_de_enviar_no_se_repite_sola(api, s, buzon, monkeypatch, falla):
+    from app import correo, lectura
+    from app.models import DocumentoPendiente
+    buzon.llega(_correo(("a.png", _imagen())))
+    correo.revisar(s)
+    veces = []
+
+    def corta(*a, **k):
+        veces.append(1)
+        raise falla
+
+    monkeypatch.setattr(lectura, "urlopen", corta)
+    assert lectura.leer_cola(s) == lectura.leer_cola(s) == 0 and veces == [1]
+    assert "Se cortó la conexión" in s.query(DocumentoPendiente).one().mensaje
+
+
+def test_sin_saldo_espera(api, s, buzon):
+    from app import correo, lectura
+    from app.models import DocumentoPendiente
+    buzon.llega(_correo(("a.png", _imagen())))
+    correo.revisar(s)
+    api.respuestas.append(_error(400, "Your credit balance is too low"))
+    assert lectura.leer_cola(s) == 0
+    p = s.query(DocumentoPendiente).one()
+    assert p.motivo == "por_leer" and "no tiene saldo" in p.mensaje
+
+
+def test_la_cola_lee_lo_que_llega_mientras_tanto_y_suelta_el_candado(api, cliente_web, s, buzon, monkeypatch):
+    from app import correo, lectura
+    buzon.llega(_correo(("a.png", _imagen())))
+    correo.revisar(s)
+    original = lectura.leer
+
+    def leer(session, *a):
+        if len(buzon.carpetas["INBOX"]) == 1:
+            buzon.llega(_correo(("b.png", _imagen(relleno=b"4"))))
+            correo.revisar(session)
+            assert lectura.leyendo_cola() and "location.reload" in cliente_web.get("/adjuntar").text
+        return original(session, *a)
+
+    monkeypatch.setattr(lectura, "leer", leer)
+    api.respuestas += [_respuesta(_datos()), _respuesta(_datos(numero="8"))]
+    assert lectura.leer_cola(s) == 2 and not lectura.leyendo_cola()
+    monkeypatch.setattr(lectura, "_siguiente", lambda *a: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        lectura.leer_cola(s)
+    assert not lectura.leyendo_cola()
+
+
+def test_adjuntar_a_mano_lo_que_esta_por_leer(api, cliente_web, s, buzon):
+    from app import correo, lectura
+    from app.models import DocumentoPendiente
+    buzon.llega(_correo(("a.png", _imagen())))
+    correo.revisar(s)
+    _adjuntar(cliente_web, s, "copia.png", _imagen())
+    assert s.query(DocumentoPendiente).one().motivo == "por_leer"
+    pagina = cliente_web.get("/adjuntar").text  # nadie está leyendo: se puede leer ya, y la página no se recarga
+    assert "Leer con Claude" in pagina and "location.reload" not in pagina
+    lectura.quitar_clave()
+    assert "actívelo en Configuración" in cliente_web.get("/adjuntar").text
+
+
+def test_tope_y_boton_del_correo(api, cliente_web, s, buzon, monkeypatch):
+    from app import contab, lectura, tareas
+    from app.models import DocumentoPendiente
+    llamadas = []
+    monkeypatch.setattr(tareas, "leer_aparte", lambda: llamadas.append(1))
+    contab.set_config(s, "claude_tope", "0")
+    s.commit()
+    buzon.llega(_correo(("a.png", _imagen())))
+    pagina = cliente_web.post("/adjuntar/correo", follow_redirects=True).text
+    assert "Llegó un soporte que usted envió. Claude lo está leyendo" in pagina and llamadas == [1]
+    cliente_web.post("/adjuntar/correo")
+    assert llamadas == [1, 1]  # vuelve a intentar lo que quedó de antes
+    assert lectura.leer_cola(s) == 0 and api.recibidas == []
+    s.expire_all()
+    assert "tope" in s.query(DocumentoPendiente).one().mensaje
+
+
+def test_comprobante_de_transferencia(s):
+    from app import lectura
+    form, avisos = lectura.formulario(s, _datos(tipo="comprobante_de_pago"))
+    assert form["tipo_soporte"] == "OT" and any("no la factura" in a for a in avisos)

@@ -43,15 +43,16 @@
   {% if escaneado and p.motivo == 'error' %}{% set m = ('adv', 'Falta decir qué es') %}{% endif %}
   <section class="documento" id="doc-{{ p.id }}">
     <div class="ficha">
-      <div><b>{{ nombres[p.tipo] }}</b> <span class="etiqueta {{ m[0] }}">{{ m[1] }}</span>
+      <div><b>{{ 'Soporte de gasto' if p.motivo in ('por_leer', 'leido') else nombres[p.tipo] }}</b> <span class="etiqueta {{ m[0] }}">{{ m[1] }}</span>
         <p>{{ p.mensaje }}</p>
-        {% if escaneado and not p.lectura %}<p class="nota">{% if lectura_activa and p.id in legibles %}Si es el soporte de un gasto, Claude puede leerlo y dejarle el formulario lleno; el documento se envía a Anthropic.{% elif lectura_activa %}Este tipo de archivo no se puede leer con Claude: guárdelo como JPG o PDF, o registre el gasto a mano.{% else %}Si es el soporte de un gasto (cuenta de cobro, recibo o tiquete), regístrelo con el documento al lado. Claude puede llenar los datos por usted: <a href="/configuracion/#claude">actívelo en Configuración</a>.{% endif %}</p>{% endif %}
+        {% if p.motivo == 'por_leer' and lectura_activa %}<p class="nota">{{ 'Claude lee lo que usted envía a su correo. Esta página se actualiza sola.' if leyendo else 'Claude lo leerá en la próxima revisión del correo. También puede leerlo ya.' }}</p>
+        {% elif escaneado and not p.lectura %}<p class="nota">{% if lectura_activa and p.id in legibles %}Si es el soporte de un gasto, Claude puede leerlo y dejarle el formulario lleno; el documento se envía a Anthropic.{% elif lectura_activa %}Este tipo de archivo no se puede leer con Claude: guárdelo como JPG o PDF, o registre el gasto a mano.{% else %}Si es el soporte de un gasto (cuenta de cobro, recibo o tiquete), regístrelo con el documento al lado. Claude puede llenar los datos por usted: <a href="/configuracion/#claude">actívelo en Configuración</a>.{% endif %}</p>{% endif %}
         <p class="nota">{% if p.archivo %}<a href="/archivo/{{ p.archivo }}" target="_blank">{{ clip() }} {{ p.nombre }}</a>{% else %}{{ p.nombre }}{% endif %} · {{ origenes[p.origen] }} el {{ p.creado|fecha }}</p></div>
       <div class="acciones-doc">
         {% if p.motivo == 'por_confirmar' and p.tipo == 'pila' %}<a class="btn primario" href="/pila/?doc={{ p.id }}">Revisar y registrar</a>
         {% elif p.motivo == 'por_confirmar' and p.tipo == '2593' %}<a class="btn primario" href="/impuestos/recibos?doc={{ p.id }}">Revisar y registrar</a>
         {% elif p.motivo == 'eliminado' %}<form method="post" action="/adjuntar/{{ p.id }}"><button name="accion" value="reintentar">Registrarla de nuevo</button></form>
-        {% elif escaneado %}{% if not p.lectura and lectura_activa and p.id in legibles %}<form method="post" action="/adjuntar/{{ p.id }}"><button class="primario" name="accion" value="leer" data-espera="Leyendo… puede tardar un minuto">Leer con Claude</button></form>{% endif %}
+        {% elif escaneado %}{% if not p.lectura and lectura_activa and p.id in legibles and not (leyendo and p.motivo == 'por_leer') %}<form method="post" action="/adjuntar/{{ p.id }}"><button class="primario" name="accion" value="leer" data-espera="Leyendo… puede tardar un minuto">Leer con Claude</button></form>{% endif %}
         <a class="btn{{ ' primario' if p.motivo == 'leido' }}" href="/gastos/nuevo?doc={{ p.id }}">{{ 'Revisar y registrar' if p.motivo == 'leido' else 'Registrar gasto' }}</a>
         {% if p.motivo != 'leido' %}<a class="btn" href="/participacion/certificacion/nueva?doc={{ p.id }}">Es una certificación</a>{% endif %}
         {% elif p.motivo == 'por_confirmar' %}<a class="btn primario" href="/participacion/certificacion/nueva?doc={{ p.id }}">Reconocer el ingreso</a>
@@ -83,7 +84,9 @@
 {% endblock %}
 {% block scripts %}
 <script>
-const zona = document.getElementById('zona'), input = document.getElementById('archivos');
+{% if leyendo %}const recarga = setTimeout(() => { if (!input.files.length && !document.querySelector('dialog[open]') && !document.activeElement.matches('select, input')) location.reload(); }, 10000);  // Claude está leyendo lo que llegó por correo
+document.addEventListener('submit', () => clearTimeout(recarga));
+{% endif %}const zona = document.getElementById('zona'), input = document.getElementById('archivos');
 ['dragover','dragenter'].forEach(ev => zona.addEventListener(ev, e => { e.preventDefault(); zona.classList.add('sobre'); }));
 ['dragleave','drop'].forEach(ev => zona.addEventListener(ev, () => zona.classList.remove('sobre')));
 zona.addEventListener('drop', e => { e.preventDefault(); input.files = e.dataTransfer.files; mostrar(); });
