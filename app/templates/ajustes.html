@@ -116,6 +116,10 @@
       <div><label>Resumen mensual por correo</label><select name="resumen_mensual"><option value="no">No</option><option value="si" {{ 'selected' if v.resumen_mensual == 'si' }}>Sí, el primer día de cada mes</option></select></div>
       <div><label>Enviar el resumen a</label><input name="resumen_correo" value="{{ v.resumen_correo }}" placeholder="{{ v.empresa_email or 'mi correo' }}"></div>
     </div>
+    <div class="campos">
+      <div class="campo doble"><label>Correos desde los que usted envía soportes</label><input name="correo_soportes" value="{{ (v.correo_soportes or '').split()|join(', ') }}" placeholder="yo@miempresa.com, yo@gmail.com">
+        <p class="nota">Mande a este buzón una captura de pantalla, una foto o un PDF desde uno de esos correos. {% if claude.activa %}Claude lo lee solo y el gasto queda listo en <a href="/adjuntar">Adjuntar</a> para que usted lo confirme.{% else %}Queda en <a href="/adjuntar">Adjuntar</a>; para que Claude lo lea, <a href="#claude">active la lectura</a>.{% endif %} Solo cuenta si el mensaje va dirigido a este buzón y a nadie más.</p></div>
+    </div>
     <p class="nota">Con el correo configurado el programa también puede <b>enviar</b>: estados de cuenta y recordatorios de cobro a los clientes, propuestas de honorarios y el resumen mensual del despacho.</p>
     <div class="botonera"><button class="primario">Guardar</button>
       <button name="accion" value="probar_correo" data-espera="Probando…">Probar conexión</button>
@@ -129,7 +133,7 @@
   <h2>Lectura de soportes con Claude</h2>
   <p>{% if claude.activa %}<span class="etiqueta ok">Activa</span> Este mes: {{ claude.lecturas|plural('lectura') }}, cerca de US${{ '%.2f'|format(claude.usd) }}.{% else %}<span class="etiqueta Nota">Apagada</span> Funciona cuando guarde una clave.{% endif %}</p>
   <p class="nota">Lee cuentas de cobro, recibos, tiquetes y facturas sin XML, en PDF o foto, y deja el gasto diligenciado para que usted lo confirme. Se paga por uso con una cuenta de <b>Claude Console</b> (<code>platform.claude.com</code>), aparte de la suscripción a Claude.</p>
-  <p class="nota"><b>Qué se envía:</b> solo el documento en el que usted pulse <b>Leer con Claude</b>, completo, y los nombres de sus categorías de gasto. Va a Anthropic, que lo conserva 30 días. No lo use con documentos que tengan información reservada de sus clientes.</p>
+  <p class="nota"><b>Qué se envía:</b> el documento en el que usted pulse <b>Leer con Claude</b> y los que usted mismo mande a su buzón desde los correos que autorice en <a href="#correo">Correo</a>, completos, y los nombres de sus categorías de gasto. Va a Anthropic, que lo conserva 30 días. No lo use con documentos que tengan información reservada de sus clientes.</p>
   <form method="post"><input type="hidden" name="accion" value="claude"><input type="hidden" name="seccion" value="claude">
     <div class="campos">
       <div class="campo doble"><label>Clave de la API</label><input type="password" name="clave_claude" autocomplete="new-password" placeholder="{{ 'Guardada (deje vacío para conservarla)' if claude.activa else 'sk-ant-…' }}">

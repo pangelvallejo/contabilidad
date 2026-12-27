@@ -3,7 +3,7 @@ import threading
 import time
 from datetime import datetime
 
-from . import correo, respaldo, vigilancia
+from . import correo, lectura, respaldo, vigilancia
 
 ESTADO = {"ultima_carpeta": None, "ultimo_correo": None, "ultimo_resumen": None, "errores": []}
 
@@ -38,6 +38,25 @@ def ciclo_correo(session_factory):
         _registrar_error(f"correo: {e}")
     finally:
         s.close()
+
+
+def ciclo_lectura(session_factory):
+    """Los soportes que el usuario mandó a su buzón."""
+    s = session_factory()
+    try:
+        lectura.leer_cola(s)
+    except Exception as e:  # noqa: BLE001
+        _registrar_error(f"lectura con Claude: {e}")
+    finally:
+        lectura.POR_EMPEZAR.clear()
+        s.close()
+
+
+def leer_aparte():
+    """Lo mismo, sin hacer esperar a la pantalla: cada lectura puede tardar un minuto."""
+    from .db import Session
+    lectura.POR_EMPEZAR.set()
+    threading.Thread(target=ciclo_lectura, args=(Session.session_factory,), daemon=True, name="lectura").start()
 
 
 def ciclo_respaldo(session_factory):
@@ -110,6 +129,7 @@ def iniciar(session_factory, minutos_carpeta=2, minutos_correo=15):
             ciclo_carpeta(session_factory)
             if ahora - ultimo_correo >= minutos_correo * 60:
                 ciclo_correo(session_factory)
+                ciclo_lectura(session_factory)
                 ultimo_correo = ahora
             if ahora - ultimo_respaldo >= 3600:
                 ciclo_respaldo(session_factory)

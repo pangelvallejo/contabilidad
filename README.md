@@ -186,8 +186,12 @@ Está apagada hasta que se guarde una clave en *Configuración → Lectura con C
 2. Pegue la clave en *Configuración → Lectura con Claude* y pulse *Guardar y probar*: lee un recibo inventado.
 3. En *Adjuntar documentos*, pulse *Leer con Claude* en el soporte. El gasto se registra solo cuando usted lo guarda.
 
-- **Qué se envía**: el documento en el que pulse el botón y los nombres de las categorías de gasto. Nada sale solo, ni
-  siquiera lo que llega por correo. Anthropic lo conserva 30 días.
+- **Qué se envía**: el documento en el que pulse el botón y los nombres de las categorías de gasto. Lo que otros manden a su
+  correo nunca sale solo. Anthropic lo conserva 30 días.
+- **Desde el celular**: en *Configuración → Correo*, escriba los correos desde los que usted envía soportes. Después mande a
+  su buzón una captura de pantalla, una foto (JPG) o un PDF: Claude lo lee en la siguiente revisión del correo y queda en
+  *Adjuntar documentos* para confirmarlo. Solo cuenta si usted lo envía a ese buzón y a nadie más; lo que
+  su correo reenvíe solo, por una regla, no se lee. Cada imagen es un documento aparte.
 - **Qué comprueba el programa**: que las cifras sumen, el dígito de verificación del NIT, la fecha, a nombre de quién está
   y si ya hay un gasto con ese número. Lo que no se leyó queda vacío. Lo que está en otra moneda no se convierte.
 - **Costo**: la pantalla muestra el gasto estimado del mes, y hay un tope mensual (10 dólares si no se cambia).
