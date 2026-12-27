@@ -1,6 +1,7 @@
 """Un gasto, un registro: unir la factura electrónica con el gasto que ya se había registrado (casi siempre desde el
 extracto del banco), deshacerlo, y revisar los pares que quedaron repetidos en versiones anteriores."""
 import json
+import re
 from collections import Counter
 from datetime import date, timedelta
 from decimal import Decimal
@@ -9,7 +10,7 @@ from sqlalchemy import or_
 from sqlalchemy.orm import aliased
 
 from . import archivos, bancos, bandeja, contab
-from .importacion import DIAS_POSIBLE, _guardar_adjuntos, buscar_posible, tercero_desde_parte
+from .importacion import DIAS_POSIBLE, _guardar_adjuntos, buscar_posible, normalizar, tercero_desde_parte
 from .models import Asiento, DocumentoPendiente, Gasto, MovimientoBanco, PagoGasto
 from .planeacion import borrar_depreciaciones, causar_depreciacion_de
 
@@ -194,6 +195,41 @@ def gasto_parecido(session, g):
                         (Gasto.tipo_soporte == "NC") == (g.tipo_soporte == "NC"),
                         or_(Gasto.categoria_id == g.categoria_id, Gasto.proveedor_id == (g.proveedor_id or 0)))
                 .order_by(Gasto.id).first())
+
+
+def _partir_numero(numero):
+    """(prefijo, consecutivo) para comparar: «No. 7», «007» y «Cuenta de cobro 7» son ("", "7"); «FE-0010» y «FE10» son
+    ("fe", "10"). Sin dígitos, como «S/N», no hay número."""
+    texto = re.sub(r"[^a-z0-9]+", " ", normalizar(re.sub(r"[º°ª]", " ", numero or "")))
+    texto = re.sub(r"\b(no|nro|num|numero|n|cuenta|cta|cc|de|cobro|factura|recibo|tiquete|electronica|venta)(?=\b|\d)", " ", texto)
+    m = re.fullmatch(r"(.*?)0*(\d+)", texto.replace(" ", ""))
+    return m.groups() if m else ("", "")
+
+
+def gasto_repetido(session, proveedor_id, numero, fecha, total, tipo_soporte):
+    """Un gasto que puede ser este mismo soporte: con ese número y proveedor, o por ese valor a pocos días y del mismo
+    proveedor (o sin proveedor, como los que salen del extracto)."""
+    buscado = _partir_numero(numero)
+
+    def puede_ser(g):
+        suyo = _partir_numero(g.numero)
+        if g.proveedor_id and g.proveedor_id != proveedor_id:
+            return bool(buscado[1]) and suyo == buscado  # al proveedor se le pudo leer mal el NIT
+        # Con otro consecutivo son dos cobros iguales, si ambos números son del proveedor: el de un gasto creado desde el
+        # extracto es la referencia del banco, y el de un documento soporte lo pone la firma
+        return not (g.proveedor_id and buscado[1] and suyo[1] and suyo[1] != buscado[1] and g.origen != "banco"
+                    and (g.tipo_soporte == "DS") == (tipo_soporte == "DS"))
+    with session.no_autoflush:
+        q = session.query(Gasto).filter((Gasto.tipo_soporte == "NC") == (tipo_soporte == "NC")).order_by(Gasto.id.desc())
+        if proveedor_id and buscado[1]:
+            igual = next((g for g in q.filter(Gasto.proveedor_id == proveedor_id) if _partir_numero(g.numero) == buscado), None)
+            if igual is not None:
+                return igual
+        if not total or not fecha:
+            return None
+        margen = timedelta(days=DIAS_POSIBLE)
+        cercanos = q.filter(Gasto.total == total, Gasto.fecha.between(fecha - margen, fecha + margen)).all()
+        return min(filter(puede_ser, cercanos), key=lambda g: abs((g.fecha - fecha).days), default=None)
 
 
 # ------------------------------------------------------------------ pares ya registrados

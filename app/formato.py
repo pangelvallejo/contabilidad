@@ -175,6 +175,7 @@ CAMPOS_LEGIBLES = {
     "iva_arrastre_saldo_favor": "Saldo a favor de IVA", "acceso_red": "Acceso desde la red",
     "clave_acceso": "Contraseña de acceso", "actualizaciones_repo": "Repositorio de actualizaciones",
     "github_token": "Token de GitHub", "ica_por_mil": "ICA por mil", "socio_tercero_id": "Socio que paga gastos",
+    "claude_tope": "Tope mensual de lecturas con Claude (US$)", "correo_pdf": "Conservar los PDF del correo sin XML",
     "dia_civico_dian": "Día cívico de abril no hábil para la DIAN", "norma": "Norma",
     # nómina
     "ajustada": "Ajustada a mano", "salario_integral": "Salario integral", "fecha_de_pago": "Fecha de pago",

@@ -103,8 +103,9 @@ pruebas, construye el paquete portable con Windows y lo adjunta al lanzamiento
    Confírmelas en *Revisar importados*. Si el pago ya estaba registrado desde el extracto, la factura queda en
    *Adjuntar documentos* para completarlo sin duplicarlo; los repetidos de antes se unen en *Gastos → Buscar gastos
    repetidos*. Cualquier otro documento (PILA, 2593, certificación, extracto) se sube en *Adjuntar documentos*.
-4. **Gasto sin factura electrónica** (taxi, parqueadero, cuenta de cobro) → *Registrar gasto* y adjunte
-   la foto. Para los que se repiten cada mes, márquelos como recurrentes o use *Duplicar*.
+4. **Gasto sin factura electrónica** (taxi, parqueadero, cuenta de cobro) → suba el PDF o la foto en *Adjuntar
+   documentos* y pulse *Registrar gasto*: el formulario abre con el documento al lado. Con la lectura de Claude activa,
+   *Leer con Claude* lo deja diligenciado para confirmarlo. Para los que se repiten cada mes, márquelos como recurrentes o use *Duplicar*.
 5. **Fin de mes** → importe el extracto en *Conciliación bancaria* y registre con un clic 4x1000 y
    comisiones. Cada línea propone lo que paga o cobra (nómina, factura, certificación, traslado entre sus bancos);
    *Aceptar las sugerencias seguras* muestra primero la lista. En *Bancos y saldos* vea cuánto hay en cada cuenta y el detalle de movimientos. Los
@@ -175,6 +176,25 @@ pruebas, construye el paquete portable con Windows y lo adjunta al lanzamiento
 Al actualizar desde una versión anterior no cambian los asientos, las nóminas ni los recibos ya registrados. Si hay
 contabilidad de años anteriores a 2026, esos años siguen con la UVT que se venía usando, con un aviso, hasta que acepte la
 correcta en *Valores de <año>*.
+
+## Lectura de soportes con Claude (opcional)
+
+Está apagada hasta que se guarde una clave en *Configuración → Lectura con Claude*.
+
+1. Cree una cuenta en Claude Console (`platform.claude.com`), cargue saldo y cree una clave de API. Se paga por uso,
+   aparte de la suscripción a Claude.
+2. Pegue la clave en *Configuración → Lectura con Claude* y pulse *Guardar y probar*: lee un recibo inventado.
+3. En *Adjuntar documentos*, pulse *Leer con Claude* en el soporte. El gasto se registra solo cuando usted lo guarda.
+
+- **Qué se envía**: el documento en el que pulse el botón y los nombres de las categorías de gasto. Nada sale solo, ni
+  siquiera lo que llega por correo. Anthropic lo conserva 30 días.
+- **Qué comprueba el programa**: que las cifras sumen, el dígito de verificación del NIT, la fecha, a nombre de quién está
+  y si ya hay un gasto con ese número. Lo que no se leyó queda vacío. Lo que está en otra moneda no se convierte.
+- **Costo**: la pantalla muestra el gasto estimado del mes, y hay un tope mensual (10 dólares si no se cambia).
+- **La clave** queda en `clave_claude.txt`, en la carpeta de datos, y no va en los respaldos: al cambiar de computador hay
+  que escribirla de nuevo.
+- Con *PDF que lleguen sin XML* (*Configuración → Correo*) también se conservan en *Adjuntar documentos* los PDF del buzón
+  que no traen factura electrónica.
 
 ## Informes y gestión
 

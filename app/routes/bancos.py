@@ -135,8 +135,8 @@ def _aplicar_accion(s, mov, accion):
     if accion == "pendiente":
         otras = (s.query(MovimientoBanco).filter_by(origen_tipo="asiento", origen_id=mov.origen_id)
                  .filter(MovimientoBanco.id != mov.id).all() if mov.origen_tipo == "asiento" and mov.creado_aqui else [])
-        bancos.deshacer(s, mov)
-        return "Movimiento devuelto a pendiente." + (
+        devueltos = bancos.deshacer(s, mov)
+        return "Movimiento devuelto a pendiente." + (" El documento del gasto volvió a Adjuntar." if devueltos else "") + (
             f" Era un traslado: también quedó pendiente su línea en {otras[0].banco.nombre}." if otras else "")
     if mov.estado != "pendiente":
         raise ValueError("La línea ya fue conciliada o ignorada; use 'Deshacer' primero.")

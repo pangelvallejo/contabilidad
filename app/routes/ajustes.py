@@ -7,11 +7,11 @@ from sqlalchemy import or_
 
 from pathlib import Path
 
-from .. import calendario, config, contab, correo, impuestos, nomina, parametros, respaldo, sistema, vigilancia
+from .. import calendario, config, contab, correo, impuestos, lectura, nomina, parametros, respaldo, sistema, vigilancia
 from ..tareas import ESTADO
 from ..db import Session
 from ..models import Banco, CategoriaGasto, Cuenta, Empleado, Gasto, Tercero
-from ..formato import pesos
+from ..formato import leer_pesos, pesos
 from . import a_pesos, avisar_correo, check, explicar
 
 bp = Blueprint("ajustes", __name__, url_prefix="/configuracion")
@@ -21,7 +21,7 @@ CAMPOS_EMPRESA = ["empresa_nombre", "empresa_nit", "empresa_dv", "empresa_direcc
                   "carpeta_respaldo", "respaldos_a_conservar", "periodo_bloqueado_hasta", "carpeta_vigilada",
                   "correo_servidor", "correo_usuario", "correo_clave", "correo_carpeta", "correo_dias", "correo_filtro",
                   "iva_arrastre_saldo_favor", "acceso_red", "clave_acceso", "actualizaciones_repo", "github_token",
-                  "correo_smtp", "correo_copia", "resumen_mensual", "resumen_correo", "ica_por_mil",
+                  "correo_smtp", "correo_copia", "correo_pdf", "resumen_mensual", "resumen_correo", "ica_por_mil",
                   "socio_tercero_id"]
 
 
@@ -182,6 +182,32 @@ def inicio():
                 flash("No había archivos nuevos en la carpeta vigilada (o la carpeta no existe).", "info")
             for archivo, ok, msg in res:
                 flash(f"{archivo}: {msg}", "ok" if ok else "error")
+        elif accion in ("claude", "probar_claude"):
+            anterior, nueva = lectura.clave(), request.form.get("clave_claude", "").strip()
+            try:
+                if "claude_tope" in request.form:
+                    limite = leer_pesos(request.form["claude_tope"])
+                    if limite <= 0:
+                        raise ValueError("El tope mensual debe ser mayor que cero.")
+                    contab.set_config(s, "claude_tope", str(limite))
+                if nueva:
+                    lectura.guardar_clave(nueva)
+                s.commit()
+                flash(lectura.probar(s) if accion == "probar_claude" else "Datos guardados.", "ok")
+            except lectura.ClaveRechazada as e:
+                s.rollback()
+                if nueva and anterior:
+                    lectura.guardar_clave(anterior)
+                elif nueva:
+                    lectura.quitar_clave()
+                flash(f"No se pudo: {explicar(e)}" + ((" Se conservó la clave anterior." if anterior else
+                                                       " La clave no se guardó.") if nueva else ""), "error")
+            except Exception as e:  # noqa: BLE001
+                s.rollback()
+                flash(f"No se pudo: {explicar(e)}", "error")
+        elif accion == "quitar_claude":
+            lectura.quitar_clave()
+            flash("La clave se borró de este computador. Para anularla del todo, elimínela también en Claude Console.", "ok")
         elif accion == "restaurar":
             try:
                 archivo = request.files.get("archivo_respaldo")
@@ -250,6 +276,7 @@ def inicio():
                            cuentas_gasto=s.query(Cuenta).filter(Cuenta.movimiento.is_(True),
                                                                  or_(Cuenta.codigo.like("5%"),
                                                                      Cuenta.codigo.like("15%"))).order_by(Cuenta.codigo).all(),
+                           claude={"activa": lectura.activa(), "tope": lectura.tope(s), **lectura.uso(s)},
                            carpeta_respaldo=respaldo.carpeta_destino(s), datos_dir=config.DATOS_DIR, uvts=uvts,
                            terceros=s.query(Tercero).order_by(Tercero.nombre).all(),
                            estado_tareas=ESTADO, version=sistema.version_actual(), ip_local=sistema.ip_local(),

@@ -2,7 +2,7 @@
 
 Funciona con Gmail usando una "contraseña de aplicación" (requiere verificación en dos pasos) y con
 cualquier proveedor IMAP. Se importan los adjuntos .zip y .xml; un PDF sin XML solo se recibe si es una
-planilla PILA o un 2593, y queda por confirmar. Cada mensaje se procesa una sola vez, y lo que no se pudo registrar
+planilla PILA o un 2593, y queda por confirmar; los demás, solo si se activa en Configuración. Cada mensaje se procesa una sola vez, y lo que no se pudo registrar
 queda en la bandeja de Adjuntar.
 """
 import email
@@ -265,8 +265,9 @@ def _procesar(session, mid, crudo, res):
     for nombre, contenido in _adjuntos(msg):
         resultados += importar_archivo(session, nombre, contenido, origen="correo", confirmar=False,
                                        ya_registrados=ya_registrados)
+    todos = contab.config(session, "correo_pdf", "no") == "si"
     for nombre, contenido, c in pdfs:
-        if c.tipo in ("pila", "2593"):
+        if todos or c.tipo in ("pila", "2593"):
             resultados += bandeja.registrar(session, c, nombre, contenido, "correo")
         else:
             lineas.append(f"NO {nombre}: PDF sin XML que no es una planilla PILA ni un 2593; no se guardó.")
