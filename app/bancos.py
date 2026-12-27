@@ -416,7 +416,8 @@ def fecha_documento(session, mov):
 
 def deshacer(session, mov: MovimientoBanco):
     """Devuelve la línea a pendiente. Si el documento vinculado lo creó la conciliación, lo elimina también (en un
-    traslado, soltando la línea del otro banco); si solo le cambió el banco a un gasto, le devuelve el que tenía."""
+    traslado, soltando la línea del otro banco); si solo le cambió el banco a un gasto, le devuelve el que tenía. Devuelve
+    cuántos documentos del gasto eliminado volvieron a Adjuntar."""
     from . import contab
     from .models import Gasto
     tipo, oid, creado, cuenta = mov.origen_tipo, mov.origen_id, mov.creado_aqui, mov.cuenta_anterior
@@ -438,7 +439,11 @@ def deshacer(session, mov: MovimientoBanco):
                 liberar(session, "pagogasto", p.id)
                 contab.borrar_asientos(session, f"pagogasto:{p.id}")
             contab.borrar_asientos(session, f"gasto:{g.id}")
+            rutas = [g.soporte_archivo, *g.soportes_extra]
             session.delete(g)
+            session.flush()
+            from .bandeja import devolver
+            return devolver(session, rutas)
     elif tipo == "recaudo":
         r = session.get(Recaudo, oid)
         if r is not None:

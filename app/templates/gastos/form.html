@@ -10,7 +10,7 @@
       {% elif g.forma_pago == 'credito' and g.saldo > 0 %}<span class="etiqueta adv">por pagar {{ g.saldo|pesos }}</span>
       {% else %}<span class="etiqueta ok">pagado</span>{% endif %}
       {% if not g.xml_archivo and not g.soporte_archivo %}<span class="etiqueta Nota">sin soporte</span>{% endif %}
-      {% else %}Para gastos sin XML: cuentas de cobro, recibos, tiquetes, peajes, o facturas que no le llegaron por correo.{% endif %}</p></div>
+      {% else %}Para gastos sin XML: cuentas de cobro, recibos, tiquetes, peajes, o facturas que no le llegaron por correo.{% if not adjunto %} Si tiene el PDF o la foto, <a href="/adjuntar">adjúntelo</a> y regístrelo con el documento al lado.{% endif %}{% endif %}</p></div>
   {% if g %}<div class="acciones">
     {% if g.xml_archivo %}<a class="btn" href="/archivo/{{ g.xml_archivo }}" target="_blank">{{ descargar() }}XML</a>{% endif %}
     {% if g.soporte_archivo %}<a class="btn" href="/archivo/{{ g.soporte_archivo }}" target="_blank">{{ clip() }}Soporte</a>{% endif %}
@@ -26,17 +26,32 @@
 
 {% macro val(campo, defecto='') -%}{{ (form.get(campo) if form.get(campo) is not none else (g[campo] if g and g[campo] is not none else defecto))|entrada }}{%- endmacro %}
 
-<form class="tarjeta form-gasto" method="post" enctype="multipart/form-data">
+{% if adjunto %}{% set es_foto = (adjunto.nombre|lower).endswith(('.png', '.jpg', '.jpeg', '.webp')) %}
+{% if leido %}<div class="mensaje {{ 'adv' if avisos else 'info' }}" id="avisos-lectura"><b>Claude leyó este documento. Compare cada dato antes de guardar.</b>{% if avisos %}<ul>{% for a in avisos %}<li>{{ a }}</li>{% endfor %}</ul>{% endif %}</div>{% endif %}
+{% endif %}
+{% if parecido %}{# fuera del formulario: Enter en un campo debe guardar, no unir #}
+<form method="post" class="mensaje adv" id="parecido"><b>Puede que este gasto ya esté registrado:</b>
+  <a href="/gastos/{{ parecido.id }}" target="_blank">{{ parecido.categoria.nombre }}{{ ' No. ' ~ parecido.numero if parecido.numero }}, del {{ parecido.fecha|fecha }}{{ ', a ' ~ parecido.proveedor.nombre if parecido.proveedor else ', sin proveedor' }}, por {{ parecido.total|pesos }}</a>.
+  <div class="opciones"><label class="check"><input type="checkbox" name="otro_gasto" value="1" form="form-gasto"> Es otro gasto</label>
+  {% if adjunto %}<button name="unir_a" value="{{ parecido.id }}">Es el mismo: agregarle este documento</button>{% endif %}</div></form>
+{% endif %}
+{% if adjunto %}<div class="con-documento">
+<aside class="tarjeta visor"><div class="visor-titulo"><a href="/archivo/{{ adjunto.archivo }}" target="_blank" title="Abrir en otra pestaña">{{ clip() }} {{ adjunto.nombre }}</a></div>
+  {% if es_foto %}<img src="/archivo/{{ adjunto.archivo }}" alt="Soporte {{ adjunto.nombre }}">
+  {% elif (adjunto.nombre|lower).endswith('.pdf') %}<iframe src="/archivo/{{ adjunto.archivo }}#view=FitH" title="Soporte {{ adjunto.nombre }}"></iframe>
+  {% else %}<p class="nota">Este archivo no se puede mostrar aquí. Ábralo con el enlace.</p>{% endif %}</aside>
+{% endif %}
+<form class="tarjeta form-gasto" id="form-gasto" method="post" enctype="multipart/form-data">
   <fieldset class="seccion">
     <legend>Documento</legend>
     <div><label>Tipo de soporte</label><select name="tipo_soporte">
       {% for k, n in tipos.items() %}<option value="{{ k }}" {{ 'selected' if (g and g.tipo_soporte == k) or form.get('tipo_soporte') == k }}>{{ n }}</option>{% endfor %}</select></div>
     <div><label>Número</label><input name="numero" value="{{ val('numero') }}"></div>
-    <div><label>Fecha</label><input type="date" name="fecha" value="{{ g.fecha.isoformat() if g else (form.get('fecha') or hoy.isoformat()) }}" required></div>
+    <div><label>Fecha</label><input type="date" name="fecha" value="{{ g.fecha.isoformat() if g else (form.get('fecha') or ('' if leido else hoy.isoformat())) }}" required></div>
     <div><label>CUFE (opcional)</label><input name="cufe" value="{{ val('cufe') }}"></div>
     <div class="campo ancho" id="ref-nc" style="display:none"><label>Factura del proveedor que afecta la nota crédito</label>
       <select name="referencia_id"><option value="">— sin asociar —</option>
-      {% for f in facturas_proveedor %}<option value="{{ f.id }}" {{ 'selected' if g and g.referencia_id == f.id }}>{{ f.numero or '—' }} · {{ f.proveedor.nombre if f.proveedor else '' }} · {{ f.fecha|fecha }} · {{ f.total|pesos }}</option>{% endfor %}</select></div>
+      {% for f in facturas_proveedor %}<option value="{{ f.id }}" {{ 'selected' if form.get('referencia_id') == f.id|string or (g and g.referencia_id == f.id) }}>{{ f.numero or '—' }} · {{ f.proveedor.nombre if f.proveedor else '' }} · {{ f.fecha|fecha }} · {{ f.total|pesos }}</option>{% endfor %}</select></div>
   </fieldset>
 
   <fieldset class="seccion">
@@ -50,8 +65,8 @@
     <div class="medio"><label>Categoría</label><select name="categoria_id" id="categoria" required>
       {% for c in categorias %}<option value="{{ c.id }}" data-desc="{{ 1 if c.iva_descontable_def else 0 }}" {{ 'selected' if (form.get('categoria_id') == c.id|string) or (not form.get('categoria_id') and g and g.categoria_id == c.id) }}>{{ c.nombre }} ({{ c.cuenta }})</option>{% endfor %}</select></div>
     <div id="nuevo-prov" class="campo ancho nuevo-prov" style="display:none">
-      <div><label>Tipo documento</label><select name="nuevo_tipo_doc"><option value="31">NIT</option><option value="13">Cédula</option></select></div>
-      <div><label>NIT / cédula (sin DV)</label><input name="nuevo_nit" value="{{ form.get('nuevo_nit', '') }}"></div>
+      <div><label>Tipo documento</label><select name="nuevo_tipo_doc">{% for k, n in (('31', 'NIT'), ('13', 'Cédula'), ('42', 'Documento del exterior')) %}<option value="{{ k }}" {{ 'selected' if form.get('nuevo_tipo_doc') == k }}>{{ n }}</option>{% endfor %}</select></div>
+      <div><label>NIT / cédula</label><input name="nuevo_nit" value="{{ form.get('nuevo_nit', '') }}"></div>
       <div class="medio"><label>Nombre o razón social</label><input name="nuevo_nombre" value="{{ form.get('nuevo_nombre', '') }}"></div>
     </div>
     <div class="campo ancho"><label>Descripción</label><input name="descripcion" value="{{ val('descripcion') }}"></div>
@@ -86,19 +101,19 @@
 
   <fieldset class="seccion">
     <legend>Soporte</legend>
-    <div class="medio"><label>Soporte (PDF o foto){% if g and g.soporte_archivo %} · <a href="/archivo/{{ g.soporte_archivo }}" target="_blank">ver el actual</a>{% endif %}</label><input type="file" name="soporte" accept=".pdf,.png,.jpg,.jpeg,.heic,.webp,.xml"></div>
+    <div class="medio"><label>{{ 'Otro soporte (el recibido ya queda unido al gasto)' if adjunto else 'Soporte (PDF o foto)' }}{% if g and g.soporte_archivo %} · <a href="/archivo/{{ g.soporte_archivo }}" target="_blank">ver el actual</a>{% endif %}</label><input type="file" name="soporte" accept=".pdf,.png,.jpg,.jpeg,.heic,.webp,.xml"></div>
     <div class="medio"><label>Notas</label><textarea name="notas" rows="2">{{ val('notas') }}</textarea></div>
     <div class="campo ancho"><label class="check"><input type="checkbox" name="recurrente" {{ 'checked' if (form.get('recurrente') if form else (g.recurrente if g else false)) }}> Gasto mensual recurrente (arriendo, internet, software…): el tablero avisará si en un mes no se ha registrado</label></div>
   </fieldset>
 
-  {% if parecido %}<div class="mensaje adv"><label class="check"><input type="checkbox" name="otro_gasto" value="1"> <span>Es otro gasto, distinto del <a href="/gastos/{{ parecido.id }}" target="_blank">{{ 'registrado a ' ~ parecido.proveedor.nombre if parecido.proveedor else 'ya registrado' }}</a> ese mismo día por {{ parecido.total|pesos }}</span></label></div>{% endif %}
   <div class="botonera fija">
     <button class="primario" name="accion" value="guardar">{{ 'Guardar cambios' if g else 'Guardar' }}</button>
-    {% if not g %}<button name="otro" value="1">Guardar y registrar otro</button>{% endif %}
-    <a class="btn" href="/gastos{{ '?anio=' ~ g.fecha.year if g }}">Cancelar</a>
+    {% if not g and not adjunto %}<button name="otro" value="1">Guardar y registrar otro</button>{% endif %}
+    <a class="btn" href="{{ '/adjuntar#bandeja' if adjunto else '/gastos' ~ ('?anio=' ~ g.fecha.year if g else '') }}">Cancelar</a>
     {% if g %}<button class="peligro" name="accion" value="eliminar" data-confirmar="¿Eliminar este gasto y su contabilidad?">Eliminar</button>{% endif %}
   </div>
 </form>
+{% if adjunto %}</div>{% endif %}
 
 {% if g and g.forma_pago == 'credito' and g.tipo_soporte != 'NC' %}
 {% set nombres_pago = dict(opciones_pago) %}
@@ -147,7 +162,7 @@ const prov = document.getElementById('proveedor'), np = document.getElementById(
 const mostrarNuevo = () => np.style.display = prov.value === 'nuevo' ? '' : 'none';
 prov.addEventListener('change', mostrarNuevo); mostrarNuevo();
 const cat = document.getElementById('categoria'), desc = document.getElementById('desc');
-cat.addEventListener('change', () => { actVida(); {% if not g %}desc.checked = cat.selectedOptions[0].dataset.desc === '1';{% endif %} });
+cat.addEventListener('change', () => { actVida(); {% if leido %}if (cat.selectedOptions[0].dataset.desc !== '1') desc.checked = false;{% elif not g %}desc.checked = cat.selectedOptions[0].dataset.desc === '1';{% endif %} });
 actVida();
 </script>
 {% endblock %}

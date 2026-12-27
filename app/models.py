@@ -894,13 +894,14 @@ class DocumentoPendiente(Base):
     archivo: Mapped[str | None] = mapped_column(String(250))  # vacío solo en los avisos del correo
     clave: Mapped[str] = mapped_column(String(120), default="")  # CUFE, número de planilla o de formulario
     huella: Mapped[str] = mapped_column(String(64))  # sha1 del contenido
-    motivo: Mapped[str] = mapped_column(String(20))  # posible_duplicado | bloqueado | ajeno | error | por_confirmar | elegir_banco
+    motivo: Mapped[str] = mapped_column(String(20))  # posible_duplicado | bloqueado | ajeno | error | por_confirmar | elegir_banco | leido
     mensaje: Mapped[str | None] = mapped_column(Text)
     gasto_id: Mapped[int | None] = mapped_column(ForeignKey("gastos.id", ondelete="SET NULL"))  # gasto que parece ser el mismo
     origen: Mapped[str] = mapped_column(String(10), default="manual")  # manual | correo | carpeta
     estado: Mapped[str] = mapped_column(String(12), default="pendiente", index=True)  # pendiente | resuelto | descartado
     creado: Mapped[datetime] = mapped_column(DateTime, default=datetime.now)
     ya_registrados: Mapped[str | None] = mapped_column(Text)  # del correo por volver a leer: lo que sí se registró antes
+    lectura: Mapped[str | None] = mapped_column(Text)  # JSON: lo que leyó Claude en el soporte de un gasto
 
 
 class Bitacora(Base):

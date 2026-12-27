@@ -1,16 +1,18 @@
 """Gastos, IVA descontable y cuentas por pagar."""
+import re
 from datetime import date
 from itertools import groupby
 
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 
-from .. import archivos, bancos, contab, duplicados, exportar, importacion, planeacion
+from .. import archivos, bancos, bandeja, contab, duplicados, exportar, importacion, lectura, planeacion
 from sqlalchemy.orm import selectinload
 
 from ..db import Session
+from ..dian_xml import digito_verificacion
 from ..formato import MESES
-from ..models import (CERO, TIPOS_SOPORTE, Asiento, Asunto, Banco, CategoriaGasto, Cuenta, Gasto, PagoGasto,
-                      Tercero)
+from ..models import (CERO, TIPOS_SOPORTE, Asiento, Asunto, Banco, CategoriaGasto, Cuenta, DocumentoPendiente, Gasto,
+                      PagoGasto, Tercero)
 from . import XLSX, anio_arg, check, descargar, dinero, entero_requerido, explicar, fecha_arg, paginar_lista
 
 bp = Blueprint("gastos", __name__)
@@ -135,14 +137,28 @@ def _proveedor_desde_form(s):
         nombre = request.form.get("nuevo_nombre", "").strip()
         if not nit or not nombre:
             raise ValueError("Para crear el proveedor indique NIT/cédula y nombre.")
-        t = s.query(Tercero).filter_by(nit=nit).one_or_none()
+        tipo, dv = request.form.get("nuevo_tipo_doc", "31"), ""
+        t = s.query(Tercero).filter_by(nit=nit).first()
+        # Con puntos, guion o dígito de verificación es el mismo NIT. Con letras u otra forma (98-7654321) se deja como está
+        if t is None and tipo != "42" and re.fullmatch(r"(nit|c\.?c\.?)?[\s:.]*\d[\d.,'’\s]*([-–—]\s*\d)?", nit, re.I):
+            limpio, dv = lectura.separar_documento(nit, tipo == "13")
+            if dv and digito_verificacion(limpio) != dv:
+                raise ValueError(f"El dígito de verificación no corresponde al NIT {limpio}.")
+            nit = limpio or nit
+        t = t or importacion.buscar_tercero(s, nit)
         if t is None:
-            t = Tercero(nit=nit, nombre=nombre, tipo_doc=request.form.get("nuevo_tipo_doc", "31"))
+            t = Tercero(nit=nit, nombre=nombre, tipo_doc=tipo, dv=dv if tipo == "31" and dv else None)
             s.add(t)
         t.es_proveedor = True
         s.flush()
         return t.id
-    return int(pid) if pid else None
+    if not pid:
+        return None
+    t = s.get(Tercero, int(pid))
+    if t is None:
+        raise ValueError("El proveedor indicado no existe.")
+    t.es_proveedor = True  # pudo estar registrado solo como cliente o empleado
+    return t.id
 
 
 def _cuenta_de_pago(s, codigo):
@@ -171,11 +187,12 @@ def _validar_factura_con_nc(g):
 
 
 def _llenar_gasto(s, g):
+    antes = (g.tipo_soporte, g.referencia_id, g.iva, g.iva_descontable) if g.id else None
     g.tipo_soporte = request.form.get("tipo_soporte", "FE")
     if g.tipo_soporte not in TIPOS_SOPORTE:
         raise ValueError("Tipo de soporte no válido.")
     g.numero = request.form.get("numero", "").strip() or None
-    g.cufe = request.form.get("cufe", "").strip() or None
+    g.cufe = re.sub(r"\s+", "", request.form.get("cufe", "")).lower() or None
     g.fecha = fecha_arg("fecha", date.today())
     g.vencimiento = fecha_arg("vencimiento")
     g.proveedor_id = _proveedor_desde_form(s)
@@ -200,6 +217,12 @@ def _llenar_gasto(s, g):
         if ref is not None:
             # A crédito si cabe en lo pendiente (rebaja la cuenta por pagar); si no, reintegro al banco
             g.forma_pago = g.forma_pago_nota_credito(ref, g.forma_pago)
+            # Al editar, solo si cambió algo del IVA: una nota crédito de un bimestre declarado se debe poder anotar
+            if g.iva and ref.iva and g.iva_descontable != ref.iva_descontable and (
+                    antes != ("NC", ref.id, g.iva, g.iva_descontable)):
+                g.iva_descontable = ref.iva_descontable  # reversa lo que se descontó en la factura, ni más ni menos
+                flash("El IVA de la nota crédito quedó como el de su factura: "
+                      + ("descontable." if ref.iva_descontable else "no descontable."), "info")
         g.referencia = ref
     else:
         g.referencia = None  # solo una NC afecta una factura: si dejó de serlo, la factura recupera su saldo
@@ -221,22 +244,47 @@ def _llenar_gasto(s, g):
               "documento soporte. Cambie el tipo de soporte si tiene la factura.", "advertencia")
     soporte = archivos.guardar_upload("gastos", request.files.get("soporte"))
     if soporte:
-        g.soporte_archivo = soporte
+        anterior, g.soporte_archivo = g.soporte_archivo, soporte
+        if anterior and s.query(DocumentoPendiente).filter_by(archivo=anterior).first() is not None:
+            g.agregar_soportes(anterior)  # el recibido en Adjuntar no se pierde
 
 
 @bp.route("/gastos/nuevo", methods=["GET", "POST"])
 def nuevo():
     s = Session()
     parecido = None
-    if request.method == "POST":
+    # Soporte recibido en Adjuntar: el formulario abre con el documento al lado y, si Claude lo leyó, con sus datos
+    doc = request.args.get("doc", type=int)
+    adjunto = _soporte_recibido(s, doc)
+    if doc and adjunto is None:
+        flash("Ese documento ya se registró o se descartó.", "info")
+        return redirect(url_for("adjuntar.inicio"))
+    if adjunto is not None and request.form.get("unir_a"):
+        g = s.get(Gasto, request.form.get("unir_a", type=int) or 0)
+        if g is not None:
+            g.agregar_soportes(adjunto.archivo)
+            adjunto.estado = "resuelto"
+            s.commit()
+            flash("El documento quedó como soporte de este gasto. Complete el proveedor y el número si faltan.", "ok")
+            return redirect(url_for("gastos.detalle", id=g.id))
+        flash("Ese gasto ya no existe.", "error")
+    elif request.method == "POST":
         try:
             g = Gasto(origen="manual")
             _llenar_gasto(s, g)
+            if adjunto is not None:
+                if g.soporte_archivo:  # eligió otro archivo: el recibido no se pierde
+                    g.agregar_soportes(adjunto.archivo)
+                else:
+                    g.soporte_archivo = adjunto.archivo
+                adjunto.estado = "resuelto"  # en la misma transacción del gasto
             contab.verificar_periodo(s, g.fecha)  # también para gastos en cero, que no generan asiento
             igual = None if check("otro_gasto") else duplicados.gasto_parecido(s, g)
+            if igual is None and adjunto is not None and not check("otro_gasto"):
+                igual = duplicados.gasto_repetido(s, g.proveedor_id, g.numero, g.fecha, g.total, g.tipo_soporte)
             if igual is not None:
                 parecido = igual.id
-                raise ValueError("ya hay un gasto de esa fecha por el mismo valor. Si es otro, marque «Es otro gasto» y "
+                raise ValueError("puede que este gasto ya esté registrado. Si es otro, marque «Es otro gasto» y "
                                  "guarde de nuevo (si había elegido un soporte, vuelva a elegirlo).")
             s.add(g)
             s.flush()
@@ -244,13 +292,22 @@ def nuevo():
             contab.contabilizar_gasto(s, g)
             s.commit()
             flash("Gasto registrado.", "ok")
+            if doc:
+                return redirect(url_for("adjuntar.inicio") + "#bandeja")
             if request.form.get("otro"):
                 return redirect(url_for("gastos.nuevo"))
             return redirect(url_for("gastos.lista"))
         except Exception as e:  # noqa: BLE001
             s.rollback()
             flash(f"No se pudo registrar: {explicar(e)}", "error")
-    form = request.form
+            adjunto = _soporte_recibido(s, doc)
+    form, avisos = request.form, []
+    datos = lectura.lectura_de(adjunto)
+    if datos:
+        leido, avisos = lectura.formulario(s, datos, _texto_de(s, adjunto))
+        if request.method == "GET":  # si algo falló al guardar, manda lo que escribió el usuario
+            form, igual = leido, lectura.repetido(s, datos, leido)
+            parecido = igual.id if igual is not None else None
     copiar = request.args.get("copiar", type=int)
     if request.method == "GET" and copiar:
         base = s.get(Gasto, copiar)
@@ -263,8 +320,30 @@ def nuevo():
                     "iva_descontable": "on" if base.iva_descontable else "", "forma_pago": base.forma_pago,
                     "cuenta_pago": base.cuenta_pago or "", "recurrente": "on" if base.recurrente else "",
                     "fecha": date.today().isoformat(), "notas": ""}
+    ctx = _contexto_form(s)
+    elegido = s.get(Tercero, int(form.get("proveedor_id"))) if (form.get("proveedor_id") or "").isdecimal() else None
+    if elegido is not None and elegido not in ctx["proveedores"]:
+        ctx["proveedores"].append(elegido)  # registrado solo como cliente o empleado: sin esto se guardaría sin proveedor
     return render_template("gastos/form.html", g=None, form=form, parecido=s.get(Gasto, parecido) if parecido else None,
-                           **_contexto_form(s))
+                           adjunto=adjunto, leido=bool(datos), avisos=avisos, **ctx)
+
+
+def _soporte_recibido(s, doc):
+    p = s.get(DocumentoPendiente, doc) if doc else None
+    return p if p is not None and p.tipo == "otro" and p.archivo and p.estado == "pendiente" else None
+
+
+def _texto_de(s, p):
+    """Texto del PDF de la bandeja; vacío si es una imagen o no se puede leer."""
+    from ..db import soltar_bloqueo
+    from ..recibos_dian import texto_pdf
+    if not p.archivo.lower().endswith(".pdf"):
+        return ""
+    soltar_bloqueo(s)
+    try:
+        return " ".join(texto_pdf(bandeja.leer(p)))
+    except (ValueError, OSError):
+        return ""
 
 
 @bp.route("/gastos/revisar", methods=["GET", "POST"])
@@ -358,9 +437,12 @@ def detalle(id):
                 contab.borrar_asientos(s, f"gasto:{g.id}")
                 for p in g.pagos:
                     contab.borrar_asientos(s, f"pagogasto:{p.id}")
+                rutas = [g.soporte_archivo, *g.soportes_extra]
                 s.delete(g)
+                s.flush()
+                devueltos = bandeja.devolver(s, rutas)
                 s.commit()
-                flash("Gasto eliminado.", "ok")
+                flash("Gasto eliminado." + (" Su documento volvió a Adjuntar, por resolver." if devueltos else ""), "ok")
                 return redirect(url_for("gastos.lista"))
             if accion == "separar":
                 duplicados.separar_factura(s, g)

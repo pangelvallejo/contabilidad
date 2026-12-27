@@ -10,7 +10,7 @@ from sqlalchemy import func, or_
 
 from . import archivos, bandeja, cartera, contab
 from .config import TARIFA_RETEIVA
-from .dian_xml import DocumentoDIAN, Parte, leer_archivo, nit_limpio
+from .dian_xml import DocumentoDIAN, Parte, digito_verificacion, leer_archivo, nit_limpio
 from .formato import pesos
 from .models import Banco, CategoriaGasto, DocumentoPendiente, DocumentoVenta, Gasto, LineaVenta, Tercero
 
@@ -50,9 +50,14 @@ def buscar_tercero(session, nit: str):
     t = session.query(Tercero).filter(limpio == nit).first()
     if t is not None:
         return t
+    es_nit = or_(Tercero.tipo_doc.is_(None), Tercero.tipo_doc.in_(("", "31")))
+    t = (session.query(Tercero)
+         .filter(Tercero.dv.isnot(None), Tercero.dv != "", limpio == nit + Tercero.dv, es_nit).first())
+    if t is not None or not (len(nit) == 9 and nit.isascii() and nit.isdecimal() and nit[0] in "89"):
+        return t
+    # Guardado con el DV en el número y sin llenar el campo del DV
     return (session.query(Tercero)
-            .filter(Tercero.dv.isnot(None), Tercero.dv != "", limpio == nit + Tercero.dv,
-                    or_(Tercero.tipo_doc.is_(None), Tercero.tipo_doc.in_(("", "31")))).first())
+            .filter(or_(Tercero.dv.is_(None), Tercero.dv == ""), limpio == nit + digito_verificacion(nit), es_nit).first())
 
 
 def tercero_desde_parte(session, parte: Parte, *, cliente=False, proveedor=False) -> Tercero:
@@ -122,8 +127,9 @@ def _existe(session, doc: DocumentoDIAN, direccion: str):
     """Documento ya registrado: por CUFE o por número y tercero (una factura digitada a mano no tiene CUFE). En
     ventas no se exige la misma fecha, igual que en Ventas → Nueva: la factura digitada pudo quedar con otra."""
     if doc.cufe:
-        por_cufe = (session.query(DocumentoVenta).filter_by(cufe=doc.cufe).first()
-                    or session.query(Gasto).filter_by(cufe=doc.cufe).first())
+        cufe = doc.cufe.lower()  # el digitado a mano pudo quedar en mayúsculas
+        por_cufe = (session.query(DocumentoVenta).filter(func.lower(DocumentoVenta.cufe) == cufe).first()
+                    or session.query(Gasto).filter(func.lower(Gasto.cufe) == cufe).first())
         if por_cufe is not None:
             return por_cufe
     if direccion == "venta":
@@ -282,6 +288,28 @@ def _duplicado(session, doc, leido, previo) -> tuple:
     if isinstance(previo, DocumentoVenta) and previo.fecha != doc.fecha:
         msg += (f" Ojo: está registrado con fecha {previo.fecha:%d/%m/%Y} y el XML dice "
                 f"{doc.fecha:%d/%m/%Y}; revise la fecha de la factura.")
+    if isinstance(previo, Gasto) and doc.cufe and (previo.cufe or "").lower() == doc.cufe.lower() and not previo.xml_archivo:
+        # Registrado desde el PDF o a mano, con su CUFE: el XML confirma las cifras y queda guardado en el gasto
+        de_mas = previo.total - doc.total  # una propina que la factura no trae
+        base = doc.subtotal - doc.descuentos + doc.cargos
+        solo_otros = de_mas > 0 and abs(previo.otros_impuestos - doc.otros_impuestos - de_mas) <= 1 and abs(previo.subtotal - base) <= 1
+        if abs(previo.iva - doc.iva) > 1 or abs(de_mas) > 1 and not solo_otros:
+            return "error", (f"{msg} Pero está por {pesos(previo.total)} con IVA de {pesos(previo.iva)}, y la factura dice "
+                             f"{pesos(doc.total)} con IVA de {pesos(doc.iva)}: corrija el gasto y vuelva a intentarlo.")
+        previo.xml_archivo, pdf = _guardar_adjuntos("gastos", leido)
+        if pdf:
+            previo.agregar_soportes(pdf)
+        msg += " Se guardó su XML."
+        if de_mas > 1:
+            msg += f" El gasto tiene {pesos(de_mas)} más que la factura en otros impuestos, por ejemplo una propina."
+        if previo.fecha != doc.fecha:
+            msg += f" Ojo: está registrado con fecha {previo.fecha:%d/%m/%Y} y el XML dice {doc.fecha:%d/%m/%Y}; revísela."
+        if re.sub(r"\W", "", previo.numero or "").lower() != re.sub(r"\W", "", doc.numero).lower():
+            msg += f" Ojo: está registrado con el número {previo.numero or '(vacío)'}; revíselo."
+        emisor = buscar_tercero(session, nit_limpio(doc.emisor.nit, doc.emisor.dv))
+        if emisor is None or emisor.id != previo.proveedor_id:
+            msg += f" Ojo: la factura es de {doc.emisor.nombre} y el gasto está a nombre de otro proveedor; revíselo."
+        return "registrado", msg
     if previo.cufe or not doc.cufe:
         return "registrado", msg
     if isinstance(previo, DocumentoVenta):

@@ -59,7 +59,7 @@ VIGILADOS = {
     DocumentoPendiente: ("Documento por resolver", lambda o: o.nombre),
 }
 IGNORAR_CAMPOS = {"creado", "importado", "xml_archivo", "pdf_archivo", "soporte_archivo", "otros_soportes", "ya_registrados", "previo", "detalle_cuadra", "causacion",
-                  "antes_de_completar", "motivo", "mensaje", "huella", "gasto_id"}
+                  "antes_de_completar", "motivo", "mensaje", "huella", "gasto_id", "lectura"}
 
 
 # Campos que guardan el número interno de otro registro: en el historial sale su nombre
@@ -89,7 +89,7 @@ def _texto(v):
 
 SENSIBLES = ("clave", "token", "password", "contrasena")
 # Marcas internas que cambian solas (respaldo automático, aviso de versión): no son acciones del usuario.
-CONFIG_SILENCIOSA = {"ultimo_respaldo", "actualizacion_disponible", "gastos_distintos"}
+CONFIG_SILENCIOSA = {"ultimo_respaldo", "actualizacion_disponible", "gastos_distintos", "claude_uso"}
 
 
 def _cambios(obj):

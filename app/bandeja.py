@@ -7,11 +7,13 @@ import io
 import re
 import zipfile
 
+from sqlalchemy import or_
+
 from . import archivos, contab
 from .calendario import MESES
 from .db import soltar_bloqueo
 from .formato import pesos
-from .models import CertificacionParticipacion, CorreoProcesado, DocumentoPendiente, PagoImpuesto, PlanillaPila
+from .models import CertificacionParticipacion, CorreoProcesado, DocumentoPendiente, Gasto, PagoImpuesto, PlanillaPila
 
 # Carpeta de adjuntos de cada tipo: las pantallas de PILA y 2593 solo leen de la suya
 CARPETAS = {"pila": "pila", "2593": "impuestos", "certificacion": "participacion"}
@@ -40,7 +42,9 @@ def guardar(session, tipo, nombre, contenido, motivo, mensaje, *, clave="", huel
         session.add(p)
     elif p.estado == "resuelto":
         p.estado = "pendiente"
-    p.tipo, p.motivo, p.mensaje, p.gasto_id = tipo, motivo, mensaje, gasto_id
+    if not (p.lectura and tipo == "otro"):  # el mismo archivo otra vez: se conserva lo que ya se leyó en él
+        p.motivo, p.mensaje = motivo, mensaje
+    p.tipo, p.gasto_id = tipo, gasto_id
     p.clave = clave or p.clave or ""
     if contenido is not None and (mejor or not p.archivo or not archivos.ruta_absoluta(p.archivo).is_file()):
         p.archivo = archivos.guardar(CARPETAS.get(tipo, "pendientes"), nombre, contenido)
@@ -117,6 +121,24 @@ def registrar(session, c, nombre, contenido, origen="manual"):
     return [r]
 
 
+def gasto_con(session, archivo):
+    """El gasto que tiene ese archivo como soporte, principal o adicional."""
+    q = session.query(Gasto).filter(or_(Gasto.soporte_archivo == archivo,
+                                        Gasto.otros_soportes.contains(archivo, autoescape=True)))
+    return next((g for g in q if archivo == g.soporte_archivo or archivo in g.soportes_extra), None)
+
+
+def devolver(session, rutas):
+    """Los documentos de un gasto que se eliminó vuelven a la bandeja, si ningún otro gasto los usa. Devuelve cuántos."""
+    n = 0
+    for p in session.query(DocumentoPendiente).filter(DocumentoPendiente.tipo == "otro", DocumentoPendiente.estado == "resuelto",
+                                                      DocumentoPendiente.archivo.in_([x for x in rutas if x])):
+        if gasto_con(session, p.archivo) is None:
+            p.estado = "pendiente"
+            n += 1
+    return n
+
+
 def _ya_registrado(session, c, clave, huella):
     """(mensaje, enlace) si la planilla, el formulario o la certificación ya están en la contabilidad."""
     if c.tipo == "pila" and clave:
@@ -127,8 +149,13 @@ def _ya_registrado(session, c, clave, huella):
         return x and (f"El formulario {clave} ya estaba registrado.", f"/impuestos/simple?anio={x.anio}")
     if c.tipo in ("certificacion", "otro"):  # una escaneada no se reconoce: el usuario dijo qué era
         p = buscar(session, c.tipo, huella)
-        x = p and p.archivo and session.query(CertificacionParticipacion).filter_by(soporte_archivo=p.archivo).first()
-        return x and ("Esta certificación ya estaba registrada.", f"/participacion/certificacion/{x.id}")
+        if p is None or not p.archivo:
+            return None
+        x = session.query(CertificacionParticipacion).filter_by(soporte_archivo=p.archivo).first()
+        if x is not None:
+            return "Esta certificación ya estaba registrada.", f"/participacion/certificacion/{x.id}"
+        x = gasto_con(session, p.archivo)
+        return x and ("Ya es el soporte de un gasto registrado.", f"/gastos/{x.id}")
     return None
 
 

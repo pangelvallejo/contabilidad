@@ -8,7 +8,7 @@
 </div></div>
 <nav class="indice-local" aria-label="Secciones de la configuración">
   <a href="#empresa">Firma</a><a href="#simple">SIMPLE e IVA</a><a href="#banco">Bancos</a><a href="#categoria">Categorías</a>
-  <a href="#correo">Correo</a><a href="#carpeta">Carpeta vigilada</a><a href="#respaldo">Respaldos</a><a href="#restaurar">Restaurar</a>
+  <a href="#correo">Correo</a><a href="#claude">Lectura con Claude</a><a href="#carpeta">Carpeta vigilada</a><a href="#respaldo">Respaldos</a><a href="#restaurar">Restaurar</a>
   <a href="#sistema">Versión</a><a href="#red">Acceso en red</a>
 </nav>
 
@@ -112,6 +112,7 @@
       <div><label>Solo asuntos que contengan (opcional)</label><input name="correo_filtro" value="{{ v.correo_filtro }}"></div>
       <div><label>Servidor de salida (opcional)</label><input name="correo_smtp" value="{{ v.correo_smtp }}" placeholder="automático según el proveedor (smtp.gmail.com:465)"></div>
       <div><label>Copia de lo enviado a mi buzón</label><select name="correo_copia"><option value="si">Sí</option><option value="no" {{ 'selected' if v.correo_copia == 'no' }}>No</option></select></div>
+      <div><label>PDF que lleguen sin XML</label><select name="correo_pdf"><option value="no">Solo PILA y formularios 2593</option><option value="si" {{ 'selected' if v.correo_pdf == 'si' }}>Conservarlos todos en Adjuntar</option></select></div>
       <div><label>Resumen mensual por correo</label><select name="resumen_mensual"><option value="no">No</option><option value="si" {{ 'selected' if v.resumen_mensual == 'si' }}>Sí, el primer día de cada mes</option></select></div>
       <div><label>Enviar el resumen a</label><input name="resumen_correo" value="{{ v.resumen_correo }}" placeholder="{{ v.empresa_email or 'mi correo' }}"></div>
     </div>
@@ -122,6 +123,24 @@
       <button name="accion" value="enviar_resumen" data-espera="Enviando…" title="Envía el resumen del mes anterior al correo indicado">Enviar resumen del mes ahora</button></div>
   </form>
   {% if estado_tareas.ultimo_correo %}<p class="nota">Última revisión automática: {{ estado_tareas.ultimo_correo[0].strftime('%d/%m %H:%M') }} · {{ estado_tareas.ultimo_correo[1].importados }} importado(s){% if estado_tareas.ultimo_correo[1].error %} · {{ estado_tareas.ultimo_correo[1].error }}{% endif %}</p>{% endif %}
+</div>
+
+<div class="tarjeta" id="claude">
+  <h2>Lectura de soportes con Claude</h2>
+  <p>{% if claude.activa %}<span class="etiqueta ok">Activa</span> Este mes: {{ claude.lecturas|plural('lectura') }}, cerca de US${{ '%.2f'|format(claude.usd) }}.{% else %}<span class="etiqueta Nota">Apagada</span> Funciona cuando guarde una clave.{% endif %}</p>
+  <p class="nota">Lee cuentas de cobro, recibos, tiquetes y facturas sin XML, en PDF o foto, y deja el gasto diligenciado para que usted lo confirme. Se paga por uso con una cuenta de <b>Claude Console</b> (<code>platform.claude.com</code>), aparte de la suscripción a Claude.</p>
+  <p class="nota"><b>Qué se envía:</b> solo el documento en el que usted pulse <b>Leer con Claude</b>, completo, y los nombres de sus categorías de gasto. Va a Anthropic, que lo conserva 30 días. No lo use con documentos que tengan información reservada de sus clientes.</p>
+  <form method="post"><input type="hidden" name="accion" value="claude"><input type="hidden" name="seccion" value="claude">
+    <div class="campos">
+      <div class="campo doble"><label>Clave de la API</label><input type="password" name="clave_claude" autocomplete="new-password" placeholder="{{ 'Guardada (deje vacío para conservarla)' if claude.activa else 'sk-ant-…' }}">
+        <p class="nota">Queda en la carpeta de datos de este computador y no va en los respaldos.</p></div>
+      <div><label>Tope mensual (US$)</label><input name="claude_tope" value="{{ claude.tope|entrada }}" inputmode="decimal">
+        <p class="nota">Costo estimado por el programa. Al llegar al tope deja de leer hasta el mes siguiente.</p></div>
+    </div>
+    <div class="botonera"><button class="primario">Guardar</button>
+      <button name="accion" value="probar_claude" data-espera="Leyendo un recibo de prueba…" title="Lee un recibo inventado; cuesta unos centavos de dólar">Guardar y probar</button>
+      {% if claude.activa %}<button class="peligro" name="accion" value="quitar_claude" data-confirmar="¿Borrar la clave de este computador? La lectura con Claude quedará apagada.">Quitar la clave</button>{% endif %}</div>
+  </form>
 </div>
 
 <div class="tarjeta" id="carpeta">
