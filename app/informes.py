@@ -25,6 +25,14 @@ def _pct(parte, total):
     return (Decimal(parte) / Decimal(total) * 100).quantize(Decimal("0.1"))
 
 
+# Quienes firman los estados financieros, con el largo máximo de cada dato. Se guardan en la configuración.
+FIRMAS = {"eeff_representante": 60, "eeff_representante_doc": 40, "eeff_contador": 60, "eeff_contador_tp": 40}
+
+
+def datos_firma(session) -> dict:
+    return {k: contab.config(session, k, "") for k in FIRMAS}
+
+
 # ------------------------------------------------------------------ flujo de efectivo (método directo)
 
 CONCEPTOS_FLUJO = [

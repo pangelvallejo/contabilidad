@@ -161,6 +161,9 @@ CAMPOS_LEGIBLES = {
     "titulo": "Título", "total": "Total", "validez_dias": "Validez (días)", "valor": "Valor", "valor_iva": "IVA",
     "valor_simple": "Valor del SIMPLE", "vencimiento": "Vencimiento", "vida_util_meses": "Vida útil (meses)",
     # claves de la configuración
+    "eeff_representante": "Representante legal que firma los estados financieros",
+    "eeff_representante_doc": "Documento del representante legal",
+    "eeff_contador": "Contador que firma los estados financieros", "eeff_contador_tp": "Tarjeta profesional del contador",
     "empresa_nombre": "Razón social", "empresa_nit": "NIT de la firma", "empresa_dv": "DV de la firma",
     "empresa_direccion": "Dirección de la firma", "empresa_ciudad": "Ciudad de la firma",
     "empresa_cod_municipio": "Código municipio DANE", "empresa_email": "Correo de la firma",

@@ -7,6 +7,7 @@ from markupsafe import Markup
 
 from ..contab import d, redondear
 from ..formato import leer_porcentaje, leer_pesos, plural
+from ..informes import datos_firma
 
 
 def fecha_arg(nombre, defecto=None):
@@ -162,6 +163,11 @@ XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 def destino_seguro(valor, defecto):
     """Solo permite redirigir a rutas internas de la aplicación."""
     return valor if valor and valor.startswith("/") and not valor.startswith("//") else defecto
+
+
+def para_firma(s):
+    """Los firmantes del estado financiero, si se pidió descargarlo para firma."""
+    return datos_firma(s) if request.args.get("firmas") else None
 
 
 def avisar_por_resolver(s, resueltos=True):

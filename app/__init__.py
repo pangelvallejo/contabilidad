@@ -15,7 +15,7 @@ warnings.filterwarnings("ignore", message=".*Decimal objects natively.*")
 # Si Windows bloquea Pillow, fpdf2 avisa que no podrá insertar imágenes: el programa no las usa.
 warnings.filterwarnings("ignore", message="Pillow could not be imported.*")
 
-VERSION = "1.10.0"
+VERSION = "1.11.0"
 
 
 def _reparaciones_al_actualizar(session):
@@ -233,6 +233,7 @@ def create_app(datos_dir=None, respaldo_automatico=False):
     @app.context_processor
     def _contexto():
         from flask import request
+        from . import informes
         from .contab import config as cfg
         from .sistema import ARCHIVO_RESTAURAR, es_local
         s = Session()
@@ -241,6 +242,7 @@ def create_app(datos_dir=None, respaldo_automatico=False):
                 # ?anio=2025&cliente=3 -> url_con(anio=2026) conserva el cliente
                 "url_con": lambda **cambios: formato.url_con(request.args, **cambios),
                 "pendientes_nav": _pendientes_nav(s),
+                "datos_firma": lambda: informes.datos_firma(s),  # ventana de descarga de los estados financieros
                 # Aviso permanente: lo que se registre antes de reiniciar no quedará en la base restaurada
                 "restauracion_pendiente": (config.DATOS_DIR / ARCHIVO_RESTAURAR).exists(),
                 "restaurado": app.config.get("RESTAURADO")}
