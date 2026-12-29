@@ -173,7 +173,7 @@ def resultados():
         filas = _filas_resultados(er)
         pdf = exportar.informe_pdf(exportar._empresa_dict(s), "Estado de resultados",
                                    f"Del {desde:%d/%m/%Y} al {hasta:%d/%m/%Y}", [("Concepto", 140, "L"), ("Valor", 45, "R")],
-                                   filas, firmas=para_firma(s))
+                                   filas, firmas=para_firma(s, [(desde, hasta)]))
         return descargar(pdf, f"estado_resultados_{hasta}.pdf", "application/pdf")
     return render_template("contabilidad/resultados.html", er=er, desde=desde, hasta=hasta,
                            por_causar=reportes.personal_por_causar(s, hasta))
@@ -220,7 +220,7 @@ def balance():
     if request.args.get("pdf"):
         pdf = exportar.informe_pdf(exportar._empresa_dict(s), "Estado de situación financiera",
                                    f"Al {corte:%d/%m/%Y}", [("Concepto", 140, "L"), ("Valor", 45, "R")],
-                                   _filas_balance(bg), firmas=para_firma(s))
+                                   _filas_balance(bg), firmas=para_firma(s, [(None, corte)], bg["cuadre"]))
         return descargar(pdf, f"balance_general_{corte}.pdf", "application/pdf")
     return render_template("contabilidad/balance.html", bg=bg, corte=corte)
 

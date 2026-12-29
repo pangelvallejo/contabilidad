@@ -30,7 +30,8 @@ FIRMAS = {"eeff_representante": 60, "eeff_representante_doc": 40, "eeff_contador
 
 
 def datos_firma(session) -> dict:
-    return {k: contab.config(session, k, "") for k in FIRMAS}
+    """Los firmantes y si se pidió la certificación la última vez («si» o vacío)."""
+    return {k: contab.config(session, k, "") for k in (*FIRMAS, "eeff_certificar")}
 
 
 # ------------------------------------------------------------------ flujo de efectivo (método directo)
@@ -281,7 +282,7 @@ def comparativo_balance(session, corte, modo="anio"):
                       "variacion_pct": _pct(va - vb, abs(vb)) if vb else None,
                       "vertical_actual": _pct(va, a["activo"]), "vertical_anterior": _pct(vb, b["activo"]),
                       "estilo": estilos.get(k, "")})
-    return {"filas": filas, "corte": corte, "corte2": corte2}
+    return {"filas": filas, "corte": corte, "corte2": corte2, "cuadre": a["cuadre"] or b["cuadre"]}
 
 
 def resultados_mensuales(session, anio: int):

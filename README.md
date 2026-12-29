@@ -206,6 +206,9 @@ Está apagada hasta que se guarde una clave en *Configuración → Lectura con C
 - **Estados financieros para firma**: al descargar en PDF un estado financiero, un comparativo o el balance de prueba,
   el programa pregunta si es para firma. Si lo es, agrega al final los espacios del representante legal y del contador
   con su nombre, documento y tarjeta profesional, que quedan guardados para las siguientes descargas.
+  Con una casilla se incluye además la certificación del artículo 37 de la Ley 222 de 1995 (no en el balance de prueba,
+  ni cuando el programa sabe que algo falta: informes que no cuadran, fechas futuras, nómina del mes por causar o un año
+  sin cerrar).
 - **Asuntos y casos**: cree un asunto por proceso o contrato y elíjalo al registrar facturas y gastos. *Rentabilidad
   por cliente* muestra ingresos, gastos imputados y margen por cliente y asunto. Un gasto marcado como *reembolsable*
   queda en *Gastos reembolsables pendientes* hasta que se incluya en una factura.

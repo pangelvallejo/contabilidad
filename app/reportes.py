@@ -296,6 +296,16 @@ def personal_por_causar(session, hasta):
     return fin, contab.redondear(valor or 0)
 
 
+def anios_sin_cerrar(session, desde, hasta):
+    """Los años con ingresos o gastos cuyo 31 de diciembre cae en el periodo y que no tienen su asiento de cierre."""
+    consulta = (session.query(func.min(Asiento.fecha)).join(Movimiento, Movimiento.asiento_id == Asiento.id)
+                .filter(func.substr(Movimiento.cuenta, 1, 1).in_(("4", "5", "6"))))
+    primero = desde or consulta.scalar()
+    return [a for a in range(primero.year, hasta.year + 1)
+            if date(a, 12, 31) <= hasta and not contab.anio_cerrado(session, a)
+            and consulta.filter(Asiento.fecha.between(date(a, 1, 1), date(a, 12, 31))).scalar()] if primero else []
+
+
 def gastos_por_categoria(session, desde, hasta):
     """Gastos por categoría, de mayor a menor. Además de las facturas y cuentas de cobro incluye el personal y los
     demás gastos contables (depreciación, intereses, ajustes): la suma es la del estado de resultados."""

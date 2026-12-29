@@ -13,6 +13,12 @@
       <div><label>Tarjeta profesional</label><input name="eeff_contador_tp" maxlength="40" value="{{ _f.eeff_contador_tp }}" placeholder="00000-T"></div>
     </div>
     <p class="nota">Si no tiene a mano el documento o la tarjeta profesional, déjelos vacíos: quedan en blanco en el PDF para llenarlos a mano.</p>
+    {% if request.path != '/contabilidad/balance-prueba' %}
+    <input type="hidden" name="ofrece_certificacion" value="1">
+    <label class="check"><input type="checkbox" name="certificar" value="1" {{ 'checked' if _f.eeff_certificar == 'si' }}> Incluir la certificación del artículo 37 de la Ley 222 de 1995</label>
+    <p class="nota">Declara que los dos firmantes verificaron que lo registrado existe, está completo y está bien valorado y revelado, y que se tomó fielmente de los libros. La ley la pide cuando el estado financiero se entrega a socios o a terceros, como un banco.</p>
+    <p class="nota">Entréguelo con sus notas, que forman parte del estado financiero y que este programa no genera. Si es de un periodo intermedio, revise antes el impuesto SIMPLE, porque el programa lo registra al cierre del año.</p>
+    {% endif %}
     <div class="botonera">
       <button class="primario" {{ 'autofocus' if _listo }}>Descargar para firma</button>
       <a class="btn" data-sin-firmas>Descargar sin firmas</a>

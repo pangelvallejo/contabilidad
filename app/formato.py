@@ -164,6 +164,7 @@ CAMPOS_LEGIBLES = {
     "eeff_representante": "Representante legal que firma los estados financieros",
     "eeff_representante_doc": "Documento del representante legal",
     "eeff_contador": "Contador que firma los estados financieros", "eeff_contador_tp": "Tarjeta profesional del contador",
+    "eeff_certificar": "Certificación de los estados financieros (art. 37 de la Ley 222 de 1995)",
     "empresa_nombre": "Razón social", "empresa_nit": "NIT de la firma", "empresa_dv": "DV de la firma",
     "empresa_direccion": "Dirección de la firma", "empresa_ciudad": "Ciudad de la firma",
     "empresa_cod_municipio": "Código municipio DANE", "empresa_email": "Correo de la firma",
