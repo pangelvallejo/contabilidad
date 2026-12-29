@@ -7,7 +7,7 @@ from flask import Blueprint, abort, flash, redirect, render_template, request, u
 from .. import contab, exportar, informes
 from ..db import Session
 from ..models import CERO, Asunto, Banco, Gasto, Tercero
-from . import XLSX, a_pesos, anio_arg, descargar, dinero, explicar, fecha_arg, periodo
+from . import XLSX, a_pesos, anio_arg, descargar, dinero, destino_seguro, explicar, fecha_arg, para_firma, periodo
 
 bp = Blueprint("informes", __name__, url_prefix="/informes")
 
@@ -70,8 +70,24 @@ def centro():
 
 
 def _pdf(s, titulo, subtitulo, columnas, filas, nombre, orientacion="P", notas=None):
-    pdf = exportar.informe_pdf(exportar._empresa_dict(s), titulo, subtitulo, columnas, filas, orientacion, notas)
+    pdf = exportar.informe_pdf(exportar._empresa_dict(s), titulo, subtitulo, columnas, filas, orientacion, notas,
+                               para_firma(s))
     return descargar(pdf, nombre, "application/pdf")
+
+
+@bp.route("/firmas", methods=["POST"])
+def firmas():
+    """Guarda quiénes firman los estados financieros y descarga el que se estaba viendo, con los espacios para firmar."""
+    s = Session()
+    volver = destino_seguro(request.form.get("volver"), url_for("informes.centro"))
+    datos = {k: " ".join(request.form.get(k, "").split())[:largo] for k, largo in informes.FIRMAS.items()}
+    if not datos["eeff_representante"] or not datos["eeff_contador"]:
+        flash("Escriba el nombre del representante legal y el del contador para descargar el informe para firma.", "error")
+        return redirect(volver.replace("pdf=1", ""))
+    for k, v in datos.items():
+        contab.set_config(s, k, v)
+    s.commit()
+    return redirect(f"{volver}{'&' if '?' in volver else '?'}firmas=1")
 
 
 # ------------------------------------------------------------------ estados financieros adicionales

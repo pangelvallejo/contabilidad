@@ -28,4 +28,5 @@
   {% if por_causar[1] %}<p class="nota adv">No incluye {{ por_causar[1]|pesos }} de nómina y aportes de este mes ya registrados: quedan con fecha {{ por_causar[0]|fecha }}, el último día del mes. Para verlos, ponga esa fecha en «Hasta».</p>{% endif %}
   {% if not er.impuesto %}<p class="nota">El impuesto SIMPLE se causa al cierre del año desde <a href="/impuestos/f260">Declaración SIMPLE</a>; mientras tanto los anticipos quedan como activo.</p>{% endif %}
 </div>
+{% include "contabilidad/_para_firma.html" %}
 {% endblock %}

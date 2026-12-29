@@ -8,7 +8,7 @@ from .. import contab, exportar, reportes
 from ..db import Session
 from ..formato import entrada, pesos
 from ..models import CERO, Asiento, Cuenta, Tercero
-from . import POR_PAGINA, XLSX, a_pesos, descargar, documento_origen, explicar, fecha_arg, paginar, periodo
+from . import POR_PAGINA, XLSX, a_pesos, descargar, documento_origen, explicar, fecha_arg, paginar, para_firma, periodo
 
 bp = Blueprint("contabilidad", __name__, url_prefix="/contabilidad")
 
@@ -152,13 +152,13 @@ def balance_prueba():
         enc = ["Cuenta", "Nombre", "Saldo inicial", "Débitos", "Créditos", "Saldo final"]
         return descargar(exportar.excel({"Balance de prueba": (enc, datos)}), f"balance_prueba_{hasta}.xlsx", XLSX)
     if request.args.get("pdf"):
-        cols = [("Cuenta", 22, "L"), ("Nombre", 70, "L"), ("Saldo inicial", 30, "R"), ("Débitos", 30, "R"),
-                ("Créditos", 30, "R"), ("Saldo final", 30, "R")]
+        cols = [("Cuenta", 20, "L"), ("Nombre", 59, "L"), ("Saldo inicial", 29, "R"), ("Débitos", 29, "R"),
+                ("Créditos", 29, "R"), ("Saldo final", 29, "R")]
         datos = [{"celdas": [f.cuenta.codigo, f.cuenta.nombre, f.saldo_inicial, f.debitos, f.creditos, f.saldo_final],
                   "estilo": "grupo" if f.nivel <= 2 else ""} for f in filas]
         datos.append({"celdas": ["", "Sumas iguales", "", tot_d, tot_c, ""], "estilo": "total"})
         pdf = exportar.informe_pdf(exportar._empresa_dict(s), "Balance de prueba",
-                                   f"Del {desde:%d/%m/%Y} al {hasta:%d/%m/%Y}", cols, datos)
+                                   f"Del {desde:%d/%m/%Y} al {hasta:%d/%m/%Y}", cols, datos, firmas=para_firma(s))
         return descargar(pdf, f"balance_prueba_{hasta}.pdf", "application/pdf")
     return render_template("contabilidad/balance_prueba.html", filas=filas, tot_d=tot_d, tot_c=tot_c, desde=desde,
                            hasta=hasta, nivel=nivel)
@@ -173,7 +173,7 @@ def resultados():
         filas = _filas_resultados(er)
         pdf = exportar.informe_pdf(exportar._empresa_dict(s), "Estado de resultados",
                                    f"Del {desde:%d/%m/%Y} al {hasta:%d/%m/%Y}", [("Concepto", 140, "L"), ("Valor", 45, "R")],
-                                   filas)
+                                   filas, firmas=para_firma(s))
         return descargar(pdf, f"estado_resultados_{hasta}.pdf", "application/pdf")
     return render_template("contabilidad/resultados.html", er=er, desde=desde, hasta=hasta,
                            por_causar=reportes.personal_por_causar(s, hasta))
@@ -220,7 +220,7 @@ def balance():
     if request.args.get("pdf"):
         pdf = exportar.informe_pdf(exportar._empresa_dict(s), "Estado de situación financiera",
                                    f"Al {corte:%d/%m/%Y}", [("Concepto", 140, "L"), ("Valor", 45, "R")],
-                                   _filas_balance(bg))
+                                   _filas_balance(bg), firmas=para_firma(s))
         return descargar(pdf, f"balance_general_{corte}.pdf", "application/pdf")
     return render_template("contabilidad/balance.html", bg=bg, corte=corte)
 

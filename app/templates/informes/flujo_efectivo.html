@@ -22,4 +22,5 @@
   {% if not fe.secciones %}<p class="vacio">Sin movimientos de efectivo en el periodo.</p>{% endif %}
   <p class="nota">De dónde entró y a dónde salió el dinero de caja y bancos. Los traslados entre cuentas propias no se muestran. Las compras de contado y los pagos a proveedores (con su IVA) van en "Pagos a proveedores y gastos"; los recibos 2593 y demás pagos de impuestos en "Impuestos pagados"; los préstamos del socio y sus reembolsos, en financiación. Los egresos van entre paréntesis.</p>
 </div>
+{% include "contabilidad/_para_firma.html" %}
 {% endblock %}

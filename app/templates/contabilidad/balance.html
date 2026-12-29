@@ -35,4 +35,5 @@
   <p class="nota ecuacion">Activo {{ bg.activo|pesos }} = Pasivo {{ bg.pasivo|pesos }} + Patrimonio {{ bg.total_patrimonio|pesos }}
     {% if bg.cuadre == 0 %}<span class="etiqueta ok">Cuadrado</span>{% else %}<span class="etiqueta crit">Descuadre {{ bg.cuadre|pesos }}</span>{% endif %}</p>
 </div>
+{% include "contabilidad/_para_firma.html" %}
 {% endblock %}

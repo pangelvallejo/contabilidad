@@ -1,6 +1,7 @@
 """Exportación a Excel y PDF (estado de cuenta)."""
 import io
 import re
+import unicodedata
 from datetime import date
 from decimal import Decimal
 
@@ -12,6 +13,7 @@ from openpyxl.utils import get_column_letter
 from .formato import fecha, pesos
 
 FORMATO_PESOS = '#,##0.00;[Red]-#,##0.00'
+ALTO_FIRMAS = 48  # mm que ocupan los espacios para firmar, con el aire para la firma
 INICIO_FORMULA = ("=", "+", "-", "@", "\t", "\r")  # textos que Excel podría interpretar como fórmula
 
 
@@ -54,8 +56,10 @@ def excel(hojas: dict) -> bytes:
 
 
 def _latin1(texto):
-    texto = str(texto or "").replace("–", "-").replace("\u2212", "-").replace("—", "-").replace("“", '"').replace("”", '"')
-    return texto.encode("latin-1", "replace").decode("latin-1")
+    texto = str(texto or "").replace("–", "-").replace("\u2212", "-").replace("—", "-").replace("“", '"').replace("”", '"').replace("’", "'").replace("‘", "'")
+    # Lo que las letras del PDF no traen se aproxima (ń -> n) antes que perderlo
+    return "".join(c if ord(c) < 256 else unicodedata.normalize("NFKD", c).encode("latin-1", "ignore").decode("latin-1") or "?"
+                   for c in texto)
 
 
 def estado_de_cuenta_pdf(empresa: dict, cliente, filas, total, corte: date) -> bytes:
@@ -143,9 +147,10 @@ def _empresa_dict(session):
     return emp
 
 
-def informe_pdf(empresa, titulo, subtitulo, columnas, filas, orientacion="P", notas=None) -> bytes:
+def informe_pdf(empresa, titulo, subtitulo, columnas, filas, orientacion="P", notas=None, firmas=None) -> bytes:
     """Tabla genérica. columnas: [(título, ancho_mm, alineación)]; filas: listas de celdas; una fila puede ser
-    un dict {"celdas": [...], "estilo": "grupo"|"total"|"res"} para resaltarla."""
+    un dict {"celdas": [...], "estilo": "grupo"|"total"|"res"} para resaltarla.
+    firmas: los datos de quienes firman (informes.datos_firma), para dejar al final sus espacios."""
     pdf = _Informe(empresa, titulo, subtitulo, orientacion)
     pdf.add_page()
     ancho_total = sum(c[1] for c in columnas)
@@ -165,7 +170,9 @@ def informe_pdf(empresa, titulo, subtitulo, columnas, filas, orientacion="P", no
         celdas = fila
         if isinstance(fila, dict):
             celdas, estilo = fila["celdas"], fila.get("estilo", "")
-        if pdf.get_y() > pdf.h - 25:
+        # Las últimas filas pasan a la hoja de las firmas: nadie firma una hoja sin cifras
+        sin_espacio = firmas and i == len(filas) - 3 and pdf.get_y() + 3 * 5.5 + ALTO_FIRMAS > pdf.page_break_trigger
+        if pdf.get_y() > pdf.h - 25 or sin_espacio:
             pdf.add_page()
             encabezado()
         pdf.set_font("helvetica", "B" if estilo else "", 8)
@@ -192,7 +199,23 @@ def informe_pdf(empresa, titulo, subtitulo, columnas, filas, orientacion="P", no
         pdf.set_font("helvetica", "", 8)
         for n in notas:
             pdf.multi_cell(ancho_total, 4, _latin1(n))
+    if firmas:
+        if pdf.get_y() + ALTO_FIRMAS > pdf.page_break_trigger:
+            pdf.add_page()
+        pdf.ln(22)
+        _firmas(pdf, ("Representante legal", firmas["eeff_representante"], f"Documento: {firmas['eeff_representante_doc']}"),
+                ("Contador público", firmas["eeff_contador"], f"Tarjeta profesional: {firmas['eeff_contador_tp']}"))
     return bytes(pdf.output())
+
+
+def _firmas(pdf, izquierda, derecha):
+    """Dos espacios para firmar, uno al lado del otro. Cada uno: (calidad, nombre, documento); lo que falte se llena a mano."""
+    y = pdf.get_y()
+    pdf.set_font("helvetica", "", 10)
+    for x, (calidad, nombre, documento) in ((pdf.l_margin, izquierda), (pdf.l_margin + 100, derecha)):
+        for i, renglon in enumerate(("_" * 38, calidad, f"Nombre: {nombre or ''}", documento)):
+            pdf.set_xy(x, y + 6 * i)
+            _celda(pdf, 92, 6, renglon, "L", 10)
 
 
 def desprendible_pdf(empresa, n, mes) -> bytes:
@@ -260,12 +283,8 @@ def _certificacion_gestor(pdf, empresa, x):
     parrafo(f"Fecha de expedición: {blanco}")  # la del día en que se firme, también para periodos pasados
     pdf.ln(14)
     y = pdf.get_y()
-    for izquierda, cargo, nombre, documento in (
-            (pdf.l_margin, "Representante legal del socio gestor", k.firma_representante, f"Documento: {k.firma_representante_doc or ''}"),
-            (pdf.l_margin + 100, "Contador público o revisor fiscal", k.firma_contador, f"Tarjeta profesional: {k.firma_contador_tp or ''}")):
-        for i, renglon in enumerate(("_" * 38, cargo, f"Nombre: {nombre or ''}", documento)):
-            pdf.set_xy(izquierda, y + 6 * i)
-            _celda(pdf, 92, 6, renglon, "L", 10)
+    _firmas(pdf, ("Representante legal del socio gestor", k.firma_representante, f"Documento: {k.firma_representante_doc or ''}"),
+            ("Contador público o revisor fiscal", k.firma_contador, f"Tarjeta profesional: {k.firma_contador_tp or ''}"))
     pdf.set_xy(pdf.l_margin, y + 34)
     pdf.set_font("helvetica", "I", 8)
     pdf.multi_cell(0, 4, _latin1("Borrador preparado por el partícipe para revisión del socio gestor. Antes de firmar, compare los "

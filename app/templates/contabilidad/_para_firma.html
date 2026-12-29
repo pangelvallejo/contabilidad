@@ -1,0 +1,39 @@
+{# Pregunta que abre el botón PDF de un estado financiero: sin firmas o para firma. Se incluye al final del contenido. #}
+{% set _f = datos_firma() %}
+{% set _listo = _f.eeff_representante and _f.eeff_contador %}
+<dialog id="para-firma" class="tarjeta" aria-labelledby="para-firma-titulo">
+  <form method="post" action="/informes/firmas">
+    <h2 id="para-firma-titulo">¿Lo necesita para firma?</h2>
+    <p class="nota">Para firma, el PDF termina con los espacios del representante legal y del contador. Los datos quedan guardados para las próximas descargas de todos los estados financieros.</p>
+    <input type="hidden" name="volver">
+    <div class="campos">
+      <div><label>Representante legal</label><input name="eeff_representante" maxlength="60" required value="{{ _f.eeff_representante }}" {{ 'autofocus' if not _listo }}></div>
+      <div><label>Documento de identidad</label><input name="eeff_representante_doc" maxlength="40" value="{{ _f.eeff_representante_doc }}" placeholder="C.C. 00.000.000"></div>
+      <div><label>Contador público</label><input name="eeff_contador" maxlength="60" required value="{{ _f.eeff_contador }}"></div>
+      <div><label>Tarjeta profesional</label><input name="eeff_contador_tp" maxlength="40" value="{{ _f.eeff_contador_tp }}" placeholder="00000-T"></div>
+    </div>
+    <p class="nota">Si no tiene a mano el documento o la tarjeta profesional, déjelos vacíos: quedan en blanco en el PDF para llenarlos a mano.</p>
+    <div class="botonera">
+      <button class="primario" {{ 'autofocus' if _listo }}>Descargar para firma</button>
+      <a class="btn" data-sin-firmas>Descargar sin firmas</a>
+      <button type="button" class="sutil" data-cerrar>Cancelar</button>
+    </div>
+  </form>
+</dialog>
+<script>
+(() => {
+  const d = document.getElementById('para-firma'), sin = d.querySelector('[data-sin-firmas]');
+  document.querySelector('.encabezado a[href*="pdf=1"]').addEventListener('click', e => {
+    if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+    e.preventDefault();
+    const u = new URL(e.currentTarget.href);  // ya trae las fechas escritas en el filtro
+    d.querySelector('[name=volver]').value = u.pathname + u.search;
+    sin.href = u.href;
+    d.showModal();
+  });
+  // La descarga no cambia de página: la ventana se cierra sola
+  d.querySelector('form').addEventListener('submit', () => d.close());
+  sin.addEventListener('click', () => d.close());
+  d.querySelector('[data-cerrar]').addEventListener('click', () => d.close());
+})();
+</script>

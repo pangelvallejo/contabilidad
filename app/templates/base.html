@@ -173,8 +173,8 @@ document.querySelectorAll('form.filtros').forEach(f => {
   const fechas = Array.from(f.querySelectorAll('input[type=date]'));
   f.addEventListener('change', e => { if (e.target.matches('select, input[type=checkbox]') && !e.target.closest('td')) f.requestSubmit(); });
   if (!fechas.length) return;
-  const listas = () => fechas.every(i => !i.validity.badInput && (!i.value || (i.value >= '1900' && i.value < '2101')))
-    && fechas.some(i => i.value !== i.defaultValue);
+  const validas = () => fechas.every(i => !i.validity.badInput && (!i.value || (i.value >= '1900' && i.value < '2101')));
+  const listas = () => validas() && fechas.some(i => i.value !== i.defaultValue);
   f.addEventListener('focusout', e => {
     if (e.target.type !== 'date' || presionado) return;
     // El foco pasa a otro campo o botón del mismo filtro: todavía no
@@ -182,11 +182,13 @@ document.querySelectorAll('form.filtros').forEach(f => {
   });
   document.addEventListener('click', e => {
     const a = e.target.closest('a[href]');
-    if (!a || !listas()) return;
+    // Un enlace que ya tomó otra fecha se actualiza también cuando se vuelve a la inicial
+    if (!a || !(listas() || (a.tomoFechas && validas()))) return;
     const u = new URL(a.href);
     if (u.pathname !== location.pathname || !(u.searchParams.has('xlsx') || u.searchParams.has('pdf'))) return;
     fechas.forEach(i => { if (i.name) u.searchParams.set(i.name, i.value); });
     a.href = u.href;
+    a.tomoFechas = true;
   }, true);
 });
 // Una tabla que cabe en su tarjeta no necesita barra de desplazamiento, y así su encabezado puede quedar fijo arriba
