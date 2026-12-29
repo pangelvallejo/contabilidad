@@ -10,7 +10,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
-from .formato import fecha, pesos
+from .formato import fecha, fecha_larga, pesos
 
 FORMATO_PESOS = '#,##0.00;[Red]-#,##0.00'
 ALTO_FIRMAS = 48  # mm que ocupan los espacios para firmar, con el aire para la firma
@@ -115,12 +115,24 @@ def estado_de_cuenta_pdf(empresa: dict, cliente, filas, total, corte: date) -> b
 
 
 class _Informe(FPDF):
+    centrado = False  # los informes llevan el encabezado centrado; los recibos, propuestas y certificados del gestor, no
+
     def __init__(self, empresa, titulo, subtitulo="", orientacion="P"):
         super().__init__(orientation=orientacion, unit="mm", format="Letter")
         self.empresa, self.titulo, self.subtitulo = empresa, titulo, subtitulo
         self.set_auto_page_break(True, margin=15)
 
     def header(self):
+        if self.centrado:
+            for estilo, tam, alto, texto, aire in (
+                    ("B", 12, 6, self.empresa.get("nombre", ""), 0), ("", 8, 4, f"NIT {self.empresa.get('nit', '')}", 2),
+                    ("B", 13, 7, self.titulo, 0), ("", 9, 5, self.subtitulo, 0)):
+                if texto:
+                    self.set_font("helvetica", estilo, tam)
+                    _celda(self, self.epw, alto, texto, "C", tam, new_x="LMARGIN", new_y="NEXT")
+                    self.ln(aire)
+            self.ln(3)
+            return
         self.set_font("helvetica", "B", 12)
         self.cell(0, 6, _latin1(self.empresa.get("nombre", "")), new_x="LMARGIN", new_y="NEXT")
         self.set_font("helvetica", "", 8)
@@ -152,13 +164,16 @@ def informe_pdf(empresa, titulo, subtitulo, columnas, filas, orientacion="P", no
     un dict {"celdas": [...], "estilo": "grupo"|"total"|"res"} para resaltarla.
     firmas: los datos de quienes firman (routes.para_firma), para dejar al final sus espacios."""
     pdf = _Informe(empresa, titulo, subtitulo, orientacion)
-    pdf.add_page()
+    pdf.centrado = True
     ancho_total = sum(c[1] for c in columnas)
-    ancho_texto, certificacion, alto_firmas = min(pdf.epw, 196), "", ALTO_FIRMAS
+    margen = max((pdf.w - ancho_total) / 2, 5)  # la tabla también va centrada, bajo el encabezado
+    pdf.set_margins(margen, pdf.t_margin, margen)
+    pdf.add_page()
+    certificacion, alto_firmas = "", ALTO_FIRMAS
     if firmas and firmas.get("certificar"):
-        certificacion = _latin1(_certificacion(empresa, titulo, subtitulo))
+        certificacion = _latin1(_certificacion(empresa))
         pdf.set_font("helvetica", "", 9)
-        alto_firmas += 24 + 4.5 * len(pdf.multi_cell(ancho_texto, 4.5, certificacion, dry_run=True, output="LINES"))
+        alto_firmas += 24 + 4.5 * len(pdf.multi_cell(0, 4.5, certificacion, dry_run=True, output="LINES"))
 
     def encabezado():
         pdf.set_font("helvetica", "B", 8)
@@ -203,7 +218,7 @@ def informe_pdf(empresa, titulo, subtitulo, columnas, filas, orientacion="P", no
         pdf.ln(4)
         pdf.set_font("helvetica", "", 8)
         for n in notas:
-            pdf.multi_cell(ancho_total, 4, _latin1(n))
+            pdf.multi_cell(0, 4, _latin1(n), new_x="LMARGIN", new_y="NEXT")
     if firmas:
         if pdf.get_y() + alto_firmas > pdf.page_break_trigger:
             pdf.add_page()
@@ -212,22 +227,21 @@ def informe_pdf(empresa, titulo, subtitulo, columnas, filas, orientacion="P", no
             pdf.set_font("helvetica", "B", 10)
             pdf.cell(0, 6, _latin1("Certificación (artículo 37 de la Ley 222 de 1995)"), new_x="LMARGIN", new_y="NEXT")
             pdf.set_font("helvetica", "", 9)
-            pdf.multi_cell(ancho_texto, 4.5, certificacion, new_x="LMARGIN", new_y="NEXT")
+            pdf.multi_cell(0, 4.5, certificacion, new_x="LMARGIN", new_y="NEXT")
             pdf.ln(3)
-            pdf.cell(0, 6, _latin1(f"Fecha de la certificación: {'_' * 24}"), new_x="LMARGIN", new_y="NEXT")
+            pdf.cell(0, 6, _latin1(f"Fecha de la certificación: {fecha_larga(date.today())}"), new_x="LMARGIN", new_y="NEXT")
         pdf.ln(22)
         _firmas(pdf, ("Representante legal", firmas["eeff_representante"], f"Documento: {firmas['eeff_representante_doc']}"),
                 ("Contador público", firmas["eeff_contador"], f"Tarjeta profesional: {firmas['eeff_contador_tp']}"))
     return bytes(pdf.output())
 
 
-def _certificacion(empresa, titulo, subtitulo) -> str:
+def _certificacion(empresa) -> str:
     """La declaración que pide el artículo 37 de la Ley 222 de 1995. Las afirmaciones son las del artículo 3 del Anexo 6
     del Decreto 2420 de 2015."""
     return (f"Los suscritos, representante legal y contador público de {empresa['nombre']}, con NIT {empresa['nit']}, bajo cuya "
-            f"responsabilidad se preparó este estado financiero, «{titulo}, {subtitulo[:1].lower() + subtitulo[1:]}», certificamos "
-            "que hemos verificado previamente las afirmaciones contenidas en él, conforme al reglamento, y que las mismas se han "
-            "tomado fielmente de los libros. La verificación comprendió las afirmaciones de existencia, integridad, derechos y "
+            "responsabilidad se preparó este estado financiero, certificamos que hemos verificado previamente las afirmaciones "
+            "contenidas en él, conforme al reglamento, y que las mismas se han tomado fielmente de los libros. La verificación comprendió las afirmaciones de existencia, integridad, derechos y "
             "obligaciones, valuación, y presentación y revelación.")
 
 
@@ -238,7 +252,7 @@ def _firmas(pdf, izquierda, derecha):
     for x, (calidad, nombre, documento) in ((pdf.l_margin, izquierda), (pdf.l_margin + 100, derecha)):
         for i, renglon in enumerate(("_" * 38, calidad, f"Nombre: {nombre or ''}", documento)):
             pdf.set_xy(x, y + 6 * i)
-            _celda(pdf, 92, 6, renglon, "L", 10)
+            _celda(pdf, min(92, pdf.w - pdf.r_margin - x), 6, renglon, "L", 10)
 
 
 def desprendible_pdf(empresa, n, mes) -> bytes:
