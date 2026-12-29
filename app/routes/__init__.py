@@ -2,12 +2,13 @@
 import re
 from datetime import date
 
-from flask import Response, flash, request
+from flask import Response, abort, flash, redirect, request
 from markupsafe import Markup
 
-from ..contab import d, redondear
-from ..formato import leer_porcentaje, leer_pesos, plural
+from ..contab import config as valor_config, d, redondear
+from ..formato import fecha, leer_porcentaje, leer_pesos, pesos, plural, url_con
 from ..informes import datos_firma
+from ..reportes import anios_sin_cerrar, personal_por_causar
 
 
 def fecha_arg(nombre, defecto=None):
@@ -165,9 +166,43 @@ def destino_seguro(valor, defecto):
     return valor if valor and valor.startswith("/") and not valor.startswith("//") else defecto
 
 
-def para_firma(s):
-    """Los firmantes del estado financiero, si se pidió descargarlo para firma."""
-    return datos_firma(s) if request.args.get("firmas") else None
+def _impide_certificar(s, periodos, cuadre, causacion):
+    """Por qué el informe no se puede certificar (art. 37 de la Ley 222 de 1995), con lo que el programa sabe que está mal
+    o que falta, o None. periodos: los (desde, hasta) que muestra, con desde None en los que son a una fecha."""
+    if not (valor_config(s, "empresa_nombre", "") and valor_config(s, "empresa_nit", "")):
+        return "faltan el nombre o el NIT de la empresa en Configuración."
+    if any(desde and desde > hasta for desde, hasta in periodos):
+        return "la fecha «Desde» es posterior a «Hasta»."
+    ultimo = max(hasta for _, hasta in periodos)
+    if ultimo > date.today():
+        return (f"el informe llega hasta el {fecha(ultimo)}. Elija un periodo que ya haya terminado o una fecha de corte "
+                "hasta hoy.")
+    if cuadre:
+        return "el informe no cuadra. Corríjalo antes de certificarlo."
+    if not causacion:
+        return None
+    for desde, hasta in periodos:
+        fin, valor = personal_por_causar(s, hasta)
+        if valor:
+            return (f"al {fecha(hasta)} faltan {pesos(valor)} de nómina y aportes de ese mes, que están registrados con fecha "
+                    f"{fecha(fin)}. Elija como fecha final el último día de un mes.")
+        for anio in anios_sin_cerrar(s, desde, hasta):
+            return Markup('el año {0} no se ha cerrado, y en el cierre se registran el impuesto SIMPLE, las prestaciones y las '
+                          'depreciaciones que falten. <a href="/contabilidad/cierre?anio={0}">Cerrar el año {0}</a>.').format(anio)
+
+
+def para_firma(s, periodos=(), cuadre=0, causacion=True):
+    """Los firmantes del informe, si se pidió descargarlo para firma. periodos: solo en los estados financieros, que son
+    los que se pueden certificar. causacion: False en el que solo mira el efectivo. Si algo impide certificarlo, se vuelve
+    a la pantalla con la explicación."""
+    if not request.args.get("firmas"):
+        return None
+    certificar = bool(periodos and request.args.get("certificar"))
+    motivo = _impide_certificar(s, periodos, cuadre, causacion) if certificar else None
+    if motivo:
+        flash(Markup("No se puede certificar: {} También puede descargarlo sin la certificación.").format(motivo), "error")
+        abort(redirect(request.path + url_con(request.args, pdf=None, firmas=None, certificar=None)))
+    return {**datos_firma(s), "certificar": certificar}
 
 
 def avisar_por_resolver(s, resueltos=True):

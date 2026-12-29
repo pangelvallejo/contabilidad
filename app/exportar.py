@@ -150,10 +150,15 @@ def _empresa_dict(session):
 def informe_pdf(empresa, titulo, subtitulo, columnas, filas, orientacion="P", notas=None, firmas=None) -> bytes:
     """Tabla genérica. columnas: [(título, ancho_mm, alineación)]; filas: listas de celdas; una fila puede ser
     un dict {"celdas": [...], "estilo": "grupo"|"total"|"res"} para resaltarla.
-    firmas: los datos de quienes firman (informes.datos_firma), para dejar al final sus espacios."""
+    firmas: los datos de quienes firman (routes.para_firma), para dejar al final sus espacios."""
     pdf = _Informe(empresa, titulo, subtitulo, orientacion)
     pdf.add_page()
     ancho_total = sum(c[1] for c in columnas)
+    ancho_texto, certificacion, alto_firmas = min(pdf.epw, 196), "", ALTO_FIRMAS
+    if firmas and firmas.get("certificar"):
+        certificacion = _latin1(_certificacion(empresa, titulo, subtitulo))
+        pdf.set_font("helvetica", "", 9)
+        alto_firmas += 24 + 4.5 * len(pdf.multi_cell(ancho_texto, 4.5, certificacion, dry_run=True, output="LINES"))
 
     def encabezado():
         pdf.set_font("helvetica", "B", 8)
@@ -171,7 +176,7 @@ def informe_pdf(empresa, titulo, subtitulo, columnas, filas, orientacion="P", no
         if isinstance(fila, dict):
             celdas, estilo = fila["celdas"], fila.get("estilo", "")
         # Las últimas filas pasan a la hoja de las firmas: nadie firma una hoja sin cifras
-        sin_espacio = firmas and i == len(filas) - 3 and pdf.get_y() + 3 * 5.5 + ALTO_FIRMAS > pdf.page_break_trigger
+        sin_espacio = firmas and i == len(filas) - 3 and pdf.get_y() + 3 * 5.5 + alto_firmas > pdf.page_break_trigger
         if pdf.get_y() > pdf.h - 25 or sin_espacio:
             pdf.add_page()
             encabezado()
@@ -200,12 +205,30 @@ def informe_pdf(empresa, titulo, subtitulo, columnas, filas, orientacion="P", no
         for n in notas:
             pdf.multi_cell(ancho_total, 4, _latin1(n))
     if firmas:
-        if pdf.get_y() + ALTO_FIRMAS > pdf.page_break_trigger:
+        if pdf.get_y() + alto_firmas > pdf.page_break_trigger:
             pdf.add_page()
+        if certificacion:
+            pdf.ln(8)
+            pdf.set_font("helvetica", "B", 10)
+            pdf.cell(0, 6, _latin1("Certificación (artículo 37 de la Ley 222 de 1995)"), new_x="LMARGIN", new_y="NEXT")
+            pdf.set_font("helvetica", "", 9)
+            pdf.multi_cell(ancho_texto, 4.5, certificacion, new_x="LMARGIN", new_y="NEXT")
+            pdf.ln(3)
+            pdf.cell(0, 6, _latin1(f"Fecha de la certificación: {'_' * 24}"), new_x="LMARGIN", new_y="NEXT")
         pdf.ln(22)
         _firmas(pdf, ("Representante legal", firmas["eeff_representante"], f"Documento: {firmas['eeff_representante_doc']}"),
                 ("Contador público", firmas["eeff_contador"], f"Tarjeta profesional: {firmas['eeff_contador_tp']}"))
     return bytes(pdf.output())
+
+
+def _certificacion(empresa, titulo, subtitulo) -> str:
+    """La declaración que pide el artículo 37 de la Ley 222 de 1995. Las afirmaciones son las del artículo 3 del Anexo 6
+    del Decreto 2420 de 2015."""
+    return (f"Los suscritos, representante legal y contador público de {empresa['nombre']}, con NIT {empresa['nit']}, bajo cuya "
+            f"responsabilidad se preparó este estado financiero, «{titulo}, {subtitulo[:1].lower() + subtitulo[1:]}», certificamos "
+            "que hemos verificado previamente las afirmaciones contenidas en él, conforme al reglamento, y que las mismas se han "
+            "tomado fielmente de los libros. La verificación comprendió las afirmaciones de existencia, integridad, derechos y "
+            "obligaciones, valuación, y presentación y revelación.")
 
 
 def _firmas(pdf, izquierda, derecha):

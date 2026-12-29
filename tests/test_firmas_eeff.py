@@ -1,11 +1,12 @@
 """Estados financieros para firma: la pregunta al descargar, los datos guardados y los espacios en el PDF. Datos ficticios."""
 import io
+from datetime import date, timedelta
 from decimal import Decimal as D
 
 import pytest
 from pypdf import PdfReader
 
-from app import exportar, informes
+from app import contab, exportar, informes, planeacion, reportes
 
 PANTALLAS = ["/contabilidad/resultados", "/contabilidad/balance", "/contabilidad/balance-prueba", "/informes/flujo-efectivo",
              "/informes/patrimonio", "/informes/comparativo", "/informes/comparativo-balance"]
@@ -39,7 +40,7 @@ def test_los_datos_se_pueden_cambiar(cliente_web, s):
     ir = {"volver": "/contabilidad/balance?pdf=1"}
     cliente_web.post("/informes/firmas", data={**DATOS, **ir})
     cliente_web.post("/informes/firmas", data={**DATOS, **ir, "eeff_contador": "  Eva   Nueva ", "eeff_contador_tp": ""})
-    assert informes.datos_firma(s) == {**DATOS, "eeff_contador": "Eva Nueva", "eeff_contador_tp": ""}
+    assert informes.datos_firma(s) == {**DATOS, "eeff_contador": "Eva Nueva", "eeff_contador_tp": "", "eeff_certificar": ""}
     texto = _hojas(cliente_web.get("/contabilidad/balance?pdf=1&firmas=1").data)[-1]
     assert "Eva Nueva" in texto and "Tarjeta profesional:" in texto and "00001-T" not in texto and "None" not in texto
     assert "Contador que firma los estados financieros" in cliente_web.get("/historial").get_data(as_text=True)
@@ -82,12 +83,121 @@ def test_las_columnas_caben_en_la_hoja(cliente_web, monkeypatch, ruta):
     assert anchos and all(ancho <= hoja for ancho, hoja in anchos)
 
 
+CERTIFICABLES = [p for p in PANTALLAS if p != "/contabilidad/balance-prueba"]
+CERTIFICAR = {**DATOS, "ofrece_certificacion": "1", "certificar": "1"}
+PERIODO = "desde=2025-01-01&hasta=2025-12-31&corte=2025-12-31&anio=2025&pdf=1"
+
+
+@pytest.mark.parametrize("ruta", CERTIFICABLES)
+def test_certificacion_del_articulo_37(cliente_web, s, ruta):
+    html = cliente_web.get(ruta).get_data(as_text=True)
+    assert 'name="certificar" value="1" >' in html  # sin marcar mientras no se pida
+    r = cliente_web.post("/informes/firmas", data={**CERTIFICAR, "volver": f"{ruta}?{PERIODO}"})
+    texto = " ".join(_hojas(cliente_web.get(r.location).data)[-1].split())
+    for parte in ("Certificación (artículo 37 de la Ley 222 de 1995)", "verificado previamente las afirmaciones contenidas en él",
+                  "conforme al reglamento", "se han tomado fielmente de los libros", "2025", "Fecha de la certificación: ___",
+                  "existencia, integridad, derechos y obligaciones, valuación, y presentación y revelación"):
+        assert parte in texto, parte
+    assert texto.index("fielmente de los libros") < texto.index("Nombre: Ana Ficticia Peña")
+    # La elección se repite en los demás estados, y se puede quitar
+    assert all('name="certificar" value="1" checked>' in cliente_web.get(p).get_data(as_text=True) for p in CERTIFICABLES)
+    r = cliente_web.post("/informes/firmas", data={**CERTIFICAR, "certificar": "", "volver": f"{ruta}?{PERIODO}"})
+    assert "artículo 37" not in _hojas(cliente_web.get(r.location).data)[-1]
+    assert informes.datos_firma(s)["eeff_certificar"] == ""
+
+
+def test_el_balance_de_prueba_no_se_certifica(cliente_web, s):
+    ruta = "/contabilidad/balance-prueba"
+    cliente_web.post("/informes/firmas", data={**CERTIFICAR, "volver": "/contabilidad/balance?pdf=1"})
+    assert "artículo 37" not in cliente_web.get(ruta).get_data(as_text=True)
+    cliente_web.post("/informes/firmas", data={**DATOS, "volver": f"{ruta}?pdf=1"})
+    assert informes.datos_firma(s)["eeff_certificar"] == "si"  # no borra lo elegido para los estados financieros
+    assert "artículo 37" not in _hojas(cliente_web.get(f"{ruta}?pdf=1&firmas=1&certificar=1").data)[-1]
+
+
+@pytest.mark.parametrize("ruta", CERTIFICABLES)
+def test_no_se_certifica_lo_que_no_ha_terminado(cliente_web, ruta):
+    futuro = date.today() + timedelta(days=400)
+    consulta = f"hasta={futuro}&corte={futuro}&anio={futuro.year}&pdf=1&firmas=1"
+    r = cliente_web.get(f"{ruta}?{consulta}&certificar=1")
+    assert r.status_code == 302 and r.location.startswith(ruta) and "pdf" not in r.location and str(futuro) in r.location
+    assert "No se puede certificar: el informe llega hasta" in cliente_web.get(r.location).get_data(as_text=True)
+    assert cliente_web.get(f"{ruta}?{consulta}").mimetype == "application/pdf"  # sin certificarlo, sí
+
+
+def _certificar(cliente_web, ruta, consulta=PERIODO):
+    """El PDF certificado, o el texto de la pantalla a la que vuelve con la explicación."""
+    r = cliente_web.get(f"{ruta}?{consulta}&firmas=1&certificar=1", follow_redirects=True)
+    if r.mimetype == "application/pdf":
+        assert "Certificación (artículo 37" in _hojas(r.data)[-1]
+        return "certificado"
+    return r.get_data(as_text=True)
+
+
+def _asiento(s, fecha, *lineas, origen="prueba:1"):
+    contab.guardar_asiento(s, origen=origen, tipo="AJ", fecha=fecha, descripcion="Prueba", tercero_id=None,
+                           lineas=[(cuenta, dbt, cr, None, None) for cuenta, dbt, cr in lineas])
+    s.commit()
+
+
+@pytest.mark.parametrize("ruta", ["/contabilidad/balance", "/informes/comparativo-balance", "/informes/patrimonio",
+                                  "/informes/flujo-efectivo"])
+def test_no_se_certifica_un_estado_que_no_cuadra(cliente_web, monkeypatch, ruta):
+    balance, flujo = reportes.balance_general, informes.flujo_de_efectivo
+    monkeypatch.setattr(reportes, "balance_general", lambda *a: {**balance(*a), "cuadre": D(1)})
+    monkeypatch.setattr(informes, "flujo_de_efectivo", lambda *a: {**flujo(*a), "cuadre": D(1)})
+    assert "No se puede certificar: el informe no cuadra" in _certificar(cliente_web, ruta)
+
+
+@pytest.mark.parametrize("ruta", CERTIFICABLES)
+def test_un_anio_con_resultados_se_certifica_despues_del_cierre(cliente_web, s, ruta):
+    _asiento(s, date(2025, 3, 10), ("112005", 1000000, 0), ("415595", 0, 1000000))
+    texto = _certificar(cliente_web, ruta)
+    if ruta == "/informes/flujo-efectivo":  # el cierre no mueve efectivo
+        assert texto == "certificado"
+    else:
+        assert "el año 2025 no se ha cerrado" in texto and 'href="/contabilidad/cierre?anio=2025"' in texto
+    planeacion.cerrar_anio(s, 2025)
+    assert _certificar(cliente_web, ruta) == "certificado"
+
+
+def test_un_periodo_intermedio_no_pide_el_cierre(cliente_web, s):
+    _asiento(s, date(2025, 3, 10), ("112005", 1000000, 0), ("415595", 0, 1000000))
+    for ruta in CERTIFICABLES:
+        if ruta != "/informes/patrimonio":
+            assert _certificar(cliente_web, ruta, "desde=2025-01-01&hasta=2025-06-30&corte=2025-06-30&pdf=1") == "certificado"
+
+
+def test_los_saldos_iniciales_no_piden_el_cierre_de_su_anio(cliente_web, s):
+    _asiento(s, date(2025, 12, 31), ("112005", 1000000, 0), ("310505", 0, 1000000), origen="apertura")
+    assert all(_certificar(cliente_web, ruta) == "certificado" for ruta in CERTIFICABLES)
+
+
+def test_no_se_certifica_sin_la_nomina_del_mes(cliente_web, s):
+    _asiento(s, date(2025, 3, 31), ("510506", 2000000, 0), ("250505", 0, 2000000), origen="nomina:999")
+    for ruta in ("/contabilidad/resultados", "/contabilidad/balance", "/informes/comparativo", "/informes/comparativo-balance"):
+        texto = _certificar(cliente_web, ruta, "desde=2025-01-01&hasta=2025-03-30&corte=2025-03-30&pdf=1")
+        assert "al 30/03/2025 faltan $ 2.000.000 de nómina y aportes" in texto and "con fecha 31/03/2025" in texto
+        assert _certificar(cliente_web, ruta, "desde=2025-01-01&hasta=2025-03-31&corte=2025-03-31&pdf=1") == "certificado"
+
+
+def test_no_se_certifica_con_fechas_invertidas_ni_sin_los_datos_de_la_empresa(cliente_web, s):
+    for ruta in ("/contabilidad/resultados", "/informes/comparativo", "/informes/flujo-efectivo"):
+        assert "es posterior a «Hasta»" in _certificar(cliente_web, ruta, "desde=2025-12-31&hasta=2025-01-01&pdf=1")
+    contab.set_config(s, "empresa_nit", "")
+    s.commit()
+    assert "faltan el nombre o el NIT de la empresa" in _certificar(cliente_web, "/contabilidad/balance")
+
+
+@pytest.mark.parametrize("certificar", [False, True])
 @pytest.mark.parametrize("orientacion", ["P", "L"])
-def test_las_firmas_nunca_quedan_solas_ni_partidas(orientacion):
+def test_las_firmas_nunca_quedan_solas_ni_partidas(orientacion, certificar):
     columnas = [("Concepto", 140, "L"), ("Valor", 45, "R")]
     for n in range(1, 95):
         filas = [[f"Cuenta {i}", D(i)] for i in range(n)]
-        hojas = _hojas(exportar.informe_pdf({"nombre": "Firma", "nit": "1"}, "Balance", "", columnas, filas, orientacion, firmas=DATOS))
+        hojas = _hojas(exportar.informe_pdf({"nombre": "Firma", "nit": "1"}, "Balance", "", columnas, filas, orientacion,
+                                           firmas={**DATOS, "certificar": certificar}))
         assert f"Cuenta {n - 1} $" in hojas[-1] and all(v in hojas[-1] for v in DATOS.values()), n
         assert sum("Representante legal" in h for h in hojas) == 1
+        assert ["Certificación (" in h for h in hojas] == [False] * (len(hojas) - 1) + [certificar]
         assert sum(h.count("Cuenta ") for h in hojas) == n

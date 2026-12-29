@@ -4,10 +4,10 @@ from datetime import date
 
 from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
 
-from .. import contab, exportar, informes
+from .. import contab, exportar, informes, reportes
 from ..db import Session
 from ..models import CERO, Asunto, Banco, Gasto, Tercero
-from . import XLSX, a_pesos, anio_arg, descargar, dinero, destino_seguro, explicar, fecha_arg, para_firma, periodo
+from . import XLSX, a_pesos, anio_arg, check, descargar, dinero, destino_seguro, explicar, fecha_arg, para_firma, periodo
 
 bp = Blueprint("informes", __name__, url_prefix="/informes")
 
@@ -69,9 +69,8 @@ def centro():
     return render_template("informes/centro.html", catalogo=CATALOGO)
 
 
-def _pdf(s, titulo, subtitulo, columnas, filas, nombre, orientacion="P", notas=None):
-    pdf = exportar.informe_pdf(exportar._empresa_dict(s), titulo, subtitulo, columnas, filas, orientacion, notas,
-                               para_firma(s))
+def _pdf(s, titulo, subtitulo, columnas, filas, nombre, orientacion="P", notas=None, firmas=None):
+    pdf = exportar.informe_pdf(exportar._empresa_dict(s), titulo, subtitulo, columnas, filas, orientacion, notas, firmas)
     return descargar(pdf, nombre, "application/pdf")
 
 
@@ -84,10 +83,13 @@ def firmas():
     if not datos["eeff_representante"] or not datos["eeff_contador"]:
         flash("Escriba el nombre del representante legal y el del contador para descargar el informe para firma.", "error")
         return redirect(volver.replace("pdf=1", ""))
+    certificar = check("certificar")
+    if check("ofrece_certificacion"):  # el balance de prueba no la ofrece: no cambia lo elegido en los demás
+        datos["eeff_certificar"] = "si" if certificar else ""
     for k, v in datos.items():
         contab.set_config(s, k, v)
     s.commit()
-    return redirect(f"{volver}{'&' if '?' in volver else '?'}firmas=1")
+    return redirect(f"{volver}{'&' if '?' in volver else '?'}firmas=1{'&certificar=1' if certificar else ''}")
 
 
 # ------------------------------------------------------------------ estados financieros adicionales
@@ -105,7 +107,8 @@ def flujo_efectivo():
         filas.append({"celdas": ["Variación neta del efectivo", fe["neto"]], "estilo": "total"})
         filas.append({"celdas": ["Saldo final de caja y bancos", fe["saldo_final"]], "estilo": "total"})
         return _pdf(s, "Estado de flujo de efectivo", f"Del {desde:%d/%m/%Y} al {hasta:%d/%m/%Y} (método directo)",
-                    [("Concepto", 140, "L"), ("Valor", 45, "R")], filas, f"flujo_efectivo_{hasta}.pdf")
+                    [("Concepto", 140, "L"), ("Valor", 45, "R")], filas, f"flujo_efectivo_{hasta}.pdf",
+                    firmas=para_firma(s, [(desde, hasta)], fe["cuadre"], causacion=False))
     return render_template("informes/flujo_efectivo.html", fe=fe, desde=desde, hasta=hasta)
 
 
@@ -120,7 +123,9 @@ def patrimonio():
                       "estilo": "total"})
         return _pdf(s, "Estado de cambios en el patrimonio", f"Año {anio}",
                     [("Cuenta", 70, "L"), ("Saldo inicial", 30, "R"), ("Aumentos", 28, "R"), ("Disminuciones", 28, "R"),
-                     ("Saldo final", 30, "R")], datos, f"cambios_patrimonio_{anio}.pdf")
+                     ("Saldo final", 30, "R")], datos, f"cambios_patrimonio_{anio}.pdf",
+                    firmas=para_firma(s, [(None, date(anio, 12, 31))],
+                                      reportes.balance_general(s, date(anio, 12, 31))["cuadre"]))
     return render_template("informes/patrimonio.html", filas=filas, total=total, anio=anio)
 
 
@@ -137,7 +142,8 @@ def comparativo():
                      ("% ingr.", 14, "R")],
                     [{"celdas": [f["concepto"], f["actual"], f["anterior"], f["variacion"], _fmt_pct(f["variacion_pct"]),
                                  _fmt_pct(f["vertical_actual"])], "estilo": f["estilo"]} for f in c["filas"]],
-                    f"comparativo_{hasta}.pdf", "L")
+                    f"comparativo_{hasta}.pdf", "L",
+                    firmas=para_firma(s, [(desde, hasta), (c["desde2"], c["hasta2"])]))
     if request.args.get("xlsx"):
         enc = ["Concepto", "Actual", "Anterior", "Variación", "Variación %", "% sobre ingresos actual", "% sobre ingresos anterior"]
         datos = [[f["concepto"].strip(), f["actual"], f["anterior"], f["variacion"], f["variacion_pct"], f["vertical_actual"],
@@ -158,7 +164,8 @@ def comparativo_balance():
                      ("% activo", 14, "R")],
                     [{"celdas": [f["concepto"], f["actual"], f["anterior"], f["variacion"], _fmt_pct(f["variacion_pct"]),
                                  _fmt_pct(f["vertical_actual"])], "estilo": f["estilo"]} for f in c["filas"]],
-                    f"balance_comparativo_{corte}.pdf", "L")
+                    f"balance_comparativo_{corte}.pdf", "L",
+                    firmas=para_firma(s, [(None, corte), (None, c["corte2"])], c["cuadre"]))
     return render_template("informes/comparativo_balance.html", c=c, corte=corte, modo=modo)
 
 
