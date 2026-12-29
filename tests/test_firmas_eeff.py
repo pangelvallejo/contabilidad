@@ -4,9 +4,11 @@ from datetime import date, timedelta
 from decimal import Decimal as D
 
 import pytest
+from fpdf import FPDF
 from pypdf import PdfReader
 
 from app import contab, exportar, informes, planeacion, reportes
+from app.formato import fecha_larga
 
 PANTALLAS = ["/contabilidad/resultados", "/contabilidad/balance", "/contabilidad/balance-prueba", "/informes/flujo-efectivo",
              "/informes/patrimonio", "/informes/comparativo", "/informes/comparativo-balance"]
@@ -83,6 +85,52 @@ def test_las_columnas_caben_en_la_hoja(cliente_web, monkeypatch, ruta):
     assert anchos and all(ancho <= hoja for ancho, hoja in anchos)
 
 
+def _posiciones(contenido):
+    """Los renglones de la primera hoja: (texto, centro y ancho en mm), y el ancho de la hoja."""
+    pagina, renglones = PdfReader(io.BytesIO(contenido)).pages[0], []
+
+    def ver(texto, cm, tm, fuente, tam):
+        if texto.strip():
+            regla = FPDF()
+            regla.set_font("helvetica", "B" if "Bold" in fuente["/BaseFont"] else "", tam)
+            ancho = regla.get_string_width(texto.strip())
+            renglones.append((texto.strip(), tm[4] * 25.4 / 72 + ancho / 2, ancho))
+    pagina.extract_text(visitor_text=ver)
+    return renglones, float(pagina.mediabox.width) * 25.4 / 72
+
+
+@pytest.mark.parametrize("ruta", PANTALLAS + ["/informes/cuentas-por-pagar"])
+def test_encabezado_centrado_y_sin_la_ciudad(cliente_web, s, ruta):
+    contab.set_config(s, "empresa_ciudad", "Ciudad Inventada")
+    s.commit()
+    renglones, hoja = _posiciones(cliente_web.get(f"{ruta}?pdf=1").data)
+    nombre, nit = contab.config(s, "empresa_nombre", ""), contab.config(s, "empresa_nit", "")
+    assert renglones[0][0] == nombre and renglones[1][0].startswith(f"NIT {nit}-") and len(renglones) > 4
+    for texto, centro, _ in renglones[:4]:
+        assert abs(centro - hoja / 2) < 1, texto
+    assert not any("Ciudad Inventada" in r[0] for r in renglones)
+
+
+@pytest.mark.parametrize("orientacion", ["P", "L"])
+def test_un_encabezado_largo_se_encoge_y_no_se_sale(orientacion):
+    largo = "Comercializadora Inventada de Servicios Jurídicos y Contables " * 2
+    pdf = exportar.informe_pdf({"nombre": largo, "nit": "1"}, "Estado de cuenta: " + largo, "Al 31/12/2025",
+                               [("Concepto", 140, "L"), ("Valor", 45, "R")], [["x", D(1)]], orientacion)
+    renglones, hoja = _posiciones(pdf)
+    assert all(centro - ancho / 2 > 5 and centro + ancho / 2 < hoja - 5 for _, centro, ancho in renglones[:4])
+
+
+def test_las_notas_y_los_nombres_largos_quedan_dentro_de_la_tabla():
+    columnas, largo = [("Concepto", 140, "L"), ("Valor", 45, "R")], ("MARÍA " * 10)
+    pdf = exportar.informe_pdf({"nombre": "Firma", "nit": "1"}, "Informe", "", columnas, [["x", D(1)]],
+                               notas=["Primera nota.", "Segunda nota."], firmas={**DATOS, "eeff_contador": largo})
+    renglones, hoja = _posiciones(pdf)
+    borde = (hoja - 185) / 2
+    assert {"Primera nota.", "Segunda nota.", f"Nombre: {largo}".strip()} <= {r[0] for r in renglones}
+    for texto, centro, ancho in renglones:
+        assert centro - ancho / 2 > borde - 0.5 and centro + ancho / 2 < hoja - borde + 0.5, texto
+
+
 CERTIFICABLES = [p for p in PANTALLAS if p != "/contabilidad/balance-prueba"]
 CERTIFICAR = {**DATOS, "ofrece_certificacion": "1", "certificar": "1"}
 PERIODO = "desde=2025-01-01&hasta=2025-12-31&corte=2025-12-31&anio=2025&pdf=1"
@@ -95,7 +143,8 @@ def test_certificacion_del_articulo_37(cliente_web, s, ruta):
     r = cliente_web.post("/informes/firmas", data={**CERTIFICAR, "volver": f"{ruta}?{PERIODO}"})
     texto = " ".join(_hojas(cliente_web.get(r.location).data)[-1].split())
     for parte in ("Certificación (artículo 37 de la Ley 222 de 1995)", "verificado previamente las afirmaciones contenidas en él",
-                  "conforme al reglamento", "se han tomado fielmente de los libros", "2025", "Fecha de la certificación: ___",
+                  "conforme al reglamento", "se han tomado fielmente de los libros", "bajo cuya responsabilidad se preparó este estado financiero, certificamos que hemos",
+                  f"Fecha de la certificación: {fecha_larga(date.today())}",
                   "existencia, integridad, derechos y obligaciones, valuación, y presentación y revelación"):
         assert parte in texto, parte
     assert texto.index("fielmente de los libros") < texto.index("Nombre: Ana Ficticia Peña")
