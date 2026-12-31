@@ -19,13 +19,11 @@ from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
 
 from . import contab, parametros
 from .models import CERO, Empleado, LineaNomina, LineaPila, NominaEmpleado, PlanillaPila, Tercero, fin_de_mes
+from .pila import TOLERANCIA, Acumulado, holgura_por_dias, tarifa_salud_trabajador, techo_100
 
 TOPE_IBC = 25               # salarios mínimos (Ley 100 de 1993, art. 18)
 MINIMO_INTEGRAL = 13        # salarios mínimos: diez más el factor prestacional del 30 % (art. 132 CST)
 PARTE_INTEGRAL = Decimal("0.7")
-# Salud a cargo del trabajador desde 2027, si devenga más de tres salarios mínimos: (hasta cuántos mínimos de IBC, %)
-SALUD_TRABAJADOR_2027 = ((4, Decimal("4.5")), (10, Decimal("5.5")), (20, Decimal(6)), (25, Decimal("6.5")))
-TOLERANCIA = Decimal(100)   # pesos: el IBC se aproxima y al llevarlo a 30 días la diferencia crece
 # Novedades de la PILA en que el trabajador no presta el servicio: por esos días no hay subsidio de transporte
 AUSENCIAS = {"VAC", "IGE", "LMA", "IRL"}
 TIPOS_DOC = {"CC": "13", "CE": "22", "TI": "12", "RC": "11", "PA": "41", "PE": "47", "PT": "48", "CD": "42"}
@@ -106,11 +104,6 @@ def agregar_auxilio(session, n):
     return True
 
 
-def _techo_100(v):
-    """Los aportes a seguridad social se aproximan al múltiplo de 100 superior."""
-    return (Decimal(v) / 100).to_integral_value(rounding=ROUND_CEILING) * 100
-
-
 def descuentos_estimados(session, empleado, salario, periodo, dias=30):
     """Salud y pensión del trabajador antes de que llegue la PILA, liquidadas como las liquida el operador: el aporte
     total aproximado al 100 superior y de ahí la parte del trabajador, más el fondo de solidaridad pensional desde
@@ -119,16 +112,17 @@ def descuentos_estimados(session, empleado, salario, periodo, dias=30):
     base = salario * PARTE_INTEGRAL if empleado.salario_integral else salario
     base = min(base, TOPE_IBC * minimo * dias / 30).quantize(Decimal("1"), ROUND_CEILING)
     mensual = base * 30 / dias / minimo  # en salarios mínimos
-    # Exonerado (art. 114-1 E.T.): devenga menos de diez salarios mínimos
-    if salario * 30 / dias < 10 * minimo:
-        salud = _techo_100(base * Decimal("0.04"))
+    if periodo >= "2027-01":  # entre 4 % y 6,5 %, según el IBC (art. 25 de la Ley 2646 de 2026)
+        salud = techo_100(base * tarifa_salud_trabajador(base * 30 / dias, minimo, holgura_por_dias(dias)))
+    elif salario * 30 / dias < 10 * minimo:  # exonerado (art. 114-1 E.T.): devenga menos de diez salarios mínimos
+        salud = techo_100(base * Decimal("0.04"))
     else:
-        salud = (_techo_100(base * Decimal("0.125")) * 4 / Decimal("12.5")).quantize(Decimal("1"))
-    pension = (_techo_100(base * Decimal("0.16")) / 4).quantize(Decimal("1"))
+        salud = (techo_100(base * Decimal("0.125")) * 4 / Decimal("12.5")).quantize(Decimal("1"))
+    pension = (techo_100(base * Decimal("0.16")) / 4).quantize(Decimal("1"))
     if mensual >= 4:
-        medio = _techo_100(base * Decimal("0.005"))
+        medio = techo_100(base * Decimal("0.005"))
         adicional = CERO if mensual < 16 else min(Decimal(int(mensual) - 15) * Decimal("0.002"), Decimal("0.01"))
-        pension += 2 * medio + _techo_100(base * adicional)
+        pension += 2 * medio + techo_100(base * adicional)
     return salud, pension
 
 
@@ -261,7 +255,9 @@ def _sumar_planilla(res, p, documento=None):
         signo = -1 if c.get("correccion") == "A" else 1
         ibc, dias_c = contab.d(c.get("ibc")), int(c.get("dias") or 0)
         salud, pension = contab.d(c.get("salud_trabajador")), contab.d(c.get("pension_trabajador"))
-        if p.tipo == "N" and not c.get("correccion"):
+        if p.tipo == "N" and not c.get("correccion") and c.get("ibc_diferencia") is not None:
+            ibc = contab.d(c["ibc_diferencia"])
+        elif p.tipo == "N" and not c.get("correccion"):
             ibc = _ibc_corregido(ibc, contab.d(c.get("pension")), salud, *antes.get(doc, (CERO, CERO)))
         if "SLN" in (c.get("novedades") or []):
             a.sln_ibc += signo * ibc
@@ -285,6 +281,36 @@ def _sumar_planilla(res, p, documento=None):
         repetidos = p.tipo == "N" and not any(c.get("correccion") for c in p.cotizantes)
         a.dias, a.ausencias, a.vacaciones = (min(max(v, d_) if repetidos else v + d_, 30) for v, d_ in
                                              zip((a.dias, a.ausencias, a.vacaciones), fila))
+
+
+def repartir_pila(session, p, leidas=()):
+    """Vuelve a repartir una planilla leída con el salario mínimo guardado y con lo que ya traen de cada trabajador las otras
+    planillas del mes: las registradas y las de `leidas`, que se van a registrar antes."""
+    from . import pila
+    registradas = session.query(PlanillaPila).filter_by(periodo_pension=p.periodo_pension).all()
+    numeros = {o.numero for o in registradas}
+    otras = [(o.tipo, o.cotizantes) for o in sorted(registradas, key=lambda o: (o.tipo == "N", o.fecha, o.id))
+             if o.numero != p.numero and o.tipo != "I" and o.detalle_cuadra is not False]
+    otras += [(o.tipo, [c.registro() for c in o.cotizantes]) for o in leidas
+              if o.periodo_pension == p.periodo_pension and o.detalle_cuadra and o.tipo != "I"
+              and o.numero not in numeros]
+    previos = {}
+    for tipo, cotizantes in otras:
+        for c in cotizantes:
+            previos.setdefault(str(c["documento"]), Acumulado()).sumar(c, tipo)
+    pila.repartir(p, lambda anio: smmlv(session, anio), previos)
+
+
+def falta_el_minimo(session, p):
+    """Aviso si el reparto de la planilla depende de un salario mínimo que no está confirmado; None si no."""
+    anios = [int(p.periodo_pension[:4])] if p.con_tarifas_2027 or p.sin_coincidir else []
+    if p.sin_coincidir:  # la de diciembre puede venir liquidada con el salario mínimo del mes de salud, que es enero
+        anios.append(int(p.periodo_salud[:4]))
+    for anio in anios:
+        if parametros.valor(session, "smmlv", anio)[1] == "provisional":
+            return (f"Falta el salario mínimo de {anio}, y de él depende la salud de quien devenga más de tres. Guárdelo en "
+                    f"Configuración, «Preparar {anio}», antes de registrar esta planilla.")
+    return None
 
 
 def aportes_del_mes(session, periodo, documento=None, sin=None):
@@ -377,42 +403,7 @@ def salario_del_mes(session, e, a, periodo):
 def avisos_de(session, n):
     """Avisos sobre el salario de una nómina que salió de la PILA (se muestran en la pantalla del mes)."""
     a = aporte_de(session, n) if n.planilla_id else None
-    propios = salario_del_mes(session, n.empleado, a, n.periodo)[2] + aviso_ausencias(n, a) if a else []
-    return propios + aviso_aportes_2027(session, n)
-
-
-def salud_trabajador_2027(session, n):
-    """(tarifa, valor) de la salud a cargo del trabajador desde 2027 (art. 204 de la Ley 100 de 1993, modificado por el art. 25
-    de la Ley 2646 de 2026), o None si la nómina es anterior o el trabajador no devenga más de tres salarios mínimos."""
-    if n.periodo < "2027-01" or not n.dias:
-        return None
-    minimo, mes = smmlv(session, int(n.periodo[:4])), Decimal(30) / min(n.dias, 30)
-    if n.salario * mes <= 3 * minimo + TOLERANCIA:
-        return None
-    ibc = n.salario * PARTE_INTEGRAL if n.empleado.salario_integral else n.salario
-    ibc = min(ibc, TOPE_IBC * minimo / mes)
-    tarifa = next(t for hasta, t in SALUD_TRABAJADOR_2027 if ibc * mes <= hasta * minimo + TOLERANCIA)
-    return tarifa, (ibc * tarifa / 100).quantize(Decimal("1E2"), ROUND_CEILING).quantize(Decimal("1"))
-
-
-def aviso_aportes_2027(session, n):
-    """El programa todavía no liquida ni reparte la salud, el SENA y el ICBF de quien devenga más de tres mínimos con las
-    reglas de 2027 (arts. 23 y 25 de la Ley 2646 de 2026). Sin PILA, avisa hasta que el descuento sea el de la ley. Con PILA
-    avisa siempre, también si ya se pagó: la planilla cambia el descuento y el gasto del empleador."""
-    from .formato import pesos
-    if (salud := salud_trabajador_2027(session, n)) is None:
-        return []
-    tarifa, valor = salud
-    if not n.planilla_id and abs(n.salud - valor) <= TOLERANCIA:
-        return []
-    texto = (f"{n.empleado.nombre} devenga más de tres salarios mínimos. Desde 2027 le corresponde pagar de salud el "
-             f"{str(tarifa).replace('.', ',')} % de su base de cotización, unos {pesos(valor)} (Ley 2646 de 2026, art. 25), y "
-             f"la nómina tiene {pesos(n.salud)}. El programa todavía no hace ese cálculo: si es distinto, corríjalo en «Pago y "
-             "ajustes».")
-    if n.planilla_id:
-        texto += (" La salud de la PILA suma lo del trabajador y lo del empleador, así que el gasto del empleador de esa "
-                  "planilla también puede estar mal repartido: revíselo con su contador.")
-    return [texto]
+    return salario_del_mes(session, n.empleado, a, n.periodo)[2] + aviso_ausencias(n, a) if a else []
 
 
 def aviso_ausencias(n, a):
@@ -538,7 +529,6 @@ def desde_pila(session, planilla, avisos=None, recien_creados=None):
             e.salario = salario_del_mes(session, e, a, periodo)[1]
         avisos += salario_del_mes(session, e, a, periodo)[2]
         _aplicar(session, n, a, antes.get(doc))
-        avisos += aviso_aportes_2027(session, n)
         if nueva and agregar_auxilio(session, n):
             contab.contabilizar_nomina(session, n, a)
         avisos += aviso_ausencias(n, a)

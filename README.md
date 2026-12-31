@@ -237,9 +237,12 @@ Están en `app/config.py` y se actualizan con nuevas versiones del programa:
   y bimestrales 5,9% hasta 1.000 UVT, 7,3% hasta 2.500, 12% hasta 5.000 y 14,5% hasta 16.666. Hasta 2026 rige la Ley
   2155 de 2021 (de nuevo vigente por la Sentencia C-540 de 2023), con límite de 100.000 UVT. Desde 2027, por la Ley 2646
   de 2026, el límite es de 130.000 UVT y hay un tramo del 16% desde 100.000 UVT al año o 16.666 en el bimestre.
-- La nómina avisa desde cuándo puede haber retención por salarios (95 UVT, y 65 desde 2027), sin calcularla. Todavía no
-  aplica los aportes nuevos a salud, SENA e ICBF de quien devenga más de tres salarios mínimos desde 2027, tampoco al leer
-  la PILA: si aparece un caso, lo avisa y dice cuánto le corresponde de salud al trabajador.
+- Desde 2027 la nómina y la lectura de la PILA aplican los aportes nuevos de quien devenga más de tres salarios mínimos
+  (Ley 2646 de 2026, arts. 23 y 25): entre 4,5 % y 6,5 % de salud a cargo del trabajador y, del empleador exonerado, 15 % de
+  salud sobre lo que pase de tres mínimos. El SENA (3 %) y el ICBF (5 %) se toman de la planilla. Si la salud no coincide con
+  la ley, o el SENA o el ICBF se apartan más del 10 %, lo avisa al adjuntarla. Los tramos se miran con todas las planillas
+  del mes: registre la ordinaria antes que sus correcciones.
+- La nómina avisa desde cuándo puede haber retención por salarios (95 UVT, y 65 desde 2027), sin calcularla.
 - ReteIVA: 15% del IVA. IVA: 19%.
 - Base de ingresos del SIMPLE: por causación (fecha de factura) o por caja (fecha de recaudo), según
   *Configuración*.

@@ -33,7 +33,7 @@
 
 <div class="tarjeta">
   <h2>Nómina de un mes sin PILA</h2>
-  <p class="nota">Para pagar el salario antes de liquidar la planilla: toma el salario base de los empleados activos y estima los descuentos (4 % salud, 4 % pensión y fondo de solidaridad desde cuatro salarios mínimos), aproximados como en la PILA. En el mes de ingreso calcula solo los días desde la fecha de ingreso. Agrega el subsidio de transporte a quien tiene derecho. Al registrar la PILA de ese mes, el salario y los descuentos se ajustan a lo liquidado.</p>
+  <p class="nota">Para pagar el salario antes de liquidar la planilla: toma el salario base de los empleados activos y estima los descuentos (4 % de salud, o entre 4,5 % y 6,5 % desde 2027 para quien pasa de tres salarios mínimos, 4 % de pensión y fondo de solidaridad desde cuatro salarios mínimos), aproximados como en la PILA. En el mes de ingreso calcula solo los días desde la fecha de ingreso. Agrega el subsidio de transporte a quien tiene derecho. Al registrar la PILA de ese mes, el salario y los descuentos se ajustan a lo liquidado.</p>
   <form method="post" action="/nomina/nuevo" class="filtros" style="margin:0"><div><label>Mes trabajado</label><input type="month" name="periodo" value="{{ periodo_sugerido }}" required style="width:200px"></div>
     <label class="check"><input type="checkbox" name="mover_bloqueo"> Permitir meses bloqueados</label>
     {% if provisional %}<label class="check"><input type="checkbox" name="usar_provisionales"> Usar el salario mínimo y el subsidio de {{ provisional }}</label>{% endif %}

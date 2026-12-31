@@ -51,10 +51,12 @@ def _bimestres(s, anio):
     return filas
 
 
-def _propuesta(s, p, archivo):
+def _propuesta(s, p, archivo, leidas=()):
+    nomina.repartir_pila(s, p, leidas)
     existente = s.query(PlanillaPila).filter_by(numero=p.numero).first()
     nit_empresa = (contab.config(s, "empresa_nit", "") or "").split("-")[0].replace(".", "").strip()
-    avisos = list(p.advertencias)
+    falta = nomina.falta_el_minimo(s, p)
+    avisos = [*p.advertencias, *([falta] if falta else p.avisos_salud)]
     ajena = p.tipo == "I"
     if not p.nit_aportante:
         avisos.append("No se pudo leer el NIT del aportante; verifique en el PDF que la planilla es de la empresa.")
@@ -117,7 +119,7 @@ def _registrar(anio):
             raise ValueError("Marque «registrar» en las planillas que quiere contabilizar.")
         mover = bool(request.form.get("mover_bloqueo"))
         hechas, nominas, avisos, creados, anios, de_bandeja = [], 0, [], set(), set(), False
-        for p, archivo, fecha in sorted(elegidas, key=lambda x: (x[0].periodo_pension, x[0].numero)):
+        for p, archivo, fecha in sorted(elegidas, key=lambda x: pila.orden_de_registro(x[0])):
             if s.query(PlanillaPila).filter_by(numero=p.numero).first():
                 de_bandeja = bandeja.resolver(s, "pila", p.numero) is not None or de_bandeja
                 continue  # ya registrada
@@ -125,6 +127,10 @@ def _registrar(anio):
             try:
                 if fecha is None:
                     raise ValueError("indique la fecha de pago.")
+                nomina.repartir_pila(s, p)
+                if falta := nomina.falta_el_minimo(s, p):
+                    raise ValueError(falta)
+                propios += p.avisos_salud
                 # Cada planilla en su propio punto de restauración: si una no se puede registrar, las demás sí
                 with contab.bloqueo_movido(s, _fechas_registro(s, p.periodo_pension, fecha), mover), s.begin_nested():
                     nomina.pasar_a_su_mes(s, p.periodo_pension, propios, creados)
@@ -192,7 +198,8 @@ def lista():
             except ValueError as e:
                 errores.append(str(e))
     s = Session()
-    propuestas = [_propuesta(s, p, a) for p, a in sorted(leidas, key=lambda x: (x[0].periodo_salud, x[0].numero))]
+    leidas.sort(key=lambda x: pila.orden_de_registro(x[0]))
+    propuestas = [_propuesta(s, p, a, [x for x, _ in leidas[:i]]) for i, (p, a) in enumerate(leidas)]
     planillas = (s.query(PlanillaPila).options(selectinload(PlanillaPila.lineas))
                  .filter(PlanillaPila.fecha.between(date(anio, 1, 1), date(anio, 12, 31)))
                  .order_by(PlanillaPila.fecha.desc()).all())

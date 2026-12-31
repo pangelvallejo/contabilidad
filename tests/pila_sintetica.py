@@ -27,7 +27,8 @@ def pdf_pila(numero="11112222", periodo_salud="2026-04", periodo_pension="2026-0
         f = {"pension": x.get("pension", redondear(round(ibc * x.get("tasa_pension", 0.16), 2))),
              "salud": x.get("salud", redondear(round(ibc * x.get("tasa_salud", salud_t), 2))),
              "arl": redondear(ibc * 0.00522), "ccf": redondear(ibc * 0.04),
-             "sena": redondear(ibc * 0.02) if parafiscales else 0, "icbf": redondear(ibc * 0.03) if parafiscales else 0}
+             "sena": x.get("sena", redondear(ibc * 0.02) if parafiscales else 0),
+             "icbf": x.get("icbf", redondear(ibc * 0.03) if parafiscales else 0)}
         filas.append((doc, nombre, ibc, afp, f, x, signo))
         eps = x.get("eps", "EPS001")
         por_afp[afp] = por_afp.get(afp, 0) + signo * f["pension"]

@@ -126,7 +126,7 @@ def _bajo_el_minimo(s, periodo):
 @bp.route("/nuevo", methods=["POST"])
 def nuevo_mes():
     """Nómina de un mes que aún no tiene PILA (se paga antes de la planilla): salario base de los empleados activos y
-    descuentos estimados del 4 % y 4 %. Cuando llegue la PILA de ese mes, sus valores reemplazan los estimados."""
+    descuentos estimados de salud y pensión. Cuando llegue la PILA de ese mes, sus valores reemplazan los estimados."""
     s = Session()
     periodo = _periodo_valido(request.form.get("periodo", ""))
     try:
