@@ -9,9 +9,13 @@ las administradoras sea igual al total a pagar de la planilla.
 Reparto (empleado dependiente):
 - Pensión: 16 % del IBC; 12 % a cargo del empleador y 4 % del trabajador (Ley 100 de 1993, art. 20). El fondo de
   solidaridad pensional y los aportes voluntarios del afiliado son del trabajador.
-- Salud: 12,5 %; 8,5 % del empleador y 4 % del trabajador. Por los trabajadores que devengan menos de diez salarios
-  mínimos y están exonerados (art. 114-1 E.T.) solo se paga el 4 % del trabajador. La exoneración es de cada
+- Salud hasta 2026: 12,5 %; 8,5 % del empleador y 4 % del trabajador. Por los trabajadores que devengan menos de diez
+  salarios mínimos y están exonerados (art. 114-1 E.T.) solo se paga el 4 % del trabajador. La exoneración es de cada
   trabajador, así que el reparto se hace con la tasa de cada uno y se suma por EPS.
+- Salud desde 2027 (Ley 2646 de 2026, arts. 23 y 25): quien devenga hasta tres salarios mínimos sigue igual, con el 4 %
+  del trabajador. Desde ahí el trabajador paga entre 4,5 % y 6,5 % de su IBC y el empleador exonerado, 15 % de lo que el
+  IBC pase de tres mínimos (más 5 % al ICBF y 3 % al SENA). La planilla trae un solo valor de salud por trabajador: se
+  compara con lo que da la ley y, si no coincide, se avisa.
 - Riesgos laborales, caja de compensación, SENA, ICBF, ESAP y MEN: a cargo del empleador.
 - Intereses de mora: gasto financiero del aportante.
 """
@@ -19,9 +23,20 @@ import re
 import unicodedata
 from dataclasses import dataclass, field
 from datetime import date
-from decimal import Decimal
+from decimal import ROUND_CEILING, Decimal
 
 CERO = Decimal("0")
+
+# Salud a cargo del trabajador desde 2027: (hasta cuántos salarios mínimos de IBC, tarifa). Art. 204 de la Ley 100 de 1993,
+# modificado por el art. 25 de la Ley 2646 de 2026.
+SALUD_TRABAJADOR = ((3, Decimal("0.04")), (4, Decimal("0.045")), (10, Decimal("0.055")), (20, Decimal("0.06")),
+                    (25, Decimal("0.065")))
+SALUD_EMPLEADOR_EXCESO = Decimal("0.15")  # sobre lo que el IBC pase de tres mínimos (art. 114-1 E.T.)
+SALUD_EMPLEADOR_PLENA = Decimal("0.085")  # el empleador sin exoneración, sobre todo el IBC
+TOPE_EXENTO = 3
+TASA_MINIMA = Decimal("0.04")             # salud del trabajador que devenga hasta tres mínimos (y de todos hasta 2026)
+TASA_PENSION = Decimal("0.16")
+TOLERANCIA = Decimal(100)                 # pesos: el IBC se aproxima y al llevarlo a 30 días la diferencia crece
 
 SECCIONES = {
     "TOTALES SALUD": "salud",
@@ -78,6 +93,7 @@ class CotizanteLeido:
     correccion: str = ""              # planilla N: A (registro anterior) o C (corregido)
     salud_trabajador: Decimal = CERO
     pension_trabajador: Decimal = CERO
+    ibc_diferencia: Decimal | None = None  # corrección sin pensión de 2027 en adelante: lo que cambia el IBC del mes
 
     @property
     def signo(self):
@@ -86,7 +102,8 @@ class CotizanteLeido:
 
     def registro(self):
         """Lo que se guarda en la planilla (JSON) para armar y volver a calcular la nómina."""
-        return {k: str(v) if isinstance(v, Decimal) else v for k, v in self.__dict__.items()}
+        return {k: str(v) if isinstance(v, Decimal) else v for k, v in self.__dict__.items()
+                if k != "ibc_diferencia" or v is not None}
 
 
 @dataclass
@@ -106,6 +123,9 @@ class PilaLeida:
     lineas: list = field(default_factory=list)
     cotizantes: list = field(default_factory=list)
     advertencias: list = field(default_factory=list)
+    avisos_salud: list = field(default_factory=list)  # salud que no coincide con lo que da la ley desde 2027
+    sin_coincidir: int = 0            # trabajadores cuya salud no coincide con la ley
+    con_tarifas_2027: int = 0         # trabajadores de más de tres mínimos con la salud repartida según la ley
 
     @property
     def mora(self):
@@ -169,6 +189,222 @@ def _redondear(v: Decimal) -> Decimal:
     return v.quantize(Decimal("1"))
 
 
+def techo_100(v):
+    """Los aportes a seguridad social se aproximan al múltiplo de 100 superior."""
+    return (Decimal(v) / 100).to_integral_value(rounding=ROUND_CEILING) * 100
+
+
+def tarifa_salud_trabajador(ibc_mensual, minimo, holgura=CERO):
+    """Tarifa de salud a cargo del trabajador desde 2027, según su IBC del mes en salarios mínimos. `holgura`: pesos que
+    puede sumar llevar a 30 días el IBC aproximado de un mes incompleto (ver holgura_por_dias)."""
+    return next((t for hasta, t in SALUD_TRABAJADOR if ibc_mensual <= hasta * minimo + holgura), SALUD_TRABAJADOR[-1][1])
+
+
+def holgura_por_dias(dias):
+    return Decimal(30) / dias if 0 < dias < 30 else CERO
+
+
+def _minimo_del_programa(anio):
+    from . import parametros
+    return parametros.valor(None, "smmlv", anio)[0]
+
+
+@dataclass
+class Acumulado:
+    """Lo que las demás planillas del mes ya traen de un trabajador, sin sus licencias no remuneradas."""
+    ibc: Decimal = CERO
+    dias: int = 0
+    salud: Decimal = CERO
+    pension: Decimal = CERO
+    trabajador: Decimal = CERO
+
+    def sumar(self, c: dict, tipo):
+        """`c`: un cotizante de una planilla de tipo `tipo`, como se guarda (ver CotizanteLeido.registro)."""
+        if "SLN" in (c.get("novedades") or []):
+            return
+        v = {k: Decimal(str(c.get(k) or 0)) for k in ("ibc", "dias", "salud", "salud_trabajador", "pension")}
+        signo = -1 if c.get("correccion") == "A" else 1
+        if tipo == "N" and not c.get("correccion"):  # solo la diferencia: el IBC puede venir completo
+            diferencia = c.get("ibc_diferencia")
+            v["ibc"] = Decimal(str(diferencia)) if diferencia is not None else v["pension"] / TASA_PENSION
+            self.dias = max(self.dias, int(v["dias"]))
+        else:
+            self.dias += signo * int(v["dias"])
+        self.ibc += signo * v["ibc"]
+        self.salud += signo * v["salud"]
+        self.pension += signo * v["pension"]
+        self.trabajador += signo * v["salud_trabajador"]
+
+
+def _liquidaciones(ibc, dias, minimos):
+    """[(tarifa, parte del trabajador, parte del empleador, exceso sobre tres mínimos o None)] de las formas en que un
+    operador puede liquidar la salud de ese IBC desde 2027; la primera es la de la ley con el primer salario mínimo. En un
+    mes incompleto los tres mínimos se pueden mirar por los días o por el mes, y junto a la frontera de un tramo el
+    redondeo del IBC puede llevar al vecino. El exceso es None con el 8,5 % del empleador sin exoneración."""
+    res = []
+    for exonerado in (True, False):
+        for minimo in minimos:
+            for parte in dict.fromkeys((Decimal(dias) / 30, Decimal(1))):
+                mes, holgura = ibc / parte, holgura_por_dias(dias)
+                exceso = max(ibc - TOPE_EXENTO * minimo * parte, CERO)
+                empleador = exceso * SALUD_EMPLEADOR_EXCESO if exonerado else ibc * SALUD_EMPLEADOR_PLENA
+                for tarifa in dict.fromkeys(tarifa_salud_trabajador(mes + x, minimo, holgura) for x in (0, -TOLERANCIA, TOLERANCIA)):
+                    res.append((tarifa, techo_100(ibc * tarifa), techo_100(empleador), exceso if exonerado else None))
+    return res
+
+
+def _asignar(filas, valor):
+    """Reparte entre los registros de un trabajador la salud a su cargo: según el IBC, sin pasar de lo pagado en cada uno."""
+    valor, ibc = max(valor, CERO), sum((f.ibc for f in filas), CERO)
+    for f in filas:
+        f.salud_trabajador = min(_redondear(valor * f.ibc / ibc), f.salud)
+    resto = valor - sum((f.salud_trabajador for f in filas), CERO)
+    for f in filas:
+        parte = max(min(resto, f.salud - f.salud_trabajador), -f.salud_trabajador)
+        f.salud_trabajador += parte
+        resto -= parte
+
+
+def _salud_2027(p, previos, minimo_de):
+    """Corrige la parte del trabajador en la salud de quien devenga más de tres salarios mínimos desde 2027 (arts. 23 y 25
+    de la Ley 2646 de 2026) y avisa lo que no coincide con la ley. `previos`: {documento: Acumulado} de las demás planillas
+    del mes: los tramos son del mes, así que una adicional o una corrección paga la diferencia.
+
+    La planilla de diciembre de 2026 trae la salud de enero de 2027: se reparte con la regla que muestre lo pagado."""
+    p.con_tarifas_2027, p.sin_coincidir, p.avisos_salud = 0, 0, []
+    if max(p.periodo_salud, p.periodo_pension) < "2027-01" or p.tipo == "I":  # la de un independiente tiene otras tarifas
+        return
+    minimo, repartidos, excesos = minimo_de(int(p.periodo_pension[:4])), set(), []
+    minimos = list(dict.fromkeys((minimo, minimo_de(int(p.periodo_salud[:4])))))
+    grupos = {}
+    for c in p.cotizantes:
+        c.ibc_diferencia = None
+        if c.ibc:
+            grupos.setdefault((c.documento, c.correccion), []).append(c)
+    for (documento, correccion), registros in grupos.items():
+        previo = previos.get(documento) if not correccion else None
+        ok, exceso = _salud_del_trabajador(p, registros, previo, minimo, minimos)
+        if ok:
+            repartidos.add(documento)
+        excesos.append(exceso)
+    p.con_tarifas_2027 = len(repartidos)
+    if repartidos and p.tipo != "N" and not previos and None not in excesos:
+        _revisar_parafiscales(p, sum(excesos, CERO), len(repartidos))
+
+
+def _salud_del_trabajador(p, registros, previo, minimo, minimos):
+    """(¿se repartió como manda la ley desde 2027?, exceso sobre tres mínimos o None si no se sabe) de un trabajador."""
+    from .formato import pesos
+    de_2027, suelta = p.periodo_pension >= "2027-01", p.tipo == "N" and not registros[0].correccion
+    filas = [f for f in registros if "SLN" not in f.novedades]
+    sln = [f for f in registros if "SLN" in f.novedades
+           and f.ibc * 30 / (f.dias or 30) > TOPE_EXENTO * minimo + holgura_por_dias(f.dias)]
+
+    def licencias():  # no hay salario del que descontar: lo que se paga es del empleador
+        for f in sln:
+            if not de_2027 or abs(f.salud - f.ibc * TASA_MINIMA) > TOLERANCIA:
+                f.salud_trabajador = CERO
+    if de_2027:
+        licencias()
+    if not filas:
+        return False, CERO
+    if suelta and previo is None:
+        return _correccion_sin_ordinaria(p, filas, minimo), None
+    c, previo = filas[0], previo or Acumulado()
+    ibc, pagado = sum((f.ibc for f in filas), CERO), sum((f.salud for f in filas), CERO)
+    if suelta and not pagado:
+        return False, CERO  # corrige riesgos o caja
+    dias = sum(f.dias for f in filas)
+    dias = min(max(dias, previo.dias) if suelta else dias + previo.dias, 30) or 30
+    if not suelta:
+        diferencias = [ibc]
+    elif c.pension:
+        diferencias = [sum((f.pension for f in filas), CERO) / TASA_PENSION]
+    elif previo.pension:
+        diferencias = [CERO]  # cotiza a pensión y no se corrige: repite el IBC
+    else:  # pensionado: no se sabe si el IBC viene completo o es solo la diferencia
+        diferencias = [max(ibc - previo.ibc, CERO), ibc] if ibc >= previo.ibc else [ibc]
+    margen, primera = 2 * TOLERANCIA * (len(filas) + bool(previo.ibc)), None
+    for i, diferencia in enumerate(diferencias):
+        total = previo.ibc + diferencia
+        if total * 30 / dias <= TOPE_EXENTO * minimo + holgura_por_dias(dias):
+            if any(abs(pagado + previo.salud - total * t) <= margen for t in (TASA_MINIMA, Decimal("0.125"))):
+                return False, CERO  # no pasa de tres mínimos y lo pagado lo confirma
+            continue
+        plena = c.exonerado is not True or total * 30 / dias >= 10 * minimo
+        if not de_2027 and (abs(pagado + previo.salud - total * TASA_MINIMA) <= margen
+                            or plena and abs(pagado + previo.salud - total * Decimal("0.125")) <= margen):
+            return False, CERO  # diciembre de 2026 con las tarifas anteriores
+        for tarifa, trabajador, empleador, exceso in _liquidaciones(total, dias, minimos):
+            if i == 0:
+                primera = primera or (diferencia, trabajador, empleador)
+            if abs(pagado + previo.salud - trabajador - empleador) > margen:
+                continue
+            _asignar(filas, trabajador - previo.trabajador)
+            if suelta and not c.pension:
+                c.ibc_diferencia = diferencia
+            licencias()
+            queda = previo.trabajador + sum((f.salud_trabajador for f in filas), CERO)
+            if abs(queda - trabajador) > margen:
+                p.avisos_salud.append(
+                    f"{c.nombre}: por el orden en que se registraron las planillas del mes quedan {pesos(queda)} de salud a su "
+                    f"cargo y le corresponden {pesos(trabajador)}. Después de registrar esta, elimine la otra planilla del mes y "
+                    "vuelva a registrarla: el reparto queda bien.")
+            if exceso is None and c.exonerado:
+                p.avisos_salud.append(
+                    f"{c.nombre}: la planilla liquidó el 8,5 % de salud del empleador sobre todo el IBC. Un empleador exonerado "
+                    "paga el 15 % de lo que pase de tres salarios mínimos (Ley 2646 de 2026, art. 23): revísela con el operador.")
+            return True, exceso
+    if primera is None:
+        return False, CERO  # no pasa de tres mínimos
+    diferencia, trabajador, empleador = primera
+    _asignar(filas, trabajador - previo.trabajador)
+    if suelta and not c.pension:
+        c.ibc_diferencia = diferencia
+    if c.correccion != "A":  # el registro anterior de una corrección es el que se está arreglando
+        p.sin_coincidir += 1
+        otras = f" (con las otras planillas del mes, {pesos(pagado + previo.salud)})" if previo.salud else ""
+        p.avisos_salud.append(
+            f"{c.nombre} devenga más de tres salarios mínimos y la planilla liquidó {pesos(pagado)} de salud{otras}. Con las reglas "
+            f"que rigen desde 2027 serían unos {pesos(trabajador + empleador)} en el mes (Ley 2646 de 2026, arts. 23 y 25). Se tomó "
+            f"{pesos(sum((f.salud_trabajador for f in filas), CERO))} como parte del trabajador: revise la planilla con el operador.")
+    return False, None
+
+
+def _correccion_sin_ordinaria(p, filas, minimo):
+    """Una corrección que solo trae la diferencia, sin la planilla que corrige registrada. Si todo lo corregido pasa de tres
+    mínimos, el empleador paga 15 % de esa base; si no, no se puede separar con certeza y se avisa."""
+    from .formato import pesos
+    ok = False
+    for c in filas:
+        base = c.pension / TASA_PENSION if c.pension else c.ibc
+        propio = c.salud - base * SALUD_EMPLEADOR_EXCESO
+        if any(abs(c.salud - base * t) <= TOLERANCIA for t in (TASA_MINIMA, SALUD_EMPLEADOR_PLENA, Decimal("0.125"))):
+            continue  # las tarifas de quien no pasa de tres mínimos
+        if 0 <= propio <= c.salud and any(abs(propio - base * t) <= 2 * TOLERANCIA for _, t in SALUD_TRABAJADOR[1:]):
+            c.salud_trabajador, ok = _redondear(propio), True
+        elif c.salud:
+            tarifa = tarifa_salud_trabajador(max(c.ibc, base), minimo)
+            c.salud_trabajador = min(techo_100(base * tarifa), c.salud)
+            p.sin_coincidir += 1
+            p.avisos_salud.append(
+                f"{c.nombre}: no se pudo separar con certeza la salud de la corrección ({pesos(c.salud)}). Se tomó "
+                f"{pesos(c.salud_trabajador)} como parte del trabajador. Registre primero la planilla que corrige.")
+    return ok
+
+
+def _revisar_parafiscales(p, exceso, personas):
+    """SENA 3 % e ICBF 5 % sobre lo que cada trabajador pase de tres mínimos (art. 23). Su base puede no ser igual al IBC de
+    salud, así que solo se avisa una diferencia de más del 10 %."""
+    from .formato import pesos
+    for clave, tarifa in (("sena", Decimal("0.03")), ("icbf", Decimal("0.05"))):
+        pagado, ley = sum((l.cotizacion for l in p.lineas if l.subsistema == clave), CERO), exceso * tarifa
+        if abs(pagado - ley) > max(2 * TOLERANCIA * personas, ley / 10):
+            p.avisos_salud.append(
+                f"{NOMBRES_SUBSISTEMA[clave]}: la planilla liquidó {pesos(pagado)} y, por quienes devengan más de tres salarios "
+                f"mínimos, serían unos {pesos(techo_100(ley))} (Ley 2646 de 2026, art. 23). Revísela con el operador.")
+
+
 def _parte_trabajador(c: CotizanteLeido, exonerado_general: bool):
     """Lo que se le descuenta a este cotizante, según la tasa a la que se liquidó su propio aporte."""
     tasa = c.pension / c.ibc if c.ibc else CERO
@@ -189,14 +425,22 @@ def _parte_trabajador(c: CotizanteLeido, exonerado_general: bool):
         c.salud_trabajador = c.salud if exonerado else _redondear(c.salud * 4 / Decimal("12.5"))
 
 
-def repartir(lineas, total_nomina: Decimal, cotizantes=()) -> tuple[bool, bool]:
-    """Asigna a cada línea la parte del empleador y la del trabajador. Con el detalle por cotizante suma lo de cada
-    uno; si el detalle no cuadra con lo pagado a la administradora, usa la tasa media de la planilla.
-    Devuelve (exonerada, detalle_cuadra)."""
+def orden_de_registro(p):
+    """Clave para registrar varias planillas: las correcciones van después de lo que corrigen."""
+    return p.periodo_pension, p.tipo == "N", len(p.numero), p.numero
+
+
+def repartir(p: PilaLeida, minimo_de=_minimo_del_programa, previos=None):
+    """Asigna a cada línea de la planilla leída la parte del empleador y la del trabajador. Con el detalle por cotizante
+    suma lo de cada uno; si el detalle no cuadra con lo pagado a la administradora, usa la tasa media de la planilla.
+    `minimo_de(año)`: el salario mínimo. `previos`: lo que traen las otras planillas del mes (ver _salud_2027). Al leer el PDF
+    no se consulta la base, para no retenerla: se repite con esos datos antes de mostrarla o registrarla."""
+    lineas, total_nomina, cotizantes = p.lineas, p.total_nomina, p.cotizantes
     salud = sum((l.cotizacion for l in lineas if l.subsistema == "salud"), CERO)
     general = total_nomina > 0 and salud / total_nomina < Decimal("0.06")
     for c in cotizantes:
         _parte_trabajador(c, general)
+    _salud_2027(p, previos or {}, minimo_de)
     cuadra = bool(cotizantes)
     for l in lineas:
         neto = l.total - l.mora
@@ -213,12 +457,18 @@ def repartir(lineas, total_nomina: Decimal, cotizantes=()) -> tuple[bool, bool]:
                 cuadra = False
                 if es_pension:
                     trabajador = _redondear(l.cotizacion * 4 / 16) + l.solidaridad + l.voluntario_afiliado
+                elif p.periodo_pension >= "2027-01" and salud and total_nomina:
+                    # La misma proporción de los que sí se leyeron o, sin ellos, el 4 % que paga por lo menos el trabajador
+                    leida = sum((c.signo * c.salud for c in propios), CERO)
+                    parte = (sum((c.signo * c.salud_trabajador for c in propios), CERO) / leida if leida > 0
+                             else total_nomina * TASA_MINIMA / salud)
+                    trabajador = _redondear(l.cotizacion * min(parte, Decimal(1)))
                 else:
                     trabajador = l.cotizacion if general else _redondear(l.cotizacion * 4 / Decimal("12.5"))
         l.trabajador = min(max(trabajador, CERO), max(neto, CERO))
         l.empleador = neto - l.trabajador
-    exonerado = not any(l.empleador for l in lineas if l.subsistema in ("salud", "sena", "icbf"))
-    return exonerado, cuadra
+    p.exonerado = not any(l.empleador for l in lineas if l.subsistema in ("salud", "sena", "icbf"))
+    p.detalle_cuadra = cuadra
 
 
 def leer_pila(contenido: bytes, paginas=None) -> PilaLeida:
@@ -264,9 +514,9 @@ def _interpretar(paginas, celdas) -> PilaLeida:
                                  [c for p, c in zip(paginas, celdas) if _es_detalle(p)])
     except (ValueError, IndexError, ArithmeticError):
         cotizantes = []
-    exonerado, cuadra = repartir(lineas, cab["total_nomina"], cotizantes)
-    p = PilaLeida(lineas=lineas, cotizantes=cotizantes, exonerado=exonerado, detalle_cuadra=cuadra,
-                  advertencias=avisos, **cab)
+    p = PilaLeida(lineas=lineas, cotizantes=cotizantes, advertencias=avisos, **cab)
+    repartir(p)
+    cuadra = p.detalle_cuadra
     personas = len({c.documento for c in cotizantes})
     if not cotizantes:
         avisos.append("No se pudo leer el detalle por cotizante; los totales sí cuadran. Haga la nómina del mes a mano.")
@@ -275,7 +525,8 @@ def _interpretar(paginas, celdas) -> PilaLeida:
                       "pagado a cada administradora: se registran los aportes, pero la nómina del mes debe hacerla a mano.")
     elif p.empleados and p.empleados not in (personas, len(cotizantes)):
         avisos.append(f"El detalle trae {personas} empleado(s) y el encabezado {p.empleados}; revise la nómina del mes.")
-    if cuadra and len({c.salud_trabajador == c.salud for c in cotizantes if c.salud_trabajador}) > 1:
+    if (cuadra and p.periodo_pension < "2027-01" and not (p.con_tarifas_2027 or p.avisos_salud)
+            and len({c.salud_trabajador == c.salud for c in cotizantes if c.salud_trabajador}) > 1):
         avisos.append("Hay trabajadores con exoneración y sin ella (art. 114-1 E.T.): la salud se repartió según la "
                       "tasa de cada uno.")
     if p.fecha_pago is None:

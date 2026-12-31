@@ -147,16 +147,8 @@ def test_avisos_de_nomina_de_2027(cliente_web, s):
         n = s.query(NominaEmpleado).filter_by(periodo=periodo).one()
         t = cliente_web.get(f"/nomina/{periodo}").data.decode()
         assert nomina.requiere_retencion(s, n) == retencion == ("pagos desde 65 UVT" in t), periodo
-        assert ("devenga más de tres salarios mínimos" in t) == (periodo >= "2027"), periodo
-    # 6.000.000 son 3,1 mínimos: 4,5 %. Al corregir el descuento el aviso se quita
-    assert "el 4,5 % de su base de cotización, unos $ 270.000" in t and "la nómina tiene $ 240.000" in t
-    cliente_web.post("/nomina/2027-01", data={"accion": "editar", "nomina_id": n.id, "dias": "30", "salario": "6.000.000",
-                                              "salud": "270.000", "pension": "240.000"})
-    assert "devenga más de tres" not in cliente_web.get("/nomina/2027-01").data.decode()
-    s.get(Empleado, e).salario = 3 * 1927746
-    s.commit()
-    cliente_web.post("/nomina/nuevo", data={"periodo": "2027-02"})
-    assert "devenga más de tres" not in cliente_web.get("/nomina/2027-02").data.decode()
+    # 6.000.000 son 3,4 mínimos de 2026 (4 %) y 3,1 de 2027 (4,5 %)
+    assert [n.salud for n in s.query(NominaEmpleado).order_by(NominaEmpleado.periodo)] == [240000, 270000]
 
 
 def test_sobretasa_del_ordinario_se_advierte(cliente_web, s):
@@ -253,14 +245,12 @@ def test_configuracion_enlaza_y_rechaza_anios_absurdos(cliente_web):
     assert cliente_web.get("/configuracion/anio/1800").status_code == 404
 
 
-@pytest.mark.parametrize("salario,integral,dias,esperado", [
-    (3 * 1927746, False, 30, None), (6_000_000, False, 30, ("4.5", 270_000)), (8_000_000, False, 30, ("5.5", 440_000)),
-    (4_000_000, False, 15, ("5.5", 220_000)), (26_000_000, True, 30, ("5.5", 1_001_000)),
-    (25_000_000, False, 30, ("6", 1_500_000)), (60_000_000, False, 30, ("6.5", 3_132_600))])
-def test_salud_del_trabajador_desde_2027(s, salario, integral, dias, esperado):
-    n = NominaEmpleado(periodo="2027-01", dias=dias, salario=D(salario),
-                       empleado=Empleado(salario=D(salario), salario_integral=integral))
-    r = nomina.salud_trabajador_2027(s, n)
-    assert r == (esperado and (D(esperado[0]), D(esperado[1])))
-    n.periodo = "2026-12"
-    assert nomina.salud_trabajador_2027(s, n) is None
+@pytest.mark.parametrize("salario,integral,dias,salud", [
+    (3 * 1927746, False, 30, 231_400), (6_000_000, False, 30, 270_000), (4 * 1927746, False, 30, 347_000),
+    (8_000_000, False, 30, 440_000), (4_000_000, False, 15, 220_000), (26_000_000, True, 30, 1_001_000),
+    (25_000_000, False, 30, 1_500_000), (60_000_000, False, 30, 3_132_600)])
+def test_salud_estimada_desde_2027(s, salario, integral, dias, salud):
+    e = Empleado(salario=D(salario), salario_integral=integral)
+    assert nomina.descuentos_estimados(s, e, D(salario), "2027-01", dias)[0] == salud
+    antes = nomina.descuentos_estimados(s, e, D(salario), "2026-12", dias)[0]
+    assert abs(antes - min(salario * (D("0.7") if integral else 1), 25 * 1750905) * D("0.04")) <= 100
