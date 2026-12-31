@@ -605,6 +605,7 @@ def presupuesto_vs_real(session, anio: int, corte: date | None = None):
 # ------------------------------------------------------------------ SIMPLE vs régimen ordinario
 
 TARIFA_RENTA_ORDINARIA = Decimal("0.35")
+SOBRETASA_ORDINARIO = Decimal("0.05")
 
 
 def comparar_regimenes(session, anio: int, corte: date | None = None):
@@ -620,10 +621,17 @@ def comparar_regimenes(session, anio: int, corte: date | None = None):
     ingresos = proy.ingresos_proyectados
     ica_por_mil = impuestos.ica_por_mil(session)
     ica = contab.redondear(ingresos * ica_por_mil / 1000, "1")
-    # En el ordinario el ICA pagado es deducible de la renta (art. 115 E.T.; el descuento tributario del 50 %
-    # fue eliminado por la Ley 2277 de 2022 a partir de 2023).
+    # En el ordinario el ICA pagado es deducible de la renta (art. 115 E.T.). Desde 2027 se puede escoger, en cambio, un
+    # descuento del 50 % (art. 69 de la Ley 2646 de 2026): la pantalla lo advierte y la estimación no lo calcula.
     utilidad_fiscal = max(ingresos - gastos_proy - ica, CERO)
-    renta = contab.redondear(utilidad_fiscal * TARIFA_RENTA_ORDINARIA, "1")
+    # Sobretasa de 5 puntos con renta líquida desde 38.000 UVT (art. 240 E.T., par. 8, y art. 70 de la Ley 2646 de 2026).
+    # En 2029 y 2030 puede bajar o no aplicar según el PIB: se advierte y no se suma.
+    umbral = 38000 * impuestos.uvt(anio, session)
+    sobretasa = SOBRETASA_ORDINARIO if anio in (2027, 2028) else CERO
+    tarifa = TARIFA_RENTA_ORDINARIA + (sobretasa if utilidad_fiscal >= umbral else CERO)
+    posible = contab.redondear(utilidad_fiscal * SOBRETASA_ORDINARIO, "1") if (anio in (2029, 2030)
+                                                                             and utilidad_fiscal >= umbral) else CERO
+    renta = contab.redondear(utilidad_fiscal * tarifa, "1")
     renta_neta = renta
     ordinario = renta + ica
     # Los aportes a pensión del empleador se descuentan del SIMPLE, menos del ICA que incluye (art. 903 par. 4 E.T.).
@@ -631,14 +639,18 @@ def comparar_regimenes(session, anio: int, corte: date | None = None):
     pension = contab.redondear(impuestos.pension_empleador_pagada(session, inicio, fin) * factor, "1")
     descuento_pension = min(pension, max(proy.simple_proyectado - ica, CERO))
     simple = proy.simple_proyectado - descuento_pension
+    # Renta líquida en que ambos cuestan igual: 0,35·renta + ICA = SIMPLE. Si llega al umbral de la sobretasa, con 0,40, y
+    # nunca por debajo del umbral, donde el costo del ordinario salta
+    indiferente = (simple - ica) / TARIFA_RENTA_ORDINARIA
+    if sobretasa and indiferente >= umbral:
+        indiferente = max((simple - ica) / (TARIFA_RENTA_ORDINARIA + sobretasa), umbral)
     return {"proyeccion": proy, "ingresos": ingresos, "gastos": gastos_proy, "utilidad": utilidad_fiscal,
             "renta": renta, "ica": ica, "ica_por_mil": ica_por_mil, "renta_neta": renta_neta, "ordinario": ordinario,
             "simple": simple, "simple_bruto": proy.simple_proyectado, "descuento_pension": descuento_pension,
             "tarifa_simple": proy.tarifa, "diferencia": ordinario - simple,
-            "tarifa_renta": TARIFA_RENTA_ORDINARIA, "margen": _pct(utilidad_fiscal, ingresos),
-            # Punto de indiferencia, con la misma definición de margen que c.margen (renta líquida tras deducir el
-            # ICA): m tal que 0,35·ingresos·m + ICA = SIMPLE
-            "margen_indiferencia": _pct(simple - ica, ingresos * TARIFA_RENTA_ORDINARIA) if ingresos else None}
+            "sobretasa": tarifa > TARIFA_RENTA_ORDINARIA, "sobretasa_posible": posible, "tarifa_renta": tarifa, "margen": _pct(utilidad_fiscal, ingresos),
+            # Con la misma definición de margen que c.margen (renta líquida tras deducir el ICA)
+            "margen_indiferencia": _pct(indiferente, ingresos) if ingresos else None}
 
 
 # ------------------------------------------------------------------ informe de conciliación bancaria

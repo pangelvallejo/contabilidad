@@ -68,5 +68,6 @@
     {% set ns = namespace(desde=0) %}
     {% for hasta, t in tabla %}<tr><td>{{ ns.desde|numero }} a {{ hasta|numero }} UVT</td><td class="n">{{ t|pct }}</td></tr>{% set ns.desde = hasta %}{% endfor %}
   </table>
+  <p class="nota">{{ simple_norma(anio) }}. Ingresos inferiores a {{ simple_limite(anio)|numero }} UVT al año (art. 905 E.T.).</p>
 </div>
 {% endblock %}

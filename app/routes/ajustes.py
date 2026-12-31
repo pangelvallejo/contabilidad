@@ -290,13 +290,14 @@ def inicio():
                            restaurado=current_app.config.get("RESTAURADO"))
 
 
-def empleados_bajo_el_minimo(s, anio):
+def empleados_bajo_el_minimo(s, anio, hoy=None):
     """[(empleado, salario propuesto)] de los activos que ganan menos del mínimo confirmado de ese año."""
     minimo, estado, _ = parametros.valor(s, "smmlv", anio)
-    if estado == "provisional" or anio < date.today().year:
+    if estado == "provisional" or anio < (hoy or date.today()).year:
         return []
     filas = [(e, minimo * nomina.MINIMO_INTEGRAL if e.salario_integral else minimo)
-             for e in s.query(Empleado).filter_by(activo=True)]
+             for e in s.query(Empleado).filter_by(activo=True)
+             if e.fecha_retiro is None or e.fecha_retiro.year >= anio]
     return sorted([(e, m) for e, m in filas if 0 < e.salario < m], key=lambda f: f[0].nombre)
 
 
@@ -333,10 +334,11 @@ def valores_anio(anio):
             s.rollback()
             flash(f"No se guardó nada. {explicar(e)}", "error")
         return redirect(url_for("ajustes.valores_anio", anio=anio))
-    filas = [{"clave": c, "nombre": n, "vigente": parametros.valor(s, c, anio), "propuesto": parametros.propuesto(c, anio)}
+    distintos = parametros.distintos_de_la_norma(s, anio)
+    filas = [{"clave": c, "nombre": n, "vigente": parametros.valor(s, c, anio), "propuesto": parametros.propuesto(c, anio),
+              "distinto": c in distintos}
              for c, n in parametros.NOMBRES.items()]
-    return render_template("ajustes_anio.html", anio=anio, filas=filas, empleados=empleados_bajo_el_minimo(s, anio),
-                           reforma=anio >= config.REFORMA_2026["desde"])
+    return render_template("ajustes_anio.html", anio=anio, filas=filas, empleados=empleados_bajo_el_minimo(s, anio))
 
 
 def _nueva_subcuenta(s, padre):

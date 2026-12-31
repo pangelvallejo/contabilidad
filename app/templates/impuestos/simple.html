@@ -79,13 +79,13 @@
   </form>
   <div class="tarjeta">
     <h2>Tarifas bimestrales · actividades profesionales y de consultoría</h2>
-    <p class="nota">Art. 908 E.T. numeral 3, Ley 2155 de 2021 (vigente por la Sentencia C-540 de 2023). UVT {{ uvt_de or anio }}: {{ uvt|pesos }}.</p>
+    <p class="nota">{{ simple_norma(anio) }}. UVT {{ uvt_de or anio }}: {{ uvt|pesos }}.</p>
     <table>
       <thead><tr><th>Ingresos brutos del bimestre</th><th class="n">Tarifa</th></tr></thead>
       {% set ns = namespace(desde=0) %}
       {% for hasta, t in tabla %}<tr><td>{{ ns.desde|numero }} a {{ hasta|numero }} UVT ({{ (hasta * uvt)|pesos }})</td><td class="n">{{ t|pct }}</td></tr>{% set ns.desde = hasta %}{% endfor %}
     </table>
-    <p class="nota">El tope especial de 12.000 UVT para profesiones liberales fue declarado inexequible (Sentencia C-540 de 2023); rige el límite general de ingresos inferiores a {{ simple_limite(anio)|numero }} UVT al año. Confirme cualquier cambio normativo con el contador.</p>
+    <p class="nota">{% if anio < 2027 %}El tope especial de 12.000 UVT para profesiones liberales fue declarado inexequible (Sentencia C-540 de 2023); rige el límite general de{% else %}Límite del art. 905 E.T., modificado por el art. 72 de la Ley 2646 de 2026:{% endif %} ingresos inferiores a {{ simple_limite(anio)|numero }} UVT al año. Confirme cualquier cambio normativo con el contador.</p>
   </div>
 </div>
 {% endblock %}

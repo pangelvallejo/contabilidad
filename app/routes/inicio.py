@@ -322,12 +322,20 @@ def alertas(s, hoy, cubre=()):
         res.append(("critico" if limite < hoy else "advertencia", f"PILA de {trabajado}: "
                     + ("venció" if limite < hoy else "vence") + f" el {limite:%d/%m/%Y} y no se ha registrado", None,
                     "/adjuntar" if s.query(DocumentoPendiente).filter_by(estado="pendiente", tipo="pila").first() else "/pila/"))
-    # Valores del año sin confirmar: los del año en curso y, desde diciembre, los del siguiente
+    # Valores del año sin confirmar o distintos de la norma: los del año en curso y, desde diciembre, los del siguiente.
+    # Los salarios bajo el mínimo, solo de diciembre a febrero: el resto del año puede ser jornada parcial
+    from .ajustes import empleados_bajo_el_minimo
     con_empleados = calendario.hay_empleados(s, date.max)
     for anio in [hoy.year] + [hoy.year + 1] * (hoy.month == 12):
         faltan = [parametros.NOMBRES[c] for c in parametros.pendientes(s, anio) if c == "uvt" or con_empleados]
         if faltan:
             res.append(("advertencia", f"Valores de {anio} sin confirmar: {', '.join(faltan)}", None, f"/configuracion/anio/{anio}"))
+        if otros := [parametros.NOMBRES[c] for c in parametros.distintos_de_la_norma(s, anio)]:
+            res.append(("advertencia", f"Valores de {anio} distintos de los de la norma: {', '.join(otros)}", None,
+                        f"/configuracion/anio/{anio}"))
+        if (hoy.month == 12 and anio > hoy.year or hoy.month <= 2) and (bajo := empleados_bajo_el_minimo(s, anio, hoy)):
+            res.append(("advertencia", plural(len(bajo), "empleado") + f" con salario inferior al mínimo de {anio}", None,
+                        f"/configuracion/anio/{anio}"))
     return res
 
 

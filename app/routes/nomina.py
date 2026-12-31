@@ -8,7 +8,7 @@ from markupsafe import Markup
 from sqlalchemy import func
 from sqlalchemy.orm import selectinload
 
-from .. import archivos, bancos, contab, exportar, nomina, prestaciones
+from .. import archivos, bancos, contab, exportar, nomina, parametros, prestaciones
 from ..db import Session
 from ..models import (CERO, CONCEPTOS_NOMINA, DESCUENTOS_NOMINA, Banco, DescuentoNomina, Empleado, LineaNomina,
                       LineaPila, NominaEmpleado, PagoPrestacion, PlanillaPila, Tercero, fin_de_mes)
@@ -88,7 +88,7 @@ def lista():
     return render_template("nomina/lista.html", anio=anio, filas=filas, tot=tot,
                            empleados=s.query(Empleado).filter_by(activo=True).count(),
                            auxilio=nomina.auxilio_transporte(s, anio), smmlv=nomina.smmlv(s, anio),
-                           provisional=nomina.valores_provisionales(s, anio),
+                           provisional=nomina.valores_provisionales(s, anio), normas=parametros.normas_de_nomina(s, anio),
                            por_pagar=[(k, [r.empleado.nombre for r in lista], sum((r.pendiente for r in lista), CERO))
                                       for k, lista in avisos.items()],
                            periodo_sugerido=sugerido)

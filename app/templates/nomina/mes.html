@@ -32,7 +32,7 @@
   </div>
   {% for a in avisos[n.id] %}<div class="mensaje adv">{{ a }}</div>{% endfor %}
   {% if falta_auxilio[n.id] %}<div class="mensaje adv">Falta el subsidio de transporte: por su salario tiene derecho. {% if provisional %}No se agregó solo porque faltan los valores de {{ periodo[:4] }}: <a href="/configuracion/anio/{{ periodo[:4] }}">confírmelos</a> antes de pagar.{% else %}Agréguelo antes de pagar, o desmárquelo en su ficha si no le corresponde.{% endif %}</div>{% endif %}
-  {% if retencion[n.id] %}<div class="mensaje adv">Por el valor del mes puede requerir retención en la fuente por salarios (art. 383 E.T., pagos desde 95 UVT después de deducciones). Calcúlela con su contador y agréguela en «Otro descuento».</div>{% endif %}
+  {% if retencion[n.id] %}<div class="mensaje adv">Por el valor del mes puede requerir retención en la fuente por salarios (art. 383 E.T., pagos desde {{ retencion_salarios_desde(periodo[:4]|int) }} UVT después de deducciones). Calcúlela con su contador y agréguela en «Otro descuento».</div>{% endif %}
   <table class="liquidacion">
     <tr><td>Salario ({{ n.dias }} días)</td><td class="n">{{ n.salario|pesos }}</td><td class="acc"></td></tr>
     {% for l in n.lineas %}

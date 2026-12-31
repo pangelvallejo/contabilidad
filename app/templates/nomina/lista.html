@@ -41,7 +41,7 @@
 </div>
 <div class="tarjeta">
   <h2>Salario mínimo y subsidio de transporte {{ anio }}</h2>
-  <p class="nota">El subsidio de transporte lo reciben quienes devengan hasta dos salarios mínimos (Ley 15 de 1959). Valores de 2026: decretos 1469 y 1470 de 2025. Cámbielos cuando salga el decreto del año.</p>
+  <p class="nota">El subsidio de transporte lo reciben quienes devengan hasta dos salarios mínimos (Ley 15 de 1959).{% if normas %} Valores de {{ anio }}: {{ normas }}.{% endif %}</p>
   {% if provisional %}<div class="mensaje adv">Valores provisionales: son los de {{ provisional }}. Escriba los de {{ anio }} y guárdelos, o <a href="/configuracion/anio/{{ anio }}">confírmelos con la UVT</a>.</div>{% endif %}
   <form method="post" action="/nomina/valores" class="filtros" style="margin:0"><input type="hidden" name="anio" value="{{ anio }}"><div><label>Salario mínimo {{ anio }}</label><div class="pesos"><input class="n" name="smmlv" value="{{ smmlv|entrada if not provisional }}" placeholder="{{ smmlv|entrada }}" style="width:160px"></div></div>
     <div><label>Subsidio de transporte {{ anio }}</label><div class="pesos"><input class="n" name="auxilio_transporte" value="{{ auxilio|entrada if not provisional }}" placeholder="{{ auxilio|entrada }}" style="width:160px"></div></div>

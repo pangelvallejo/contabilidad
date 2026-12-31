@@ -49,7 +49,7 @@ def test_retirado_con_fecha_cuenta_para_lo_que_ya_se_debia(cliente_web, s):
     assert not hay_empleados(s, date(2026, 12, 31))
 
 
-def test_valores_del_anio_en_un_solo_lugar(cliente_web, s):
+def test_valores_del_anio_en_un_solo_lugar(cliente_web, s, sin_2027):
     """La nómina de 2027 creada con los valores de 2026 remite a confirmarlos, y al hacerlo el subsidio usa los nuevos."""
     from app.models import NominaEmpleado
     _ficha(cliente_web, s)

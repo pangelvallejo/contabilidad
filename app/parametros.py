@@ -12,7 +12,8 @@ TABLAS = {"uvt": cfg.UVT, "smmlv": cfg.SMMLV, "auxilio_transporte": cfg.AUXILIO_
 NOMBRES = {"uvt": "UVT", "smmlv": "Salario mínimo mensual", "auxilio_transporte": "Subsidio de transporte"}
 FUENTES = {("uvt", 2024): "Resolución DIAN 000187 de 2023", ("uvt", 2025): "Resolución DIAN 000193 de 2024",
            ("uvt", 2026): "Resolución DIAN 000238 de 2025", ("smmlv", 2026): "Decreto 1469 de 2025",
-           ("auxilio_transporte", 2026): "Decreto 1470 de 2025"}
+           ("auxilio_transporte", 2026): "Decreto 1470 de 2025", ("uvt", 2027): "Resolución DIAN 000045 de 2026",
+           ("smmlv", 2027): "Decreto 1985 de 2026", ("auxilio_transporte", 2027): "Decreto 1986 de 2026"}
 
 
 def valor(session, clave, anio):
@@ -46,6 +47,21 @@ def _conservado(session, clave, anio):
 def pendientes(session, anio):
     """Claves cuyo valor de ese año no está confirmado y se toma de otro."""
     return [clave for clave in TABLAS if valor(session, clave, anio)[1] == "provisional"]
+
+
+def distintos_de_la_norma(session, anio):
+    """Claves en que el usuario guardó para ese año un valor que no es el de la norma que trae el programa."""
+    return [clave for clave, tabla in TABLAS.items() if anio in tabla
+            and valor(session, clave, anio)[1:] == ("confirmado", anio) and valor(session, clave, anio)[0] != tabla[anio]]
+
+
+def normas_de_nomina(session, anio):
+    """«Decreto 1985 de 2026 y Decreto 1986 de 2026» si el salario mínimo y el subsidio en uso son los de la norma."""
+    claves = ("smmlv", "auxilio_transporte")
+    if set(claves) & {*distintos_de_la_norma(session, anio), *pendientes(session, anio)}:
+        return None
+    fuentes = [FUENTES.get((c, anio)) for c in claves]
+    return " y ".join(fuentes) if all(fuentes) else None
 
 
 def uvt_provisional(session, anio):
@@ -89,22 +105,28 @@ def conservar_uvt_anteriores(session):
     return anios
 
 
-# ------------------------------------------------------------------ tablas del SIMPLE
+# ------------------------------------------------------------------ reglas por año de inicio de vigencia
 
-def _vigente(tabla, anio, clave_reforma):
-    reforma = cfg.REFORMA_2026
-    if reforma["activa"] and reforma["verificada"] and anio >= reforma["desde"]:
-        return reforma[clave_reforma]
+def _vigente(tabla, anio):
     return tabla[max((a for a in tabla if a <= anio), default=min(tabla))]
 
 
 def simple_tabla_anual(anio):
-    return _vigente(cfg.SIMPLE_TABLA_ANUAL, anio, "anual")
+    return _vigente(cfg.SIMPLE_TABLA_ANUAL, anio)
 
 
 def simple_tabla_bimestral(anio):
-    return _vigente(cfg.SIMPLE_TABLA_BIMESTRAL, anio, "bimestral")
+    return _vigente(cfg.SIMPLE_TABLA_BIMESTRAL, anio)
 
 
 def simple_limite(anio):
-    return _vigente(cfg.SIMPLE_LIMITE, anio, "limite")
+    return _vigente(cfg.SIMPLE_LIMITE, anio)
+
+
+def simple_norma(anio):
+    return _vigente(cfg.SIMPLE_NORMA, anio)
+
+
+def retencion_salarios_desde(anio):
+    """UVT mensuales desde las que hay retención en la fuente por salarios."""
+    return _vigente(cfg.RETENCION_SALARIOS_DESDE, anio)

@@ -568,11 +568,11 @@ def test_agregar_empleado_en_mes_bloqueado_y_vacio(cliente_web, s):
 
 def test_valores_provisionales_de_un_anio_sin_registrar(cliente_web, s):
     from app import nomina
-    assert nomina.valores_provisionales(s, 2026) is None and nomina.valores_provisionales(s, 2027) == 2026
+    assert nomina.valores_provisionales(s, 2027) is None and nomina.valores_provisionales(s, 2028) == 2027
     assert nomina.smmlv(s, 2023) == nomina.smmlv(s, 2024)  # antes del primero conocido, el más cercano
-    assert "Valores provisionales: son los de 2026" in cliente_web.get("/nomina/?anio=2027").get_data(as_text=True)
-    cliente_web.post("/nomina/valores", data={"anio": "2027", "smmlv": "1.900.000", "auxilio_transporte": "270.000"})
-    assert nomina.valores_provisionales(s, 2027) is None and nomina.smmlv(s, 2028) == D("1900000")
+    assert "Valores provisionales: son los de 2027" in cliente_web.get("/nomina/?anio=2028").get_data(as_text=True)
+    cliente_web.post("/nomina/valores", data={"anio": "2028", "smmlv": "2.100.000", "auxilio_transporte": "320.000"})
+    assert nomina.valores_provisionales(s, 2028) is None and nomina.smmlv(s, 2029) == D("2100000")
 
 
 def test_vacaciones_se_explican_y_formularios_con_estilo(cliente_web, s):
@@ -729,3 +729,24 @@ def test_plan_de_cuentas_renombra_solo_lo_que_no_cambio_el_usuario(app, s):
     sembrar(s())
     assert s.get(Cuenta, "237005").nombre == "Aportes a EPS por pagar" and s.get(Cuenta, "238030").nombre == "Mi fondo"
     assert all(s.get(Cuenta, c).movimiento for c in ("236505", "237006", "237010"))
+
+
+def test_la_pila_de_2027_avisa_aunque_la_nomina_este_pagada(cliente_web, s):
+    from app.models import Banco, Empleado, Tercero
+    e = Empleado(tercero=Tercero(nit=DOS[0], nombre=DOS[1], es_empleado=True), salario=D(8_000_000))
+    s.add(e)
+    s.commit()
+    cliente_web.post("/nomina/nuevo", data={"periodo": "2027-01"})
+    cliente_web.post("/nomina/2027-01", data={"accion": "pagar_todos", "fecha": "2027-01-30",
+                                              "banco_id": s.query(Banco).first().id})
+    assert _nominas(s, "2027-01")[DOS[0]].pago_fecha
+    aviso = "la salud de la PILA suma lo del trabajador y lo del empleador"
+    html = _pila(cliente_web, s, periodo_salud="2027-02", periodo_pension="2027-01", fecha_pago="12/02/2027",
+                 cotizantes=[(*DOS, 8_000_000, "230201", {"salud": 772_600})])
+    assert aviso[3:] in html
+    assert aviso[3:] in cliente_web.get("/nomina/2027-01").data.decode()
+
+
+def test_la_pila_de_2027_avisa_a_quien_devenga_mas_de_tres_minimos(cliente_web, s):
+    html = _pila(cliente_web, s, periodo_pension="2027-01", cotizantes=[(*UNO, 1_927_746, "230201"), (*DOS, 7_000_000, "230201")])
+    assert html.count("devenga más de tres salarios mínimos") == 1
