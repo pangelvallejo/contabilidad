@@ -23,6 +23,8 @@ from .models import CERO, Empleado, LineaNomina, LineaPila, NominaEmpleado, Plan
 TOPE_IBC = 25               # salarios mínimos (Ley 100 de 1993, art. 18)
 MINIMO_INTEGRAL = 13        # salarios mínimos: diez más el factor prestacional del 30 % (art. 132 CST)
 PARTE_INTEGRAL = Decimal("0.7")
+# Salud a cargo del trabajador desde 2027, si devenga más de tres salarios mínimos: (hasta cuántos mínimos de IBC, %)
+SALUD_TRABAJADOR_2027 = ((4, Decimal("4.5")), (10, Decimal("5.5")), (20, Decimal(6)), (25, Decimal("6.5")))
 TOLERANCIA = Decimal(100)   # pesos: el IBC se aproxima y al llevarlo a 30 días la diferencia crece
 # Novedades de la PILA en que el trabajador no presta el servicio: por esos días no hay subsidio de transporte
 AUSENCIAS = {"VAC", "IGE", "LMA", "IRL"}
@@ -152,13 +154,15 @@ def crear_a_mano(session, empleado, periodo):
 
 
 def requiere_retencion(session, n):
-    """Aviso, no cálculo: ¿la base gravable aproximada del mes pasa de 95 UVT (art. 383 E.T.)? Base: pagos laborales
-    sin cesantías, menos salud y pensión, menos el 25 % exento (art. 206, num. 10, E.T.)."""
+    """Aviso, no cálculo: ¿la base gravable aproximada del mes pasa de donde empieza la tabla del art. 383 E.T. (95 UVT,
+    y 65 desde 2027)? Base: pagos laborales sin cesantías, menos salud y pensión, menos el 25 % exento (art. 206, num. 10,
+    E.T.)."""
     if any(x.concepto == "retencion" for x in n.descuentos):
         return False
     from .impuestos import uvt
     pagos = n.salario + sum((l.valor for l in n.lineas if l.concepto not in ("cesantias", "intereses_cesantias")), CERO)
-    return (pagos - n.salud - n.pension) * Decimal("0.75") > 95 * Decimal(uvt(int(n.periodo[:4]), session))
+    anio = int(n.periodo[:4])
+    return (pagos - n.salud - n.pension) * Decimal("0.75") > parametros.retencion_salarios_desde(anio) * uvt(anio, session)
 
 
 def empleado_por_documento(session, documento, nombre, tipo_doc="13"):
@@ -373,7 +377,42 @@ def salario_del_mes(session, e, a, periodo):
 def avisos_de(session, n):
     """Avisos sobre el salario de una nómina que salió de la PILA (se muestran en la pantalla del mes)."""
     a = aporte_de(session, n) if n.planilla_id else None
-    return salario_del_mes(session, n.empleado, a, n.periodo)[2] + aviso_ausencias(n, a) if a else []
+    propios = salario_del_mes(session, n.empleado, a, n.periodo)[2] + aviso_ausencias(n, a) if a else []
+    return propios + aviso_aportes_2027(session, n)
+
+
+def salud_trabajador_2027(session, n):
+    """(tarifa, valor) de la salud a cargo del trabajador desde 2027 (art. 204 de la Ley 100 de 1993, modificado por el art. 25
+    de la Ley 2646 de 2026), o None si la nómina es anterior o el trabajador no devenga más de tres salarios mínimos."""
+    if n.periodo < "2027-01" or not n.dias:
+        return None
+    minimo, mes = smmlv(session, int(n.periodo[:4])), Decimal(30) / min(n.dias, 30)
+    if n.salario * mes <= 3 * minimo + TOLERANCIA:
+        return None
+    ibc = n.salario * PARTE_INTEGRAL if n.empleado.salario_integral else n.salario
+    ibc = min(ibc, TOPE_IBC * minimo / mes)
+    tarifa = next(t for hasta, t in SALUD_TRABAJADOR_2027 if ibc * mes <= hasta * minimo + TOLERANCIA)
+    return tarifa, (ibc * tarifa / 100).quantize(Decimal("1E2"), ROUND_CEILING).quantize(Decimal("1"))
+
+
+def aviso_aportes_2027(session, n):
+    """El programa todavía no liquida ni reparte la salud, el SENA y el ICBF de quien devenga más de tres mínimos con las
+    reglas de 2027 (arts. 23 y 25 de la Ley 2646 de 2026). Sin PILA, avisa hasta que el descuento sea el de la ley. Con PILA
+    avisa siempre, también si ya se pagó: la planilla cambia el descuento y el gasto del empleador."""
+    from .formato import pesos
+    if (salud := salud_trabajador_2027(session, n)) is None:
+        return []
+    tarifa, valor = salud
+    if not n.planilla_id and abs(n.salud - valor) <= TOLERANCIA:
+        return []
+    texto = (f"{n.empleado.nombre} devenga más de tres salarios mínimos. Desde 2027 le corresponde pagar de salud el "
+             f"{str(tarifa).replace('.', ',')} % de su base de cotización, unos {pesos(valor)} (Ley 2646 de 2026, art. 25), y "
+             f"la nómina tiene {pesos(n.salud)}. El programa todavía no hace ese cálculo: si es distinto, corríjalo en «Pago y "
+             "ajustes».")
+    if n.planilla_id:
+        texto += (" La salud de la PILA suma lo del trabajador y lo del empleador, así que el gasto del empleador de esa "
+                  "planilla también puede estar mal repartido: revíselo con su contador.")
+    return [texto]
 
 
 def aviso_ausencias(n, a):
@@ -499,6 +538,7 @@ def desde_pila(session, planilla, avisos=None, recien_creados=None):
             e.salario = salario_del_mes(session, e, a, periodo)[1]
         avisos += salario_del_mes(session, e, a, periodo)[2]
         _aplicar(session, n, a, antes.get(doc))
+        avisos += aviso_aportes_2027(session, n)
         if nueva and agregar_auxilio(session, n):
             contab.contabilizar_nomina(session, n, a)
         avisos += aviso_ausencias(n, a)

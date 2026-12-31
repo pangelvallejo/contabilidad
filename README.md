@@ -168,8 +168,9 @@ pruebas, construye el paquete portable con Windows y lo adjunta al lanzamiento
    el mismo paso. El bimestre queda bloqueado contra cambios accidentales.
 9. **Cierre del año** → *Declaración SIMPLE (F260)*, *Declaración IVA (F300)*, *Exógena* y
    *Cierre del año*. Entregue al contador el *Paquete para el contador*.
-10. **En diciembre y enero** → el tablero avisa si faltan los valores del año nuevo: abra *Configuración → Preparar <año>*,
-    compare la UVT, el salario mínimo y el subsidio con la norma publicada y marque los que confirma. El *Calendario* ya
+10. **En diciembre y enero** → el tablero avisa si faltan los valores del año nuevo o si alguien gana menos del nuevo
+    mínimo: abra *Configuración → Preparar <año>*, compare la UVT, el salario mínimo y el subsidio con la norma publicada,
+    marque los que confirma y suba los salarios que falten después de crear la nómina de diciembre. El *Calendario* ya
     trae las fechas del año, calculadas con el NIT: confírmelas cuando la DIAN publique las suyas. Las fechas laborales
     (intereses, cesantías y prima) dejan de avisarse cuando el pago queda registrado en *Prestaciones sociales*.
 
@@ -228,14 +229,17 @@ Está apagada hasta que se guarde una clave en *Configuración → Lectura con C
 
 Están en `app/config.py` y se actualizan con nuevas versiones del programa:
 
-- UVT 2024 a 2026 ($47.065, $49.799 y $52.374), salario mínimo y subsidio de transporte. Los de años siguientes se
-  confirman en *Configuración → Preparar <año>*; mientras tanto se usan los del último año conocido, con aviso.
-  Lo anunciado sin norma publicada solo se muestra como propuesta.
-- Reforma de diciembre de 2026: las tablas aprobadas están guardadas pero inactivas; ningún cálculo las usa.
-- SIMPLE, servicios profesionales y de consultoría (art. 908 E.T. numeral 3, Ley 2155 de 2021, vigente de
-  nuevo por la Sentencia C-540 de 2023): tarifas anuales 5,9% / 7,3% / 12% / 14,5% y bimestrales 5,9% hasta
-  1.000 UVT, 7,3% hasta 2.500, 12% hasta 5.000 y 14,5% hasta 16.666. El tope de 12.000 UVT para profesiones
-  liberales fue declarado inexequible; rige el límite general de 100.000 UVT.
+- UVT 2024 a 2027 ($47.065, $49.799, $52.374 y $55.673), salario mínimo y subsidio de transporte (2027: Resolución DIAN
+  000045 y decretos 1985 y 1986 de 2026). Los de años siguientes se confirman en *Configuración → Preparar <año>*;
+  mientras tanto se usan los del último año conocido, con aviso. Lo anunciado sin norma publicada solo se muestra como
+  propuesta.
+- SIMPLE, servicios profesionales y de consultoría (art. 908 E.T. numeral 3): tarifas anuales 5,9% / 7,3% / 12% / 14,5%
+  y bimestrales 5,9% hasta 1.000 UVT, 7,3% hasta 2.500, 12% hasta 5.000 y 14,5% hasta 16.666. Hasta 2026 rige la Ley
+  2155 de 2021 (de nuevo vigente por la Sentencia C-540 de 2023), con límite de 100.000 UVT. Desde 2027, por la Ley 2646
+  de 2026, el límite es de 130.000 UVT y hay un tramo del 16% desde 100.000 UVT al año o 16.666 en el bimestre.
+- La nómina avisa desde cuándo puede haber retención por salarios (95 UVT, y 65 desde 2027), sin calcularla. Todavía no
+  aplica los aportes nuevos a salud, SENA e ICBF de quien devenga más de tres salarios mínimos desde 2027, tampoco al leer
+  la PILA: si aparece un caso, lo avisa y dice cuánto le corresponde de salud al trabajador.
 - ReteIVA: 15% del IVA. IVA: 19%.
 - Base de ingresos del SIMPLE: por causación (fecha de factura) o por caja (fecha de recaudo), según
   *Configuración*.

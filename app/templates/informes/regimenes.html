@@ -28,13 +28,16 @@
       <tr><td>(+) ICA a pagar</td><td class="n">{{ c.ica|pesos }}</td></tr>
       <tr class="final"><td>Total renta + ICA</td><td class="n">{{ c.ordinario|pesos }}</td></tr>
     </table>
+    {% if c.sobretasa %}<p class="nota">La tarifa incluye la sobretasa de 5 puntos, porque la renta líquida llega a 38.000 UVT (art. 240 E.T., parágrafo 8, y art. 70 de la Ley 2646 de 2026).</p>{% endif %}
+    {% if c.sobretasa_posible %}<p class="mensaje adv">Con esta renta líquida el ordinario puede tener una sobretasa de hasta 5 puntos, que depende del crecimiento del PIB del año anterior y aquí no se suma: hasta {{ c.sobretasa_posible|pesos }} más (art. 240 E.T., parágrafo 8, y art. 70 de la Ley 2646 de 2026).</p>{% endif %}
+    {% if anio >= 2027 %}<p class="nota">Desde 2027 se puede escoger entre deducir el ICA, como aquí, y descontar del impuesto de renta el 50 % de lo pagado (art. 115 E.T., modificado por el art. 69 de la Ley 2646 de 2026).{% if c.renta and c.ica %} Con el descuento el ordinario costaría hasta {{ (c.ica * 15 / 100)|pesos }} menos.{% endif %}</p>{% endif %}
     <form method="post" class="ica"><div><label for="ica">Tarifa ICA (por mil)</label><input class="n" id="ica" name="ica_por_mil" value="{{ c.ica_por_mil|string|replace('.', ',') }}" data-sin-miles></div><button class="peq">Guardar tarifa</button></form>
   </div>
 </div>
 <div class="tarjeta">
   <h2>Conclusión</h2>
   {% if c.diferencia > 0 %}<p class="mensaje ok">El SIMPLE resulta más económico por <b>{{ c.diferencia|pesos }}</b> en el año.</p>
-  {% elif c.diferencia < 0 %}<p class="mensaje advertencia">El régimen ordinario resultaría más económico por <b>{{ (-c.diferencia)|pesos }}</b>. Conviene revisarlo con el contador antes del 28 de febrero (plazo para cambiar de régimen).</p>
+  {% elif c.diferencia < 0 %}<p class="mensaje advertencia">El régimen ordinario resultaría más económico por <b>{{ (-c.diferencia)|pesos }}</b>. Conviene revisarlo con el contador antes del 28 de febrero (plazo para cambiar de régimen).{% if c.sobretasa_posible > -c.diferencia %} Con la sobretasa completa sería al revés: el SIMPLE costaría menos.{% endif %}</p>
   {% else %}<p class="mensaje info">Ambos regímenes cuestan lo mismo con estas cifras.</p>{% endif %}
   <p class="nota">Punto de indiferencia: con un margen de utilidad del {{ c.margen_indiferencia|pct1 }} sobre los ingresos ambos regímenes cuestan igual; con márgenes mayores conviene el SIMPLE, con menores el ordinario. El ordinario también implica retenciones en la fuente, firma de contador o revisor en algunos casos y más obligaciones formales, que no se cuantifican aquí.</p>
 </div>

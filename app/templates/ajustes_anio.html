@@ -16,7 +16,7 @@
     <thead><tr><th>Valor</th><th class="n">En uso</th><th>Estado</th><th class="n">Propuesto</th><th>Fuente</th><th class="n">Valor de {{ anio }}</th><th>Confirmado con la norma publicada</th></tr></thead>
     {% for f in filas %}{% set valor, estado, origen = f.vigente %}
     <tr><td>{{ f.nombre }}</td><td class="n">{{ valor|pesos }}</td>
-      <td>{% if estado == 'provisional' %}<span class="etiqueta adv">Provisional: el de {{ origen }}</span>{% elif estado == 'confirmado' %}<span class="etiqueta ok">Confirmado</span>{% else %}<span class="etiqueta Nota">Del programa</span>{% endif %}</td>
+      <td>{% if estado == 'provisional' %}<span class="etiqueta adv">Provisional: el de {{ origen }}</span>{% elif estado == 'confirmado' %}{% if f.distinto %}<span class="etiqueta adv">Distinto del de la norma</span>{% else %}<span class="etiqueta ok">Confirmado</span>{% endif %}{% else %}<span class="etiqueta Nota">Del programa</span>{% endif %}</td>
       <td class="n">{% if f.propuesto and estado != 'programa' %}{{ f.propuesto[0]|pesos }}{% else %}—{% endif %}</td>
       <td class="nota">{{ f.propuesto[1] if f.propuesto else 'Busque la norma publicada y escriba el valor' }}</td>
       <td class="n"><input class="n" name="valor_{{ f.clave }}" value="{{ (f.propuesto[0] if estado == 'provisional' and f.propuesto else valor if estado != 'provisional' else '')|entrada }}" aria-label="{{ f.nombre }} de {{ anio }}"></td>
@@ -29,7 +29,7 @@
 {% if empleados %}
 <div class="tarjeta tabla-scroll">
   <h2>Empleados con salario inferior al mínimo de {{ anio }}</h2>
-  <p class="nota">Marque a quién subirle el salario mensual en su ficha. No cambia las nóminas ya creadas.{% if anio > hoy.year %} El cambio rige desde que lo guarde: cree antes la nómina de diciembre.{% endif %}</p>
+  <p class="nota">Marque a quién subirle el salario mensual en su ficha. No cambia las nóminas ya creadas. A quien trabaja jornada parcial le corresponde el mínimo en proporción.{% if anio > hoy.year or anio == hoy.year and hoy.month <= 2 %} El cambio rige desde que lo guarde: cree antes la nómina de diciembre.{% endif %}</p>
   <table>
     <thead><tr><th>Empleado</th><th class="n">Salario actual</th><th class="n">Salario propuesto</th><th>Aplicar</th></tr></thead>
     {% for e, propuesto in empleados %}
@@ -39,11 +39,16 @@
   </table>
 </div>
 {% endif %}
-{% if reforma %}
+{% if anio >= 2027 %}
 <div class="tarjeta">
-  <h2>Reforma tributaria de diciembre de 2026</h2>
-  <label class="check"><input type="checkbox" disabled> Usar las tablas y el límite de la reforma en el SIMPLE</label>
-  <p class="nota">Reforma aprobada, sin sanción conocida al 23 de diciembre de 2026: el programa sigue con las tarifas y el límite de hoy ({{ simple_limite(anio)|numero }} UVT). Si se publica como ley, una versión nueva del programa habilitará esta opción.</p>
+  <h2>Régimen SIMPLE desde 2027 (Ley 2646 de 2026)</h2>
+  <p>El programa ya liquida {{ anio }} con estas reglas. Los años hasta 2026 siguen con las anteriores.</p>
+  <ul>
+    <li>Límite de ingresos: {{ simple_limite(anio)|numero }} UVT al año. Era de {{ simple_limite(2026)|numero }} (art. 905 E.T., modificado por el art. 72 de la ley).</li>
+    <li>Tarifas: los tramos anteriores no cambian y se agrega uno del 16 %, desde 100.000 UVT al año o 16.666 en el bimestre (art. 908 E.T., modificado por el art. 75).</li>
+    <li>El descuento del 0,5 % por pagos electrónicos sigue. Se derogó la opción de descontar el 4 por mil (art. 912 E.T., inciso 2, y art. 166 de la ley).</li>
+  </ul>
+  <p class="nota">El programa no vigila esto: queda por fuera del SIMPLE quien reciba el 20 % o más de sus ingresos brutos del año por dividendos, reparto de utilidades de otras sociedades o vehículos de inversión, intereses, intangibles, arrendamiento pasivo, venta de inmuebles, venta de derechos sobre activos que generen rentas pasivas o intermediación de activos (art. 906 E.T., numeral 8, literal b, modificado por el art. 73). También la sociedad que sea accionista, partícipe o beneficiaria de otra, sin importar cuánto reciba (numeral 6). En los pagos a no residentes hay que practicar retención en la fuente (art. 911 E.T., modificado por el art. 76).</p>
 </div>
 {% endif %}
 <div class="botonera"><button class="primario">Guardar</button></div>

@@ -197,7 +197,7 @@ def test_ausencia_marcada_en_todo_el_mes_solo_avisa(cliente_web, s, monkeypatch)
     assert "la PILA marca el mes completo" in cliente_web.get("/nomina/2026-03").get_data(as_text=True)
 
 
-def test_no_se_agrega_con_los_valores_de_otro_anio(cliente_web, s):
+def test_no_se_agrega_con_los_valores_de_otro_anio(cliente_web, s, sin_2027):
     _ficha(cliente_web, s)
     _anio(cliente_web, 2027, [1])
     n = _nominas(s, "2027-01")[UNO[0]]

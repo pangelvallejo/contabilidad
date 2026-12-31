@@ -28,3 +28,14 @@ def s(app):
     abiertas en el mismo hilo se bloquearían entre sí."""
     from app.db import Session
     return Session
+
+
+@pytest.fixture
+def sin_2027(monkeypatch):
+    """El programa como estaba antes de publicarse las normas de 2027: solo anunciadas."""
+    from app import config
+    for tabla in (config.UVT, config.SMMLV, config.AUXILIO_TRANSPORTE):
+        monkeypatch.delitem(tabla, 2027)
+    monkeypatch.setitem(config.PROPUESTOS, 2027, {
+        "uvt": (55673, "Proyecto de resolución"), "smmlv": (1927746, "Falta el decreto"),
+        "auxilio_transporte": (294254, "Falta el decreto")})

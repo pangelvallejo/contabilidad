@@ -15,7 +15,7 @@ warnings.filterwarnings("ignore", message=".*Decimal objects natively.*")
 # Si Windows bloquea Pillow, fpdf2 avisa que no podrá insertar imágenes: el programa no las usa.
 warnings.filterwarnings("ignore", message="Pillow could not be imported.*")
 
-VERSION = "1.12.1"
+VERSION = "1.13.0"
 
 
 def _reparaciones_al_actualizar(session):
@@ -212,8 +212,9 @@ def create_app(datos_dir=None, respaldo_automatico=False):
     app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
     app.config["SESSION_COOKIE_HTTPONLY"] = True
 
-    from .parametros import simple_limite
-    app.jinja_env.globals["simple_limite"] = simple_limite
+    from .parametros import retencion_salarios_desde, simple_limite, simple_norma
+    app.jinja_env.globals.update(simple_limite=simple_limite, simple_norma=simple_norma,
+                                 retencion_salarios_desde=retencion_salarios_desde)
     app.jinja_env.filters["pesos"] = formato.pesos
     app.jinja_env.filters["monto"] = formato.monto  # celdas de detalle: 0 -> '—', negativos entre paréntesis
     app.jinja_env.filters["mil"] = formato.mil  # formularios DIAN: redondeo a miles (art. 577 E.T.)
